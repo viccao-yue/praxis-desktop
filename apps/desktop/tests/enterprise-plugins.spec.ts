@@ -1,7 +1,23 @@
 import {it,expect} from 'vitest';
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';import {tmpdir} from 'node:os';
-import {installedEnterprisePlugins} from '../src/enterprise-plugins.ts';
+import {installedEnterprisePlugins,pluginInstallEnv} from '../src/enterprise-plugins.ts';
+it('keeps enterprise plugin installs free of Electron shell environment variables',()=>{
+  const env=pluginInstallEnv('/runtime/node/bin/node',{
+    PATH:'/usr/bin',
+    SystemRoot:'C:\\Windows',
+    NODE_OPTIONS:'--require=electron-hack',
+    ELECTRON_RUN_AS_NODE:'1',
+    CI:'false',
+    SECRET_TOKEN:'nope',
+  });
+  expect(env.CI).toBe('true');
+  expect(env.NODE_OPTIONS).toBeUndefined();
+  expect(env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+  expect(env.SECRET_TOKEN).toBeUndefined();
+  expect(env.PATH?.startsWith('/runtime/node/bin')).toBe(true);
+  expect(env.SystemRoot).toBe('C:\\Windows');
+});
 it('discovers explicitly installed enterprise code and rejects incompatible versions without granting identity',()=>{
  const root=mkdtempSync(join(tmpdir(),'enterprise-plugins-'));const name='workdsh-provider-identity-enterprise';
  try{
