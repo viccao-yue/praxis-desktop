@@ -1,6 +1,6 @@
 /** Enterprise delivery prefers the bundled 企业连接 Profile; never copies account data. */
 import {existsSync,mkdirSync,readFileSync,writeFileSync,readdirSync} from 'node:fs';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 const execute=promisify(execFile);
@@ -9,6 +9,25 @@ type ProfileManifest={dependencies?:Record<string,string>,optionalDependencies?:
 function connectionSpec(manifest:ProfileManifest):string|undefined{
  return manifest.dependencies?.['workdsh-enterprise-connection']
   ?? manifest.optionalDependencies?.['workdsh-enterprise-connection'];
+}
+/** Keep pnpm/node free of Electron shell variables such as NODE_OPTIONS / ELECTRON_*. */
+export function pluginInstallEnv(nodeExecutable:string,base:NodeJS.ProcessEnv=process.env):NodeJS.ProcessEnv{
+ const env:NodeJS.ProcessEnv={CI:'true'};
+ for(const key of ['SystemRoot','WINDIR','ComSpec','PATHEXT','PATH','USERPROFILE','HOME','APPDATA','LOCALAPPDATA','TEMP','TMP','TMPDIR','LANG','LC_ALL']){
+  if(base[key])env[key]=base[key];
+ }
+ const nodeDir=dirname(nodeExecutable);
+ env.PATH=env.PATH?`${nodeDir}${process.platform==='win32'?';':':'}${env.PATH}`:nodeDir;
+ return env;
+}
+async function runPluginPackageManager(node:string,pnpmArgs:string[],cwd:string):Promise<void>{
+ try{
+  await execute(node,pnpmArgs,{cwd,timeout:240000,env:pluginInstallEnv(node),windowsHide:true});
+ }catch(error){
+  const detail=error&&typeof error==='object'&&'stderr' in error?String((error as {stderr?:Buffer|string}).stderr||''):'';
+  const message=error instanceof Error?error.message:String(error);
+  throw new Error(detail.trim()?`企业插件安装失败：${detail.trim().slice(-2000)}`:message);
+ }
 }
 export function installedEnterprisePlugins(profile:string,version:string):string[]{
  if(!existsSync(join(profile,'package.json')))return [];
@@ -52,14 +71,15 @@ export async function composeInstalledEnterprisePlugins(source:string,target:str
   const sourceManifest=JSON.parse(readFileSync(join(source,'package.json'),'utf8')) as ProfileManifest;
   const directory=join(connectionSpec(sourceManifest)?join(source,'node_modules','workdsh-enterprise-connection'):source,'node_modules',name);
   const pkg=JSON.parse(readFileSync(join(directory,'package.json'),'utf8'));
-  await execute(node,[pnpm,'pack','--pack-destination',archives],{cwd:directory,timeout:240000});
+  await runPluginPackageManager(node,[pnpm,'pack','--pack-destination',archives],directory);
   const filename=name+'-'+pkg.version+'.tgz';
   if(!readdirSync(archives).includes(filename))throw Error('企业插件导出失败：'+name);
   manifest.dependencies[name]='file:./enterprise-plugin-archives/'+filename;
  }
  for(const name of enterprisePluginNames)if(!names.includes(name)){delete manifest.dependencies[name];delete manifest.optionalDependencies?.[name];}
  writeFileSync(manifestFile,JSON.stringify(manifest,null,2)+'\n',{mode:0o600});
- // Desktop has no TTY; do not abort when pnpm must rebuild node_modules.
- await execute(node,[pnpm,'--dir',target,'install','--prod','--force','--config.confirmModulesPurge=false'],{cwd:target,timeout:240000,env:{...process.env,CI:'true'}});
+ // Match personal-home installs: Desktop has no TTY, and the Profile packageManager
+ // pin must not make bundled pnpm fetch/run another engine before this install.
+ await runPluginPackageManager(node,[pnpm,'--dir',target,'--pm-on-fail=ignore','--config.verify-deps-before-run=false','--config.confirmModulesPurge=false','install','--prod','--force'],target);
  return names;
 }
