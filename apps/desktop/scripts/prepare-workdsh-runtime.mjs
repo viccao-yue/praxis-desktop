@@ -84,6 +84,18 @@ function verifyWindowsSafeRootPackages() {
     }
   }
 }
+/** Settings → 企业账号 comes from the packed connection client, not the empty Host apply(). */
+function verifyEnterpriseConnectionSettingsClient(connectionRoot) {
+  const client = join(connectionRoot, 'client.browser.js')
+  if (!existsSync(client)) throw new Error('企业连接缺少 Settings Client：client.browser.js')
+  const source = readFileSync(client, 'utf8')
+  if (!source.includes('id: "workdsh-enterprise-connection"')) {
+    throw new Error('企业连接 Client 的 ModuleLoader id 必须是 workdsh-enterprise-connection')
+  }
+  if (!source.includes('settings.section') || !source.includes('企业账号') || !source.includes('连接企业')) {
+    throw new Error('企业连接 Client 未包含设置 → 企业账号 → 连接企业入口')
+  }
+}
 function verifyInstalled() {
   const base = readJson(join(profile, 'package.json'))
   verifyDefaultProfile(base)
@@ -117,6 +129,7 @@ function verifyInstalled() {
       throw new Error('Shipped enterprise package is missing the compatible Desktop entry: ' + item.name)
     }
   }
+  verifyEnterpriseConnectionSettingsClient(join(profile, 'node_modules', 'workdsh-enterprise-connection'))
   // Official resolution traverses dependencies + peers, while its product
   // manager lists only dependencies. Derive a read-only installation anchor
   // from this one Profile project, without adding another package installation.
