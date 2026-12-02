@@ -1,7 +1,7 @@
 import {it,expect} from 'vitest';
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';import {tmpdir} from 'node:os';
-import {installedEnterprisePlugins,pluginInstallEnv,resolveEnterprisePluginSource,resolveInstalledPackage} from '../src/enterprise-plugins.ts';
+import {installedEnterprisePlugins,packedArchiveName,pluginInstallEnv,resolveEnterprisePluginSource,resolveInstalledPackage} from '../src/enterprise-plugins.ts';
 
 function writeConnectionProfile(root:string,version='0.2.0-rc.2'){
  writeFileSync(join(root,'package.json'),JSON.stringify({optionalDependencies:{'workdsh-enterprise-connection':'file:./enterprise.tgz'}}));
@@ -46,6 +46,13 @@ it('resolves hoisted production dependencies from ancestor node_modules',()=>{
     expect(resolveInstalledPackage(plugin,'@deepseek-ai/schemastery')).toBe(hoisted);
     expect(resolveInstalledPackage(plugin,'missing-dep')).toBeUndefined();
   }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+it('names packed archives the way npm/pnpm pack does for scoped packages',()=>{
+  expect(packedArchiveName('workdsh-provider-identity-enterprise','0.1.0-alpha.3'))
+    .toBe('workdsh-provider-identity-enterprise-0.1.0-alpha.3.tgz');
+  expect(packedArchiveName('@deepseek-ai/schemastery','3.18.5'))
+    .toBe('deepseek-ai-schemastery-3.18.5.tgz');
 });
 
 it('discovers explicitly installed enterprise code and rejects incompatible versions without granting identity',()=>{

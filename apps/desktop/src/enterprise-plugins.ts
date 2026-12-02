@@ -1,5 +1,6 @@
 /** Enterprise delivery prefers the bundled 企业连接 Profile; never copies account data. */
-import {existsSync,mkdirSync,readFileSync,writeFileSync,readdirSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {copyFileSync,cpSync,existsSync,mkdirSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -35,10 +36,11 @@ function commandOutput(error:unknown):string{
  return [status,detail].filter(Boolean).join('\n').trim();
 }
 type PackageManagerRun={env?:NodeJS.ProcessEnv,logDirectory?:string};
-async function runPluginPackageManager(node:string,pnpmArgs:string[],cwd:string,options:PackageManagerRun={}):Promise<void>{
+async function runPluginPackageManager(node:string,pnpmArgs:string[],cwd:string,options:PackageManagerRun={}):Promise<string>{
  const env=pluginInstallEnv(node,options.env??process.env);
  try{
-  await execute(node,pnpmArgs,{cwd,timeout:240000,env,windowsHide:true,encoding:'utf8',maxBuffer:16*1024*1024});
+  const result=await execute(node,pnpmArgs,{cwd,timeout:240000,env,windowsHide:true,encoding:'utf8',maxBuffer:16*1024*1024});
+  return String(result.stdout||'');
  }catch(error){
   const detail=commandOutput(error);
   const message=error instanceof Error?error.message:String(error);
@@ -66,12 +68,46 @@ export function resolveInstalledPackage(startDir:string,name:string):string|unde
  }
  return undefined;
 }
+/** Match npm/pnpm pack archive naming, including scoped packages. */
+export function packedArchiveName(name:string,version:string):string{
+ return `${name.replace(/^@/u,'').replace(/\//gu,'-')}-${version}.tgz`;
+}
+/**
+ * Pack from a writable staging copy. Windows cannot reliably `pnpm pack` with cwd
+ * under Program Files; the tarball must land in the enterprise Home archives dir.
+ */
 async function packIntoArchives(node:string,pnpm:string,directory:string,archives:string,options:PackageManagerRun={}):Promise<string>{
- const before=new Set(readdirSync(archives));
- await runPluginPackageManager(node,[pnpm,'pack','--pack-destination',archives],directory,options);
- const created=readdirSync(archives).filter(name=>!before.has(name)&&/\.tgz$/u.test(name));
- if(created.length!==1)throw Error(`企业插件导出失败：${directory} → ${created.join(',')||'无产物'}`);
- return created[0]!;
+ const pkg=JSON.parse(readFileSync(join(directory,'package.json'),'utf8')) as PackageManifest;
+ if(typeof pkg.name!=='string'||typeof pkg.version!=='string')throw Error(`企业插件清单无效：${directory}`);
+ const expected=packedArchiveName(pkg.name,pkg.version);
+ const destination=join(archives,expected);
+ const stageRoot=join(archives,'.stage');
+ mkdirSync(stageRoot,{recursive:true,mode:0o700});
+ const stage=join(stageRoot,createHash('sha256').update(directory).digest('hex').slice(0,16));
+ rmSync(stage,{recursive:true,force:true});
+ mkdirSync(dirname(stage),{recursive:true,mode:0o700});
+ cpSync(directory,stage,{
+  recursive:true,
+  dereference:true,
+  filter:(source)=>{
+   if(source===directory)return true;
+   const relative=source.slice(directory.length);
+   return !relative.split(/[/\\]/u).includes('node_modules');
+  },
+ });
+ try{
+  await runPluginPackageManager(node,[pnpm,'pack','--pack-destination',archives],stage,options);
+  if(existsSync(destination))return expected;
+  const beside=join(stage,expected);
+  if(existsSync(beside)){
+   copyFileSync(beside,destination);
+   return expected;
+  }
+  const found=readdirSync(archives).filter(name=>/\.tgz$/u.test(name));
+  throw Error(`企业插件导出失败：${pkg.name}@${pkg.version} → ${found.join(',')||'无产物'}`);
+ }finally{
+  rmSync(stage,{recursive:true,force:true});
+ }
 }
 export function installedEnterprisePlugins(profile:string,version:string):string[]{
  if(!existsSync(join(profile,'package.json')))return [];
