@@ -1,7 +1,7 @@
 import {it,expect} from 'vitest';
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';import {tmpdir} from 'node:os';
-import {installedEnterprisePlugins,pluginInstallEnv,resolveEnterprisePluginSource} from '../src/enterprise-plugins.ts';
+import {installedEnterprisePlugins,pluginInstallEnv,resolveEnterprisePluginSource,resolveInstalledPackage} from '../src/enterprise-plugins.ts';
 
 function writeConnectionProfile(root:string,version='0.2.0-rc.2'){
  writeFileSync(join(root,'package.json'),JSON.stringify({optionalDependencies:{'workdsh-enterprise-connection':'file:./enterprise.tgz'}}));
@@ -16,6 +16,9 @@ it('keeps enterprise plugin installs free of Electron shell environment variable
   const env=pluginInstallEnv('/runtime/node/bin/node',{
     PATH:'/usr/bin',
     SystemRoot:'C:\\Windows',
+    SystemDrive:'C:',
+    HTTPS_PROXY:'http://proxy.example:8080',
+    npm_config_registry:'https://registry.npmmirror.com',
     NODE_OPTIONS:'--require=electron-hack',
     ELECTRON_RUN_AS_NODE:'1',
     CI:'false',
@@ -27,6 +30,22 @@ it('keeps enterprise plugin installs free of Electron shell environment variable
   expect(env.SECRET_TOKEN).toBeUndefined();
   expect(env.PATH?.startsWith('/runtime/node/bin')).toBe(true);
   expect(env.SystemRoot).toBe('C:\\Windows');
+  expect(env.SystemDrive).toBe('C:');
+  expect(env.HTTPS_PROXY).toBe('http://proxy.example:8080');
+  expect(env.npm_config_registry).toBe('https://registry.npmmirror.com');
+});
+
+it('resolves hoisted production dependencies from ancestor node_modules',()=>{
+  const root=mkdtempSync(join(tmpdir(),'enterprise-hoist-'));
+  try{
+    const plugin=join(root,'node_modules','workdsh-plugin-enterprise-collaboration');
+    const hoisted=join(root,'node_modules','@deepseek-ai','schemastery');
+    mkdirSync(plugin,{recursive:true});
+    mkdirSync(hoisted,{recursive:true});
+    writeFileSync(join(hoisted,'package.json'),JSON.stringify({name:'@deepseek-ai/schemastery',version:'3.18.5'}));
+    expect(resolveInstalledPackage(plugin,'@deepseek-ai/schemastery')).toBe(hoisted);
+    expect(resolveInstalledPackage(plugin,'missing-dep')).toBeUndefined();
+  }finally{rmSync(root,{recursive:true,force:true});}
 });
 
 it('discovers explicitly installed enterprise code and rejects incompatible versions without granting identity',()=>{
