@@ -36,11 +36,14 @@ WORKDSH_DEPLOYMENT_CONFIG=/absolute/path/company.json pnpm run package:dir
 
 ```sh
 pnpm install --frozen-lockfile
-corepack pnpm --dir apps/web install --frozen-lockfile
-corepack pnpm --dir apps/web build
-node apps/desktop/scripts/pack-workdsh-profile.mjs apps/web
+pnpm run build:packages
+node apps/desktop/scripts/pack-workdsh-profile.mjs packages
 pnpm dev
 ```
+
+中间两步是一次性的：把共享功能包打进 `apps/desktop/build/workdsh-profile-release`，
+`dev` 每次运行都会基于它重新准备 Profile。Windows 上仓库根目录的 `start.bat desktop`
+一次双击跑完这一串。
 
 `dev` 构建外壳、准备固定版本 Profile 和主运行时，再启动 Electron。图形启动保持显式。无界面验证使用：
 

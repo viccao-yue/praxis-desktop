@@ -36,11 +36,15 @@ Use Node.js `>=24.9.0` and pnpm `11.28.5`. At the repository root:
 
 ```sh
 pnpm install --frozen-lockfile
-corepack pnpm --dir apps/web install --frozen-lockfile
-corepack pnpm --dir apps/web build
-node apps/desktop/scripts/pack-workdsh-profile.mjs apps/web
+pnpm run build:packages
+node apps/desktop/scripts/pack-workdsh-profile.mjs packages
 pnpm dev
 ```
+
+The middle two lines are one-time: they pack the shared packages into
+`apps/desktop/build/workdsh-profile-release`, which `dev` re-prepares on every run. On
+Windows, `start.bat desktop` at the repository root runs this whole chain from one
+double-click.
 
 `dev` builds the carrier, prepares its pinned Profile and primary runtime, then launches Electron. Keep graphical launch explicit. Headless verification uses:
 

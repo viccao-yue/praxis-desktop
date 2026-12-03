@@ -112,6 +112,10 @@ pnpm --filter workdsh-web start          # 或：node apps/web/scripts/start.mjs
 
 打开 `http://127.0.0.1:39077/`。
 
+Windows 上仓库根目录的 `start.bat` 一次双击就做同样的事：检查 Node 与 pnpm、跑
+`pnpm install --frozen-lockfile`、再启动这个前台并打开浏览器。`start.bat check` 只检查环境，
+`start.bat build` 先重建 `workdsh-bundle`，`start.bat desktop` 改为启动 Electron 外壳。
+
 - **首次启动**：名册为空，前台给 `/setup` 并要求创建 owner 账号；提交后即成为 owner 并
   直接登录。
 - **之后每次启动**：`/login` 列出所有 active 成员，用它被设定的账号与口令登录。

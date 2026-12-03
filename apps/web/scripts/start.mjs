@@ -4,9 +4,11 @@
  *
  * An instance is one organization: this process terminates HTTP and WebSocket,
  * authenticates the member, decides what that member may ask for, and forwards
- * everything else to that member's own Host process. Members are separated by the
- * operating system, not by a policy layer, so a member's sessions, files,
- * attachments and credentials are theirs alone.
+ * everything else to that member's own Host process. Members are separated by one
+ * process and one `DSH_HOME` each — the product layer, not the operating system:
+ * every member host runs under the same OS account, so a member who starts a shell
+ * in their own host can read the other homes directly. A deployment that needs that
+ * separation must give each member their own account or container.
  *
  * The organization keeps one copy of what must be shared: the plugin composition
  * every member host composes, and the model policy each host receives.

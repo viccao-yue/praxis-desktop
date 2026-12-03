@@ -45,7 +45,7 @@ const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding:
 const releaseDirectory = join(root, 'apps/desktop', 'build', `workdsh-profile-release-${source}-${commit.slice(0, 12)}-${Date.now()}`)
 
 if (source === 'local') {
-  run('Build the shared kaiwu packages', corepack, ['pnpm', '--dir', packagesRoot, 'run', 'build'])
+  run('Build the shared kaiwu packages', corepack, ['pnpm', '-r', '--filter', './packages/**', 'run', 'build'])
   run('Pack this commit\'s Desktop feature composition', process.execPath, [join(root, 'apps/desktop', 'scripts', 'pack-workdsh-profile.mjs'), packagesRoot, releaseDirectory])
   run('Pack enterprise connection delivery archive', process.execPath, [join(packagesRoot, 'tooling', 'scripts', 'pack-enterprise-connection.mjs'), join(releaseDirectory, 'enterprise-plugins')])
   const desktopManifestPath = join(releaseDirectory, 'release-manifest.json')

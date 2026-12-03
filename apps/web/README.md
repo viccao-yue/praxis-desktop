@@ -139,6 +139,11 @@ pnpm --filter workdsh-web start          # or: node apps/web/scripts/start.mjs
 
 Open `http://127.0.0.1:39077/`.
 
+On Windows, `start.bat` at the repository root does the same from one double-click: it
+checks Node and pnpm, runs `pnpm install --frozen-lockfile`, then starts this door and
+opens the browser. `start.bat check` only checks the environment, `start.bat build`
+rebuilds `workdsh-bundle` first, `start.bat desktop` launches the Electron shell instead.
+
 - **First start** — the roster is empty, so the door serves `/setup` and asks for an
   owner account. Submitting it creates the owner *and* signs you in.
 - **Every later start** — `/login` lists the active members; sign in with the
