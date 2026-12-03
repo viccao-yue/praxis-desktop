@@ -23,6 +23,9 @@ function fixture() {
   writeFileSync(join(source, 'profile-installation.json'), JSON.stringify(base))
   return { root, source, home, base }
 }
+function plantMnemonDefaults(source: string): void {
+  writeFileSync(join(source, 'praxis-default-mnemon.patch.yml'), readFileSync(new URL('../scripts/praxis-default-mnemon.patch.yml', import.meta.url)))
+}
 it('uses official installation anchoring without a shared writable module symlink, and preserves user changes', () => {
   const { source, home, base } = fixture()
   const first = materializeRuntimeProfile(source, home)
@@ -95,6 +98,7 @@ it('on overlay upgrade replaces dsh-living-memory with dsh-mnemon in personal an
   writeFileSync(join(first.profile, 'node_modules', 'dsh-living-memory', 'package.json'), JSON.stringify({ name: 'dsh-living-memory', version: '0.2.10' }))
   markProfileUpdated(source, first.profile)
 
+  plantMnemonDefaults(source)
   writeFileSync(join(source, 'package.json'), JSON.stringify({
     ...base,
     dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'workdsh-plugin-skills', 'dsh-mnemon'] } },
@@ -129,6 +133,33 @@ it('on overlay upgrade replaces dsh-living-memory with dsh-mnemon in personal an
   const enterpriseNext = JSON.parse(readFileSync(enterpriseManifest, 'utf8'))
   expect(enterpriseNext.dsh.profile.bundles).toContain('dsh-mnemon')
   expect(enterpriseNext.dsh.profile.bundles).not.toContain('dsh-living-memory')
+})
+
+it('seeds Memory System defaults in both spaces without overwriting saved mnemon settings', () => {
+  const { source, home, base } = fixture()
+  plantMnemonDefaults(source)
+  const homes = [home, join(home, '..', 'enterprise-home')]
+  const userPatch = '- id: mnemon\n  config:\n    confirmWrites: false\n'
+  writeFileSync(join(source, 'package.json'), JSON.stringify({
+    ...base,
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'workdsh-plugin-skills', 'dsh-mnemon'] } },
+  }))
+  for (const [index, space] of homes.entries()) {
+    const first = materializeRuntimeProfile(source, space)
+    const seeded = readFileSync(join(first.profile, 'cordis.patch.yml'), 'utf8')
+    expect(seeded).toContain('strategyTypeId: default-three-tier')
+    expect(seeded).toContain('mnemon-strategy-auto-capture')
+    expect(seeded).toContain('confirmWrites: true')
+    writeFileSync(join(first.profile, 'cordis.patch.yml'), index === 0 ? userPatch : '- id: better-sidebar\n  config:\n    tabsEnabled:\n      git: true\n')
+    markProfileUpdated(source, first.profile)
+    const again = materializeRuntimeProfile(source, space)
+    const current = readFileSync(join(again.profile, 'cordis.patch.yml'), 'utf8')
+    if (index === 0) expect(current).toBe(userPatch)
+    else {
+      expect(current).toContain('strategyTypeId: default-three-tier')
+      expect(current).toContain('git: true')
+    }
+  }
 })
 
 it('seeds editable context defaults in both spaces without overwriting existing context settings', () => {
