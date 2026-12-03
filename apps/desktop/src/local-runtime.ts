@@ -1,6 +1,6 @@
 /** Writable Profile/configuration over the official installation anchor. No custom Loader. */
 import { createHash, randomUUID } from 'node:crypto'
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEFAULT_SCHEMA, Type, load, dump } from 'js-yaml'
@@ -175,6 +175,57 @@ function baseDigest(source: string, base: ProfilePackage, version: string): stri
     .update(existsSync(workspace) ? readFileSync(workspace) : '').digest('hex')
 }
 
+function fileDigest(path: string): string {
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
+}
+
+/** Filenames under package-cache that memberDefaults pins via file: specs. */
+function ownedPackageCacheFiles(base: ProfilePackage): Set<string> {
+  const files = new Set<string>()
+  for (const section of ['dependencies', 'optionalDependencies'] as const) {
+    for (const value of Object.values(base[section] ?? {})) {
+      if (typeof value !== 'string') continue
+      const match = /(?:^|\/)package-cache\/(.+)$/u.exec(value.replaceAll('\\', '/'))
+      if (match?.[1]) files.add(match[1])
+    }
+  }
+  return files
+}
+
+/**
+ * Mirror the immutable runtime package-cache into the Home. Same filenames with
+ * different bytes (e.g. 企业连接 peer bump at unchanged version) must overwrite;
+ * otherwise preflight keeps disabling the stale install forever.
+ */
+function syncPackageCache(source: string, home: string, ownedFiles: Set<string>): boolean {
+  const sourceCache = join(source, '..', '..', 'package-cache')
+  const targetCache = join(home, 'package-cache')
+  if (!existsSync(sourceCache)) return false
+  mkdirSync(targetCache, { recursive: true, mode: 0o700 })
+  let ownedChanged = false
+  const walk = (relative = ''): void => {
+    const fromDir = relative ? join(sourceCache, relative) : sourceCache
+    for (const name of readdirSync(fromDir)) {
+      const from = join(fromDir, name)
+      const nextRelative = relative ? join(relative, name) : name
+      const to = join(targetCache, nextRelative)
+      if (statSync(from).isDirectory()) {
+        mkdirSync(to, { recursive: true, mode: 0o700 })
+        walk(nextRelative)
+        continue
+      }
+      const stale = !existsSync(to) || fileDigest(from) !== fileDigest(to)
+      if (!stale) continue
+      mkdirSync(dirname(to), { recursive: true, mode: 0o700 })
+      copyFileSync(from, to)
+      const posix = nextRelative.replaceAll('\\', '/')
+      if (ownedFiles.has(name) || ownedFiles.has(posix)) ownedChanged = true
+    }
+  }
+  walk()
+  return ownedChanged
+}
+
 function updatePackagePolicy(source: string, target: string): boolean {
   const policy = join(source, 'pnpm-workspace.yaml'), current = join(target, 'pnpm-workspace.yaml')
   if (!existsSync(policy)) return false
@@ -275,9 +326,8 @@ export function materializeRuntimeProfile(source: string, home: string): { profi
     && base.dsh?.profile?.bundles?.includes(CONTEXT_PACKAGE)) seedContextDefaults(source, target)
   const policyChanged = updatePackagePolicy(source, target)
   if (policyChanged && existsSync(modules)) changed = true
-  const cache = join(home, 'package-cache')
-  const sourceCache = join(source, '..', '..', 'package-cache')
-  if (existsSync(sourceCache)) cpSync(sourceCache, cache, { recursive: true, force: false, errorOnExist: false })
+  // Product-owned archives (企业连接) keep stable filenames across peer bumps; refresh bytes and reinstall.
+  if (syncPackageCache(source, home, ownedPackageCacheFiles(base))) changed = true
   syncBundledCompatibility(source, target, digest)
   // Settings already lists IM机器人; do not also pin it in the personal sidebar.
   hideImSidebar(home)

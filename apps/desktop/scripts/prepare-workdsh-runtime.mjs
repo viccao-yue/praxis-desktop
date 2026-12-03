@@ -17,12 +17,16 @@ import { patchSkillhubPlazaAt } from '../../../scripts/praxis/patch-skillhub-pla
 import { patchSidebarIconsAt } from '../../../scripts/praxis/patch-sidebar-icons.mjs'
 import { patchPluginDisplayNamesAt } from '../../../scripts/praxis/patch-plugin-display-names.mjs'
 import { patchSidebarTogglesAt } from '../../../scripts/praxis/patch-sidebar-toggles.mjs'
+import { patchBetterSidebarSettingsIconAt } from '../../../scripts/praxis/patch-better-sidebar-settings-icon.mjs'
+import { patchHidePluginsSidebarAt } from '../../../scripts/praxis/patch-hide-plugins-sidebar.mjs'
+import { patchUnpinRemotionAt } from '../../../scripts/praxis/patch-unpin-remotion.mjs'
 import { patchAppearanceDarkDialogAt } from '../../../scripts/praxis/patch-appearance-dark-dialog.mjs'
 import { patchRemotionNativeAt } from '../../../scripts/praxis/patch-remotion-native.mjs'
 import { patchRemotionJobAt } from '../../../scripts/praxis/patch-remotion-job.mjs'
 import { patchRemotionJobBarAt } from '../../../scripts/praxis/patch-remotion-job-bar.mjs'
 import { patchEmailNativeAt } from '../../../scripts/praxis/patch-email-native.mjs'
 import { patchDshMailZhAt } from '../../../scripts/praxis/patch-dsh-mail-zh.mjs'
+import { patchSessionCleanerSettingsAt } from '../../../scripts/praxis/patch-session-cleaner-settings.mjs'
 import { patchSettingsNavIconsAt } from '../../../scripts/praxis/patch-settings-nav-icons.mjs'
 const architecture = runtimeArchitecture()
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -173,6 +177,12 @@ function verifyInstalled() {
   patchSidebarIconsAt(profile)
   patchPluginDisplayNamesAt(profile)
   patchSidebarTogglesAt(profile)
+  // Praxis: 侧边卡片 settings-nav must not keep the fallback gear beside its glyph.
+  patchBetterSidebarSettingsIconAt(profile)
+  // Praxis: 插件 stays reachable from 更多 → 浏览更多插件; hide the duplicate pin.
+  patchHidePluginsSidebarAt(profile)
+  // Praxis: Remotion lives under 更多, not the primary sidebar pin list.
+  patchUnpinRemotionAt(profile)
   // Praxis: settings dialog must follow 深色模式. The appearance plugin's light
   // #root rule otherwise keeps the dialog white while its text goes light.
   patchAppearanceDarkDialogAt(profile)
@@ -186,7 +196,9 @@ function verifyInstalled() {
   patchEmailNativeAt(profile)
   // Praxis: optional @lucagiftzek/dsh-mail Chinese overlay + button contrast (no-op if absent).
   patchDshMailZhAt(profile)
-  // Praxis: IM机器人 / 视觉模型 / ComfyUI / 邮件 each get their own settings-nav glyph.
+  // Praxis: optional 会话回收站 lives under 设置, not the sidebar footer (no-op if absent).
+  patchSessionCleanerSettingsAt(profile)
+  // Praxis: IM机器人 / 视觉模型 / ComfyUI / 邮件 / 会话回收站 each get their own settings-nav glyph.
   patchSettingsNavIconsAt(profile)
   for (const id of ['workdsh-installation-probe', 'workdsh-identity-local', 'workdsh-access', 'workdsh-audit', 'workdsh-workbenches']) {
     if (!config.stdout.includes('id: ' + id)) throw new Error('Missing required infrastructure: ' + id)
