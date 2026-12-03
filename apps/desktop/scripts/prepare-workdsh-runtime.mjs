@@ -87,15 +87,21 @@ function verifyWindowsSafeRootPackages() {
     }
   }
 }
+/** Bundled clients may keep Chinese UI as `\uXXXX` escapes; compare after decode. */
+function decodeJsUnicode(source) {
+  return source.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)))
+}
+
 /** Settings → 企业账号 comes from the packed connection client, not the empty Host apply(). */
 function verifyEnterpriseConnectionSettingsClient(connectionRoot) {
   const client = join(connectionRoot, 'client.browser.js')
   if (!existsSync(client)) throw new Error('企业连接缺少 Settings Client：client.browser.js')
   const source = readFileSync(client, 'utf8')
+  const text = decodeJsUnicode(source)
   if (!source.includes('id: "workdsh-enterprise-connection"')) {
     throw new Error('企业连接 Client 的 ModuleLoader id 必须是 workdsh-enterprise-connection')
   }
-  if (!source.includes('settings.section') || !source.includes('企业账号') || !source.includes('连接企业')) {
+  if (!source.includes('settings.section') || !text.includes('企业账号') || !text.includes('连接企业')) {
     throw new Error('企业连接 Client 未包含设置 → 企业账号 → 连接企业入口')
   }
 }
