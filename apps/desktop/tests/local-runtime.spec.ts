@@ -122,7 +122,9 @@ it('seeds editable context defaults in both spaces without overwriting existing 
   base.dsh.profile.bundles.push('dsh-context')
   writeFileSync(join(source, 'package.json'), JSON.stringify(base))
   const defaultsFile = 'praxis-default-context.patch.yml'
-  writeFileSync(join(source, defaultsFile), readFileSync(new URL(`../scripts/${defaultsFile}`, import.meta.url)))
+  // The product defaults live in the shared composition, not in this package's
+  // scripts directory: both shells read the same files.
+  writeFileSync(join(source, defaultsFile), readFileSync(new URL(`../../../profiles/shared/praxis-defaults/${defaultsFile}`, import.meta.url)))
   for (const [index, space] of homes.entries()) {
     const upgraded = materializeRuntimeProfile(source, space)
     const fresh = materializeRuntimeProfile(source, `${space}-new`)

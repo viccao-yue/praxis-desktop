@@ -109,7 +109,7 @@ Web 是**服务器上的 harness**，员工只开网页、不装东西。因此�
 
 ### 3.2 打包与发布
 
-`apps/desktop/scripts/`：`package-win{,-portable}.ts`、`release-mac.ts`、`release-preflight.ts`、`windows-nsis-ab.ts`、`verify-{win-installer,win-portable,mac-release,electron-fuses,workdsh-carrier,installation-anchor,product-plugin-inventory}.ts`、`official-desktop-release.mjs`（7z/归档/校验）、图标生成、entitlements、`accept-*.mjs`。
+`apps/desktop/scripts/`：`package-win{,-portable}.ts`、`release-mac.ts`、`release-preflight.ts`、`verify-{win-installer,win-portable,mac-release,electron-fuses,workdsh-carrier,installation-anchor,product-plugin-inventory}.ts`、`official-desktop-release.mjs`（7z/归档/校验）、图标生成、entitlements、`accept-*.mjs`、`smoke-windows-installer-upgrade.ps1`（手动：上一版安装包 + 本版安装包验升级路径）。2026-12-03 删掉了 NSIS A/B 装置（7 个文件 / 128 KB，CI 只跑过它自己的单测）。
 
 ### 3.3 安装根构建 + 官方源码补丁
 
@@ -165,7 +165,7 @@ Web 是**服务器上的 harness**，员工只开网页、不装东西。因此�
 | 6 | `dsh plugin` 与成员自装 | 不支持 | Web 不传 `packageManager`，写了也不知道写哪儿 |
 | 7 | 企业身份进 Web | 未接线 | 前台只有 `identity-local`；`identity-oidc` / `identity-enterprise` 已存在但无入口 |
 | 8 | Desktop「不再可用」 | 未定位 | 用户要求先只看 Web；home 状态看起来完好 |
-| 9 | 双语文档门槛 | 空转 | 故意改坏 hash 仍通过、文件全未跟踪 |
+| 9 | ~~双语文档门槛~~ | **已删除**（2026-12-03） | 实测抓不到被改坏的 hash（输出恒为 `1 records and 2 documents are consistent`），且全仓库只有 2 对中英文文件；实现、测试与两个 `README.i18n.yaml` 一并删除，不再假装有这个闸门 |
 | 10 | Desktop 测试 6 红 | 既有 | Windows symlink EPERM（`tests/materialize-profile-modules.spec.ts`） |
 | 11 | 身份卡确认框 | 已实现 | 用原生 `<dialog>`，没复用 `workdsh-ui` 的 `Modal`（要加依赖），记一致性债 |
 | 12 | 成员磁盘配额 | 没有 | 成员能把任意大的文件传上服务器；运维缺口，未做 |

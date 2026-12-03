@@ -47,7 +47,6 @@ pnpm dev
 ```sh
 pnpm test
 pnpm typecheck
-pnpm check:bilingual-docs
 pnpm check:desktop-dsh-alignment
 ```
 

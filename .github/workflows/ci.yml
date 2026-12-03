@@ -47,8 +47,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          node --test scripts/bilingual-docs.test.mjs scripts/ci-scope.test.mjs
-          node scripts/verify-bilingual-docs.mjs
+          node --test scripts/ci-scope.test.mjs
           if [[ "$EVENT_NAME" == "workflow_dispatch" || "$REF_TYPE" == "tag" ]]; then
             product=true
             desktop=true
