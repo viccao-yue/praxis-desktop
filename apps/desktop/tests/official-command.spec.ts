@@ -8,7 +8,10 @@ import { runOfficialCommand } from '../src/official-command.ts'
 import * as owned from '../src/owned-process.ts'
 
 const homes: string[] = []
-const integrationTimeout = process.platform === 'win32' ? 20_000 : 5_000
+// Windows CI runners are slower to reap killed Node children; keep headroom for
+// timeout/stopOwnedProcess cases plus afterEach cleanup of locked temp homes.
+const integrationTimeout = process.platform === 'win32' ? 45_000 : 5_000
+const hookTimeout = process.platform === 'win32' ? 60_000 : 10_000
 
 /** Windows may keep a handle on the temp home until the spawned CLI fully exits. */
 async function removeHome(home: string): Promise<void> {
@@ -31,7 +34,7 @@ async function removeHome(home: string): Promise<void> {
 afterEach(async () => {
   vi.restoreAllMocks()
   for (const home of homes.splice(0)) await removeHome(home)
-})
+}, hookTimeout)
 function fixture(source: string) {
   const home = mkdtempSync(join(tmpdir(), 'workdsh-cli-diagnostic-')); homes.push(home)
   const launcher = join(home, 'cli.mjs'); writeFileSync(launcher, source)

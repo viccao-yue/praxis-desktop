@@ -58,6 +58,27 @@ it('carries bundled optional enterprise-connection into new Homes and schedules 
   expect(JSON.parse(readFileSync(join(first.profile, 'package.json'), 'utf8')).dsh.profile.bundles).not.toContain('workdsh-provider-identity-enterprise')
 })
 
+it('refreshes same-named package-cache archives and schedules reinstall when bytes change', () => {
+  const { root, source, home, base } = fixture()
+  const filename = 'workdsh-enterprise-connection-0.1.0-alpha.2.tgz'
+  const releaseCache = join(root, 'bundle', 'package-cache')
+  mkdirSync(releaseCache, { recursive: true })
+  writeFileSync(join(releaseCache, filename), 'old-enterprise-bytes')
+  writeFileSync(join(source, 'package.json'), JSON.stringify({
+    ...base,
+    optionalDependencies: { 'workdsh-enterprise-connection': `file:../../package-cache/${filename}` },
+  }))
+  const first = materializeRuntimeProfile(source, home)
+  expect(first.changed).toBe(true)
+  markProfileUpdated(source, first.profile)
+  expect(readFileSync(join(home, 'package-cache', filename), 'utf8')).toBe('old-enterprise-bytes')
+
+  writeFileSync(join(releaseCache, filename), 'new-enterprise-bytes-with-0.2.2-peers')
+  const upgraded = materializeRuntimeProfile(source, home)
+  expect(upgraded.changed).toBe(true)
+  expect(readFileSync(join(home, 'package-cache', filename), 'utf8')).toBe('new-enterprise-bytes-with-0.2.2-peers')
+})
+
 it('on overlay upgrade replaces dsh-living-memory with dsh-mnemon in personal and enterprise Homes', () => {
   const { source, home, base } = fixture()
   writeFileSync(join(source, 'package.json'), JSON.stringify({

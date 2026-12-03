@@ -17,12 +17,16 @@ import { patchSkillhubPlazaAt } from '../../../scripts/praxis/patch-skillhub-pla
 import { patchSidebarIconsAt } from '../../../scripts/praxis/patch-sidebar-icons.mjs'
 import { patchPluginDisplayNamesAt } from '../../../scripts/praxis/patch-plugin-display-names.mjs'
 import { patchSidebarTogglesAt } from '../../../scripts/praxis/patch-sidebar-toggles.mjs'
+import { patchBetterSidebarSettingsIconAt } from '../../../scripts/praxis/patch-better-sidebar-settings-icon.mjs'
+import { patchHidePluginsSidebarAt } from '../../../scripts/praxis/patch-hide-plugins-sidebar.mjs'
+import { patchUnpinRemotionAt } from '../../../scripts/praxis/patch-unpin-remotion.mjs'
 import { patchAppearanceDarkDialogAt } from '../../../scripts/praxis/patch-appearance-dark-dialog.mjs'
 import { patchRemotionNativeAt } from '../../../scripts/praxis/patch-remotion-native.mjs'
 import { patchRemotionJobAt } from '../../../scripts/praxis/patch-remotion-job.mjs'
 import { patchRemotionJobBarAt } from '../../../scripts/praxis/patch-remotion-job-bar.mjs'
 import { patchEmailNativeAt } from '../../../scripts/praxis/patch-email-native.mjs'
 import { patchDshMailZhAt } from '../../../scripts/praxis/patch-dsh-mail-zh.mjs'
+import { patchSessionCleanerSettingsAt } from '../../../scripts/praxis/patch-session-cleaner-settings.mjs'
 import { patchSettingsNavIconsAt } from '../../../scripts/praxis/patch-settings-nav-icons.mjs'
 const architecture = runtimeArchitecture()
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -84,6 +88,18 @@ function verifyWindowsSafeRootPackages() {
     }
   }
 }
+/** Settings → 企业账号 comes from the packed connection client, not the empty Host apply(). */
+function verifyEnterpriseConnectionSettingsClient(connectionRoot) {
+  const client = join(connectionRoot, 'client.browser.js')
+  if (!existsSync(client)) throw new Error('企业连接缺少 Settings Client：client.browser.js')
+  const source = readFileSync(client, 'utf8')
+  if (!source.includes('id: "workdsh-enterprise-connection"')) {
+    throw new Error('企业连接 Client 的 ModuleLoader id 必须是 workdsh-enterprise-connection')
+  }
+  if (!source.includes('settings.section') || !source.includes('企业账号') || !source.includes('连接企业')) {
+    throw new Error('企业连接 Client 未包含设置 → 企业账号 → 连接企业入口')
+  }
+}
 function verifyInstalled() {
   const base = readJson(join(profile, 'package.json'))
   verifyDefaultProfile(base)
@@ -117,6 +133,7 @@ function verifyInstalled() {
       throw new Error('Shipped enterprise package is missing the compatible Desktop entry: ' + item.name)
     }
   }
+  verifyEnterpriseConnectionSettingsClient(join(profile, 'node_modules', 'workdsh-enterprise-connection'))
   // Official resolution traverses dependencies + peers, while its product
   // manager lists only dependencies. Derive a read-only installation anchor
   // from this one Profile project, without adding another package installation.
@@ -160,6 +177,12 @@ function verifyInstalled() {
   patchSidebarIconsAt(profile)
   patchPluginDisplayNamesAt(profile)
   patchSidebarTogglesAt(profile)
+  // Praxis: 侧边卡片 settings-nav must not keep the fallback gear beside its glyph.
+  patchBetterSidebarSettingsIconAt(profile)
+  // Praxis: 插件 stays reachable from 更多 → 浏览更多插件; hide the duplicate pin.
+  patchHidePluginsSidebarAt(profile)
+  // Praxis: Remotion lives under 更多, not the primary sidebar pin list.
+  patchUnpinRemotionAt(profile)
   // Praxis: settings dialog must follow 深色模式. The appearance plugin's light
   // #root rule otherwise keeps the dialog white while its text goes light.
   patchAppearanceDarkDialogAt(profile)
@@ -173,7 +196,9 @@ function verifyInstalled() {
   patchEmailNativeAt(profile)
   // Praxis: optional @lucagiftzek/dsh-mail Chinese overlay + button contrast (no-op if absent).
   patchDshMailZhAt(profile)
-  // Praxis: IM机器人 / 视觉模型 / ComfyUI / 邮件 each get their own settings-nav glyph.
+  // Praxis: optional 会话回收站 lives under 设置, not the sidebar footer (no-op if absent).
+  patchSessionCleanerSettingsAt(profile)
+  // Praxis: IM机器人 / 视觉模型 / ComfyUI / 邮件 / 会话回收站 each get their own settings-nav glyph.
   patchSettingsNavIconsAt(profile)
   for (const id of ['workdsh-installation-probe', 'workdsh-identity-local', 'workdsh-access', 'workdsh-audit', 'workdsh-workbenches']) {
     if (!config.stdout.includes('id: ' + id)) throw new Error('Missing required infrastructure: ' + id)
