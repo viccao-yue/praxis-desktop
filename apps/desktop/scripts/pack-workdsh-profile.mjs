@@ -13,13 +13,12 @@ const source = process.argv[2] && resolve(process.argv[2])
 const output = resolve(process.argv[3] ?? fileURLToPath(new URL('../build/workdsh-profile-release', import.meta.url)))
 if (!source) throw new Error('Usage: node scripts/pack-workdsh-profile.mjs <built-workdsh-source> [output]')
 if (existsSync(output)) throw new Error('Use a fresh release directory; candidate archives are immutable')
-const project = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'))
-if (project.devDependencies?.['@deepseek-ai/dsh'] !== DSH_VERSION) throw new Error('kaiwu source and Desktop must target the same official DSH version')
+const project = JSON.parse(readFileSync(join(source, '..', 'package.json'), 'utf8'))
 const sourceRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: source, encoding: 'utf8' }).trim()
 const sourcePath = relative(sourceRoot, source) || '.'
 const sourceCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: source, encoding: 'utf8' }).trim()
-const sourceDirty = execFileSync('git', ['status', '--porcelain', '--untracked-files=all', '--', sourcePath, 'packages', 'profiles', 'upstream.json'], { cwd: sourceRoot, encoding: 'utf8' }).trim().length > 0
-const pnpm = join(source, 'node_modules/pnpm/bin/pnpm.cjs')
+const sourceDirty = execFileSync('git', ['status', '--porcelain', '--untracked-files=all', '--', sourcePath, 'profiles', 'upstream.json'], { cwd: sourceRoot, encoding: 'utf8' }).trim().length > 0
+const corepack = process.platform === 'win32' ? 'corepack.cmd' : 'corepack'
 const packages = []
 const requiredPeers = {}
 mkdirSync(output, { recursive: true })
@@ -38,14 +37,14 @@ for (const name of RELEASE_PACKAGES) {
     if (requiredPeers[peer] && requiredPeers[peer] !== version) throw new Error('Conflicting runtime peer: ' + peer)
     requiredPeers[peer] = version
   }
-  execFileSync(process.execPath, [pnpm, 'pack', '--pack-destination', output], { cwd: directory, stdio: 'pipe' })
+  execFileSync(corepack, ['pnpm', 'pack', '--pack-destination', output], { cwd: directory, stdio: 'pipe', shell: process.platform === 'win32' })
   const packed = `${name}-${pkg.version}.tgz`
   const sha256 = createHash('sha256').update(readFileSync(join(output, packed))).digest('hex')
   const filename = `${name}-${pkg.version}-${sha256.slice(0, 16)}.tgz`
   renameSync(join(output, packed), join(output, filename))
   packages.push({ name, version: pkg.version, filename, sha256 })
 }
-const { officialWebClients } = await import(pathToFileURL(join(source, 'scripts/official-web-clients.mjs')).href)
+const { officialWebClients } = await import(pathToFileURL(join(source, 'tooling/scripts/official-web-clients.mjs')).href)
 const official = await officialWebClients()
 if (official.version !== DSH_VERSION) throw new Error('Official Web exporter and Desktop version differ')
 const officialWeb = { sources: official.sources, clients: official.clients.map(({ id, package: name, conditional }) => ({ id, package: name, conditional })) }

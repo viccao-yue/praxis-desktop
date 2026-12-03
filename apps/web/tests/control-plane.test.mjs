@@ -1,0 +1,667 @@
+/**
+ * The control plane, exercised through a real listening front door.
+ *
+ * Nothing here is mocked at the level that matters: a real roster document, a real
+ * credential store, real cookies, real HTTP. Only the member Host is a stand-in —
+ * an origin that echoes what reached it — so a test can assert the thing that
+ * actually matters about the design: **a refused request never reaches a Host**.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createAuditLog } from '../src/audit.mjs'
+import { instanceLayout } from '../src/instance.mjs'
+import { createMemberLoginSessions } from '../src/login-sessions.mjs'
+import { readRoster } from '../src/roster.mjs'
+import { createFrontDoor } from '../src/server.mjs'
+import { emptyCredentials, readCredentials, readModelPolicy, writeCredentials } from 'workdsh-instance'
+
+const workspace = () => mkdtempSync(join(tmpdir(), 'workdsh-control-'))
+
+const listen = server =>
+  new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`)))
+
+/**
+ * Start one instance with a stand-in member Host.
+ *
+ * `seen` records every request that reached the Host, which is how "the refusal
+ * happened here, not there" is proven rather than assumed.
+ */
+async function startInstance() {
+  const root = workspace()
+  const layout = instanceLayout(root)
+  mkdirSync(layout.root, { recursive: true })
+  writeCredentials(layout.credentialsFile, emptyCredentials())
+
+  const seen = []
+  const host = createServer((request, response) => {
+    const chunks = []
+    request.on('data', chunk => chunks.push(chunk))
+    request.on('end', () => {
+      const body = Buffer.concat(chunks).toString('utf8')
+      seen.push({ method: request.method, url: request.url, cookie: request.headers.cookie, body })
+      if (request.url === '/html') {
+        const page = '<!doctype html><html><body><div id="app"></div></body></html>'
+        response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': Buffer.byteLength(page) })
+        response.end(page)
+        return
+      }
+      const text = JSON.stringify({ reachedHost: true, path: request.url, echo: body })
+      response.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) })
+      response.end(text)
+    })
+  })
+  const hostOrigin = await listen(host)
+  const hostPort = Number(new URL(hostOrigin).port)
+
+  const stopped = []
+  const supervisor = {
+    ensure: async memberId => ({ port: hostPort, cookie: `dsh-host=${memberId}`, release: () => {} }),
+    stop: memberId => stopped.push(memberId),
+    shutdown: () => {},
+    invalidate: () => 0,
+    status: () => [],
+    revision: () => 'test',
+  }
+
+  const audit = createAuditLog(layout)
+  const sessions = createMemberLoginSessions({ rosterOf: () => readRoster(layout) })
+  const door = createFrontDoor({ layout, sessions, supervisor, audit })
+  const origin = await listen(door)
+
+  return {
+    root,
+    layout,
+    origin,
+    seen,
+    stopped,
+    async close() {
+      await new Promise(resolve => door.close(resolve))
+      await new Promise(resolve => host.close(resolve))
+      rmSync(root, { recursive: true, force: true })
+    },
+  }
+}
+
+/** A cookie-carrying client that never follows a redirect. */
+function client(origin) {
+  const jar = new Map()
+  const cookieHeader = () => [...jar.entries()].map(([name, value]) => `${name}=${value}`).join('; ')
+  const absorb = response => {
+    for (const entry of response.headers.getSetCookie?.() ?? []) {
+      const [pair] = entry.split(';')
+      const index = pair.indexOf('=')
+      const name = pair.slice(0, index).trim()
+      const value = pair.slice(index + 1).trim()
+      if (value === '') jar.delete(name)
+      else jar.set(name, value)
+    }
+  }
+  const call = async (method, path, body) => {
+    const response = await fetch(`${origin}${path}`, {
+      method,
+      redirect: 'manual',
+      headers: {
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(jar.size > 0 ? { cookie: cookieHeader() } : {}),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    absorb(response)
+    const type = response.headers.get('content-type') ?? ''
+    const payload = type.includes('application/json') ? await response.json() : await response.text()
+    return { status: response.status, body: payload, headers: response.headers }
+  }
+  return {
+    get: path => call('GET', path),
+    post: (path, body) => call('POST', path, body ?? {}),
+    patch: (path, body) => call('PATCH', path, body ?? {}),
+    put: (path, body) => call('PUT', path, body ?? {}),
+    del: (path, body) => call('DELETE', path, body),
+    /** One official RPC in the transport's own envelope, as a browser sends it. */
+    rpc: (endpoint, args) =>
+      call('POST', `/api/${endpoint}`, {
+        type: 'client-request',
+        rpcId: 'test',
+        method: endpoint,
+        payload: { args },
+      }),
+    clear: () => jar.clear(),
+  }
+}
+
+const SETUP = { id: 'owner', name: '所有者', secret: 'owner-secret' }
+
+/** An instance with one owner and one member, signed in as the owner. */
+async function bootstrapped() {
+  const instance = await startInstance()
+  const owner = client(instance.origin)
+  const created = await owner.post('/setup', SETUP)
+  assert.equal(created.status, 201)
+  const added = await owner.post('/admin/members', { id: 'carol', name: '卡罗尔', role: 'member', secret: 'carol-secret' })
+  assert.equal(added.status, 201)
+  return { ...instance, owner, carol: client(instance.origin) }
+}
+
+test('a brand-new instance asks for an owner and then never asks again', async () => {
+  const instance = await startInstance()
+  const browser = client(instance.origin)
+  try {
+    const page = await browser.get('/setup')
+    assert.equal(page.status, 200)
+    assert.match(page.body, /创建所有者/)
+
+    const created = await browser.post('/setup', SETUP)
+    assert.equal(created.status, 201)
+    assert.equal(created.body.member.role, 'owner')
+    assert.equal(typeof created.headers.getSetCookie?.()[0], 'string')
+
+    const roster = readRoster(instance.layout)
+    assert.equal(roster.members.length, 1)
+    assert.equal(roster.members[0].role, 'owner')
+    assert.equal(JSON.stringify(roster).includes('owner-secret'), false)
+
+    const again = await client(instance.origin).post('/setup', { id: 'second', secret: 'second-secret' })
+    assert.equal(again.status, 409)
+    assert.equal(again.body.error, 'setup-complete')
+  } finally {
+    await instance.close()
+  }
+})
+
+test('an uninitialized instance sends every page to the first-run page', async () => {
+  const instance = await startInstance()
+  try {
+    const response = await client(instance.origin).get('/')
+    assert.equal(response.status, 302)
+    assert.equal(response.headers.get('location'), '/setup')
+    const health = await client(instance.origin).get('/health')
+    assert.equal(health.body.initialized, false)
+  } finally {
+    await instance.close()
+  }
+})
+
+test('a browser without a cookie is sent to the login page; the client API is told 401', async () => {
+  const instance = await startInstance()
+  const browser = client(instance.origin)
+  try {
+    await browser.post('/setup', SETUP)
+    browser.clear()
+    // A page wants the login page, not a notice saying a login is needed.
+    const page = await browser.get('/')
+    assert.equal(page.status, 302)
+    assert.equal(page.headers.get('location'), '/login')
+    // The client API needs an answer it can carry, not a redirect.
+    const api = await browser.post('/api/session/list', {})
+    assert.equal(api.status, 401)
+    assert.equal(api.body.error, 'not-signed-in')
+    assert.deepEqual(instance.seen, [], 'nothing anonymous may reach a Host')
+  } finally {
+    await instance.close()
+  }
+})
+
+test('a member signs in with the password the owner set, and keeps their own session', async () => {
+  const instance = await bootstrapped()
+  try {
+    assert.equal((await instance.carol.post('/login', { memberId: 'carol', secret: 'wrong-secret' })).status, 401)
+    const opened = await instance.carol.post('/login', { memberId: 'carol', secret: 'carol-secret' })
+    assert.equal(opened.status, 200)
+    assert.equal(opened.body.member.role, 'member')
+
+    const who = await instance.carol.get('/whoami')
+    assert.equal(who.status, 200)
+    assert.equal(who.body.member.id, 'carol')
+    assert.equal(who.body.member.role, 'member')
+  } finally {
+    await instance.close()
+  }
+})
+
+test('the roster list is open to everyone, the console is not', async () => {
+  const instance = await bootstrapped()
+  try {
+    await instance.carol.post('/login', { memberId: 'carol', secret: 'carol-secret' })
+    const members = await instance.carol.get('/admin/members')
+    assert.equal(members.status, 403)
+    assert.equal(members.body.error, 'role-forbidden')
+
+    const console_ = await instance.carol.get('/admin')
+    assert.equal(console_.status, 403)
+    const api = await instance.carol.post('/admin/members', { id: 'mallory', secret: 'mallory-secret' })
+    assert.equal(api.status, 403)
+    assert.equal(api.body.error, 'role-forbidden')
+
+    const roster = readRoster(instance.layout)
+    assert.deepEqual(roster.members.map(member => member.id), ['owner', 'carol'])
+  } finally {
+    await instance.close()
+  }
+})
+
+test('a member keeps their own settings and loses the organization\'s', async () => {
+  const instance = await bootstrapped()
+  try {
+    await instance.carol.post('/login', { memberId: 'carol', secret: 'carol-secret' })
+
+    // The organization owns the provider configuration and the default model.
+    for (const ns of ['llm-pi-ai', 'agent-default-model', 'credentials']) {
+      const response = await instance.carol.rpc('settings/mutate', { ns, ops: [{ op: 'set', path: ['x'], value: 1 }] })
+      assert.equal(response.status, 403, ns)
+      assert.equal(response.body.error, 'forbidden-endpoint', ns)
+    }
+    // A write the door cannot attribute is not a member's to make.
+    const unattributable = await instance.carol.rpc('settings/mutate', { ops: [] })
+    assert.equal(unattributable.status, 403)
+    assert.equal(unattributable.body.error, 'forbidden-endpoint')
+
+    // Their own preferences are theirs, and the body survives the door.
+    const own = await instance.carol.rpc('settings/mutate', { ns: 'ui-theme', ops: [{ op: 'set', path: ['mode'], value: 'dark' }] })
+    assert.equal(own.status, 200)
+    assert.equal(own.body.reachedHost, true)
+    const forwarded = JSON.parse(own.body.echo)
+    assert.deepEqual(forwarded.payload.args, { ns: 'ui-theme', ops: [{ op: 'set', path: ['mode'], value: 'dark' }] })
+
+    assert.deepEqual(
+      instance.seen.map(entry => entry.url),
+      ['/api/settings/mutate'],
+      'only the member\'s own settings write reached the Host',
+    )
+  } finally {
+    await instance.close()
+  }
+})
+
+test('a member may never reach the organization-owned write surfaces', async () => {
+  const instance = await bootstrapped()
+  try {
+    await instance.carol.post('/login', { memberId: 'carol', secret: 'carol-secret' })
+    for (const [endpoint, args] of [
+      ['credentials/set', { ref: 'DEEPSEEK_API_KEY', value: 'sk-stolen' }],
+      ['credentials/unset', { ref: 'DEEPSEEK_API_KEY' }],
+      ['pluginManager/installBundle', { name: 'evil' }],
+      ['pluginMarket/search', { query: 'x' }],
+      ['dynamicCordisRunner/invoke', {}],
+      ['account/signOut', {}],
+      ['llm/listConfigurableProviders', {}],
+    ]) {
+      const response = await instance.carol.rpc(endpoint, args)
+      assert.equal(response.status, 403, endpoint)
+      assert.equal(response.body.error, 'forbidden-endpoint', endpoint)
+      assert.equal(response.body.endpoint, endpoint)
+    }
+    assert.deepEqual(instance.seen, [], 'a refused call must not reach the Host')
+    const credentials = readCredentials(instance.layout.credentialsFile)
+    assert.deepEqual(credentials.refs, {})
+
+    // Reading whether a key is configured changes nothing and is how the official
+    // interface renders; the write is what the door refuses.
+    const described = await instance.carol.rpc('credentials/describe', { refs: ['DEEPSEEK_API_KEY'] })
+    assert.equal(described.status, 200)
+    assert.equal(described.body.reachedHost, true)
+
+    // The rest of the interface keeps working: reads and session calls go through.
+    const list = await instance.carol.rpc('session/list', {})
+    assert.equal(list.status, 200)
+    assert.equal(list.body.reachedHost, true)
+    const read = await instance.carol.rpc('settings/describe', {})
+    assert.equal(read.status, 200)
+    assert.equal(instance.seen.length, 3)
+  } finally {
+    await instance.close()
+  }
+})
+
+test('an administrator reaches what a member lost, and the same organization walls', async () => {
+  const instance = await bootstrapped()
+  try {
+    // Administrator-only surfaces stay with the administrator.
+    const inventory = await instance.owner.rpc('dynamicCordisRunner/inventory', {})
+    assert.equal(inventory.status, 200)
+    assert.equal(inventory.body.reachedHost, true)
+
+    // What belongs to the instance control plane is closed to every role: there
+    // must be exactly one place to configure a model.
+    for (const endpoint of ['credentials/set', 'pluginManager/installBundle', 'pluginMarket/search']) {
+      const response = await instance.owner.rpc(endpoint, {})
+      assert.equal(response.status, 403, endpoint)
+      assert.equal(response.body.error, 'forbidden-endpoint', endpoint)
+    }
+    // And a personal preference is still nobody else's business.
+    const own = await instance.owner.rpc('settings/mutate', { ns: 'ui-theme', ops: [] })
+    assert.equal(own.status, 200)
+  } finally {
+    await instance.close()
+  }
+})
+
+test('the hierarchy refuses self, peers and juniors alike', async () => {
+  const instance = await bootstrapped()
+  try {
+    await instance.owner.post('/admin/members', { id: 'dave', role: 'admin', secret: 'dave-secret' })
+    const dave = client(instance.origin)
+    await dave.post('/login', { memberId: 'dave', secret: 'dave-secret' })
+
+    const self = await instance.owner.patch('/admin/members/owner', { name: 'renamed' })
+    assert.equal(self.status, 409)
+    assert.equal(self.body.error, 'self-action-forbidden')
+
+    const peer = await dave.patch('/admin/members/dave', { role: 'member' })
+    assert.equal(peer.status, 409)
+    assert.equal(peer.body.error, 'self-action-forbidden')
+
+    const crossAdmin = await dave.patch('/admin/members/carol', { role: 'admin' })
+    assert.equal(crossAdmin.status, 200)
+    const nowPeer = await dave.patch('/admin/members/carol', { name: '卡罗尔' })
+    assert.equal(nowPeer.status, 409)
+    assert.equal(nowPeer.body.error, 'peer-action-forbidden')
+
+    const ontoOwner = await dave.patch('/admin/members/owner', { state: 'suspended' })
+    assert.equal(ontoOwner.status, 409)
+    assert.equal(ontoOwner.body.error, 'peer-action-forbidden')
+
+    const promoteSelf = await dave.patch('/admin/members/dave', { role: 'owner' })
+    assert.equal(promoteSelf.status, 409)
+  } finally {
+    await instance.close()
+  }
+})
+
+test('a member is not manageable by a plain member', async () => {
+  const instance = await bootstrapped()
+  try {
+    await instance.owner.post('/admin/members', { id: 'dave', role: 'member', secret: 'dave-secret' })
+    const dave = client(instance.origin)
+    await dave.post('/login', { memberId: 'dave', secret: 'dave-secret' })
+    const attempt = await dave.patch('/admin/members/carol', { name: 'x' })
+    assert.equal(attempt.status, 403)
+    assert.equal(attempt.body.error, 'role-forbidden')
+  } finally {
+    await instance.close()
+  }
+})
+
+test('suspension ends the process, refuses the cookie, and refuses a new login', async () => {
+  const instance = await bootstrapped()
+  try {
+    await instance.carol.post('/login', { memberId: 'carol', secret: 'carol-secret' })
+    assert.equal((await instance.carol.post('/api/session/list', {})).status, 200)
+
+    const suspended = await instance.owner.patch('/admin/members/carol', { state: 'suspended' })
+    assert.equal(suspended.status, 200)
+    assert.deepEqual(instance.stopped, ['carol'])
+
+    const again = await instance.carol.post('/api/session/list', {})
+    assert.equal(again.status, 403)
+    assert.equal(again.body.error, 'suspended')
+
+    const relogin = await client(instance.origin).post('/login', { memberId: 'carol', secret: 'carol-secret' })
+    assert.equal(relogin.status, 403)
+    assert.equal(relogin.body.error, 'suspended')
+
+    // The home survives; only the access did not.
+    const roster = readRoster(instance.layout)
+    assert.equal(roster.members.find(member => member.id === 'carol').state, 'suspended')
+  } finally {
+    await instance.close()
+  }
+})
+
+test('deleting needs a suspension, and a reset password signs the member out', async () => {
+  const instance = await bootstrapped()
+  try {
+    const early = await instance.owner.del('/admin/members/carol')
+    assert.equal(early.status, 409)
+    assert.equal(early.body.error, 'conflict')
+
+    await instance.owner.patch('/admin/members/carol', { state: 'suspended' })
+    const deleted = await instance.owner.del('/admin/members/carol')
+    assert.equal(deleted.status, 200)
+
+    await instance.owner.post('/admin/members', { id: 'dave', secret: 'dave-secret' })
+    const dave = client(instance.origin)
+    await dave.post('/login', { memberId: 'dave', secret: 'dave-secret' })
+    assert.equal((await dave.get('/whoami')).status, 200)
+
+    const reset = await instance.owner.post('/admin/members/dave/password', { secret: 'another-secret' })
+    assert.equal(reset.status, 200)
+    assert.equal((await dave.get('/whoami')).status, 401)
+    assert.equal((await client(instance.origin).post('/login', { memberId: 'dave', secret: 'another-secret' })).status, 200)
+  } finally {
+    await instance.close()
+  }
+})
+
+test('ownership moves by transfer and the old owner loses the owner-only routes', async () => {
+  const instance = await bootstrapped()
+  try {
+    await instance.owner.post('/admin/members', { id: 'dave', role: 'admin', secret: 'dave-secret' })
+    const dave = client(instance.origin)
+    await dave.post('/login', { memberId: 'dave', secret: 'dave-secret' })
+
+    const refused = await dave.post('/admin/ownership', { memberId: 'dave' })
+    assert.equal(refused.status, 403)
+    assert.equal(refused.body.error, 'role-forbidden')
+
+    const transferred = await instance.owner.post('/admin/ownership', { memberId: 'dave' })
+    assert.equal(transferred.status, 200)
+    assert.equal(transferred.body.owner, 'dave')
+    assert.equal(transferred.body.self.role, 'admin')
+
+    // The old owner is an admin now, so the owner-only route is closed to them.
+    const again = await instance.owner.post('/admin/ownership', { memberId: 'owner' })
+    assert.equal(again.status, 403)
+    assert.equal(again.body.error, 'role-forbidden')
+
+    const forward = await dave.post('/admin/ownership', { memberId: 'owner' })
+    assert.equal(forward.status, 200)
+    assert.equal(forward.body.owner, 'owner')
+    assert.equal(readRoster(instance.layout).members.filter(member => member.role === 'owner').length, 1)
+  } finally {
+    await instance.close()
+  }
+})
+
+test('the model policy is an organization decision, and the key never echoes back', async () => {
+  const instance = await bootstrapped()
+  try {
+    const empty = await instance.owner.get('/admin/models')
+    assert.equal(empty.status, 200)
+    assert.deepEqual(empty.body.providers, [])
+
+    const written = await instance.owner.put('/admin/models', {
+      providers: { deepseek: { apiKeyEnv: 'DEEPSEEK_API_KEY' } },
+      defaultModel: { provider: 'deepseek', model: 'deepseek-flash' },
+    })
+    assert.equal(written.status, 200)
+    assert.equal(written.body.providers.length, 1)
+    assert.equal(written.body.providers[0].credentialSet, false)
+    assert.equal(readModelPolicy(instance.layout.modelsFile).defaultModel.model, 'deepseek-flash')
+
+    const key = await instance.owner.put('/admin/models/credential', { route: 'deepseek', secret: 'sk-organization' })
+    assert.equal(key.status, 200)
+    assert.equal(key.body.providers[0].credentialSet, true)
+    assert.equal(JSON.stringify(key.body).includes('sk-organization'), false, 'a key must never leave the store')
+    assert.equal(readCredentials(instance.layout.credentialsFile).refs.DEEPSEEK_API_KEY, 'sk-organization')
+
+    const unknown = await instance.owner.put('/admin/models/credential', { route: 'nobody', secret: 'x' })
+    assert.equal(unknown.status, 404)
+
+    const invalid = await instance.owner.put('/admin/models', { providers: { 'bad route': {} } })
+    assert.equal(invalid.status, 400)
+
+    const cleared = await instance.owner.del('/admin/models/credential?route=deepseek')
+    assert.equal(cleared.status, 200)
+    assert.equal(cleared.body.providers[0].credentialSet, false)
+  } finally {
+    await instance.close()
+  }
+})
+
+test('a member cannot read or write the organization model policy', async () => {
+  const instance = await bootstrapped()
+  try {
+    await instance.owner.put('/admin/models', { providers: { deepseek: { apiKeyEnv: 'DEEPSEEK_API_KEY' } } })
+    await instance.carol.post('/login', { memberId: 'carol', secret: 'carol-secret' })
+    assert.equal((await instance.carol.get('/admin/models')).status, 403)
+    assert.equal((await instance.carol.put('/admin/models', { providers: {} })).status, 403)
+    assert.equal((await instance.carol.put('/admin/models/credential', { route: 'deepseek', secret: 'x' })).status, 403)
+  } finally {
+    await instance.close()
+  }
+})
+
+test('the resource valve removes a catalog package for everyone, and nothing else', async () => {
+  const instance = await bootstrapped()
+  try {
+    const before = await instance.owner.get('/admin/capabilities')
+    assert.equal(before.status, 200)
+    assert.ok(before.body.effective.bundles.includes('dsh-comfyui'))
+    assert.ok(before.body.switchable.includes('dsh-comfyui'), 'the client is told what it may switch off')
+    // Recorded when the organization was created, so a later drift is comparable.
+    assert.equal(before.body.recorded.dshVersion, before.body.effective.dshVersion)
+
+    const off = await instance.owner.put('/admin/capabilities', { disabledBundles: ['dsh-comfyui'] })
+    assert.equal(off.status, 200)
+    assert.equal(off.body.effective.bundles.includes('dsh-comfyui'), false)
+    assert.deepEqual(off.body.drift, ['dsh-comfyui'])
+    assert.equal(readRoster(instance.layout).disabledBundles.includes('dsh-comfyui'), true)
+
+    // An official bundle is the product, not a resource valve.
+    assert.equal((await instance.owner.put('/admin/capabilities', { disabledBundles: ['@deepseek-ai/dsh-base'] })).status, 400)
+    // And a nonsense name is refused rather than silently ignored.
+    assert.equal((await instance.owner.put('/admin/capabilities', { disabledBundles: ['not-a-package'] })).status, 400)
+
+    await instance.carol.post('/login', { memberId: 'carol', secret: 'carol-secret' })
+    assert.equal((await instance.carol.get('/admin/capabilities')).status, 403)
+    assert.equal((await instance.carol.put('/admin/capabilities', { disabledBundles: [] })).status, 403)
+
+    // The console is a client of this API, so the panel has to be in the page it serves.
+    const consolePage = await instance.owner.get('/admin')
+    assert.equal(consolePage.status, 200)
+    assert.match(consolePage.body, /data-tab="capabilities"/)
+    assert.match(consolePage.body, /id="capabilityRows"/)
+  } finally {
+    await instance.close()
+  }
+})
+
+test('every administrative action leaves an audit trail without secrets', async () => {
+  const instance = await bootstrapped()
+  try {
+    await instance.owner.put('/admin/models', { providers: { deepseek: { apiKeyEnv: 'DEEPSEEK_API_KEY' } } })
+    await instance.owner.put('/admin/models/credential', { route: 'deepseek', secret: 'sk-never-logged' })
+    const trail = await instance.owner.get('/admin/audit?limit=50')
+    assert.equal(trail.status, 200)
+    const actions = trail.body.entries.map(entry => entry.action)
+    for (const expected of ['organization.create', 'member.create', 'model.policy', 'model.credential.set']) {
+      assert.ok(actions.includes(expected), expected)
+    }
+    const text = readFileSync(instance.layout.auditFile, 'utf8')
+    assert.equal(text.includes('sk-never-logged'), false)
+    assert.equal(text.includes('owner-secret'), false)
+  } finally {
+    await instance.close()
+  }
+})
+
+test('every page this door serves carries a script that parses', async () => {
+  const instance = await startInstance()
+  try {
+    const setup = await client(instance.origin).get('/setup')
+    assert.equal(setup.status, 200)
+    const scripts = html => [...String(html).matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1])
+    for (const source of scripts(setup.body)) assert.doesNotThrow(() => new Function(source))
+
+    const browser = client(instance.origin)
+    await browser.post('/setup', SETUP)
+    const login = await client(instance.origin).get('/login')
+    assert.equal(login.status, 200)
+    for (const source of scripts(login.body)) assert.doesNotThrow(() => new Function(source))
+
+    const console_ = await browser.get('/admin')
+    assert.equal(console_.status, 200)
+    assert.match(console_.body, /组织管理/)
+    for (const source of scripts(console_.body)) assert.doesNotThrow(() => new Function(source))
+    // The console renders from the API only; it must never receive a hash.
+    assert.equal(console_.body.includes('scrypt'), false)
+  } finally {
+    await instance.close()
+  }
+})
+
+test('a display name is escaped wherever the door renders it', async () => {
+  const instance = await startInstance()
+  try {
+    const owner = client(instance.origin)
+    await owner.post('/setup', SETUP)
+    const hostile = '<img src=x onerror=alert(1)>'
+    const created = await owner.post('/admin/members', { id: 'mallory', name: hostile, secret: 'mallory-secret' })
+    assert.equal(created.status, 201)
+    // Stored verbatim, rendered escaped: the document keeps the name, the markup does not.
+    assert.equal(created.body.member.name, hostile)
+    const login = await client(instance.origin).get('/login')
+    assert.equal(login.status, 200)
+    assert.equal(String(login.body).includes(hostile), false, 'the login list must not carry injected markup')
+    assert.match(String(login.body), /&lt;img src=x onerror=alert\(1\)&gt;/, 'the login list shows the name, escaped')
+
+    // The console renders its table from the API and its header from the signed-in
+    // member, so the hostile row never reaches its markup at all.
+    const consolePage = await owner.get('/admin')
+    assert.equal(consolePage.status, 200)
+    assert.equal(String(consolePage.body).includes(hostile), false)
+  } finally {
+    await instance.close()
+  }
+})
+
+test('the forwarded page is the Host\'s own document, byte for byte, for every role', async () => {
+  const instance = await bootstrapped()
+  try {
+    const served = '<!doctype html><html><body><div id="app"></div></body></html>'
+    await instance.carol.post('/login', { memberId: 'carol', secret: 'carol-secret' })
+    const page = await instance.carol.get('/html')
+    assert.equal(page.status, 200)
+    // Identity, the console and the way out are all client-plugin slots now, so the
+    // door authors nothing: the bytes a member gets are the bytes the Host sent.
+    assert.equal(String(page.body), served)
+    assert.equal(String(page.body).includes('workdsh-identity'), false)
+
+    await instance.owner.post('/login', { memberId: 'owner', secret: 'owner-secret' }).catch(() => {})
+    const ownerPage = await instance.owner.get('/html')
+    assert.equal(String(ownerPage.body), served, 'an administrator gets no spliced markup either')
+  } finally {
+    await instance.close()
+  }
+})
+
+test('signing out from the badge lands on the login page', async () => {
+  const instance = await bootstrapped()
+  try {
+    await instance.carol.post('/login', { memberId: 'carol', secret: 'carol-secret' })
+    // The badge is a plain form post, so the answer must move a browser onward.
+    const out = await instance.carol.post('/logout')
+    assert.equal(out.status, 303)
+    assert.equal(out.headers.get('location'), '/login')
+    assert.equal((await instance.carol.get('/whoami')).status, 401)
+  } finally {
+    await instance.close()
+  }
+})
+
+test('a member can sign out and their cookie stops working', async () => {
+  const instance = await bootstrapped()
+  try {
+    await instance.carol.post('/login', { memberId: 'carol', secret: 'carol-secret' })
+    assert.equal((await instance.carol.get('/whoami')).status, 200)
+    const out = await instance.carol.post('/logout')
+    assert.equal(out.status, 303, 'a browser is moved onward; the client API would get JSON instead')
+    assert.equal((await instance.carol.get('/whoami')).status, 401)
+  } finally {
+    await instance.close()
+  }
+})

@@ -21,7 +21,7 @@
     "README.md"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && node ../../apps/web/scripts/build-tabular.mjs",
+    "build": "tsc -p tsconfig.json && node ../../packages/tooling/scripts/build-tabular.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test tests/*.test.mjs"
   },

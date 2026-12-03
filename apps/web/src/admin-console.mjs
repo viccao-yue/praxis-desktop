@@ -1,0 +1,521 @@
+/**
+ * The administration console page.
+ *
+ * This is a *client* of the control plane, and it is served by the front door
+ * rather than composed into anyone's DSH profile. That choice is deliberate: a
+ * member's process is theirs, so anything injected there is at best a convenience
+ * for them. A page only the front door serves is unreachable for a member by
+ * construction — there is no plugin to remove and no button to disable.
+ *
+ * The page carries no authority of its own: every action is one request to
+ * `/admin/*`, and the answer is decided by the caller's role in the roster.
+ */
+
+import { escapeHtml } from './http.mjs'
+
+const STYLE = `
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.6 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:#0f1115;color:#e9edf5}
+header{display:flex;gap:1rem;align-items:baseline;padding:1rem 1.4rem;border-bottom:1px solid #222839;position:sticky;top:0;background:#0f1115f2;backdrop-filter:blur(6px);z-index:2}
+header h1{font-size:1rem;margin:0}
+header .who{color:#93a0b8;font-size:.85rem}
+header .spacer{flex:1}
+nav{display:flex;gap:.4rem;padding:.8rem 1.4rem 0}
+nav button{background:none;border:1px solid transparent;border-bottom:none;border-radius:8px 8px 0 0;padding:.45rem .9rem;color:#93a0b8;cursor:pointer;font:inherit}
+nav button[aria-selected=true]{color:#e9edf5;border-color:#2a3040;background:#151924}
+main{padding:1.2rem 1.4rem 4rem;max-width:64rem}
+section{display:none}
+#capabilityRows{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:.3rem .9rem;margin:.6rem 0}
+.capability{display:flex;gap:.5rem;align-items:center;font-size:.88rem;color:#c7d0e0}
+section[data-active=true]{display:block}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+th,td{text-align:left;padding:.5rem .6rem;border-bottom:1px solid #1d2230;vertical-align:middle}
+th{color:#93a0b8;font-weight:600;font-size:.8rem;text-transform:uppercase;letter-spacing:.04em}
+tr.self td{background:#141a26}
+.pill{display:inline-block;padding:.05rem .5rem;border-radius:999px;font-size:.75rem;border:1px solid #2a3040;color:#93a0b8}
+.pill.owner{color:#ffd479;border-color:#4a3a12;background:#241c07}
+.pill.admin{color:#8fb6ff;border-color:#20304f;background:#0d1626}
+.pill.suspended{color:#ff9b9b;border-color:#4a2020;background:#260d0d}
+.pill.active{color:#8fe0b0;border-color:#1d4a33;background:#0a2018}
+button.act{background:#1b2231;border:1px solid #2a3040;color:#cfd8ea;border-radius:7px;padding:.25rem .6rem;font:inherit;font-size:.82rem;cursor:pointer;margin:0 .3rem .3rem 0}
+button.act:hover{border-color:#3c73e0}
+button.act.primary{background:#2f6fed;border-color:#2f6fed;color:#fff}
+button.act.danger{color:#ffb4b4;border-color:#4a2020}
+button.act:disabled{opacity:.4;cursor:not-allowed}
+form.inline{display:flex;gap:.5rem;flex-wrap:wrap;align-items:flex-end;margin:1rem 0 1.6rem;padding:1rem;border:1px solid #222839;border-radius:12px;background:#121722}
+label{display:flex;flex-direction:column;gap:.25rem;font-size:.8rem;color:#93a0b8}
+input,select{background:#0f1115;border:1px solid #2a3040;color:#e9edf5;border-radius:8px;padding:.42rem .55rem;font:inherit;min-width:9rem}
+h2{font-size:.95rem;margin:1.6rem 0 .2rem}
+p.hint{color:#7d8798;font-size:.82rem;margin:.2rem 0 .8rem}
+#error{margin:0 0 1rem;color:#ff8a8a;font-size:.85rem;min-height:1.2rem;white-space:pre-wrap}
+#toast{position:fixed;right:1.2rem;bottom:1.2rem;background:#16281c;border:1px solid #1d4a33;color:#a9f0c4;padding:.6rem .9rem;border-radius:10px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast[data-show=true]{opacity:1}
+.card{border:1px solid #222839;border-radius:12px;padding:.9rem 1rem;margin:.7rem 0;background:#121722}
+.card h3{margin:0 0 .2rem;font-size:.92rem}
+.card dl{display:grid;grid-template-columns:auto 1fr;gap:.15rem .8rem;margin:.5rem 0 0;font-size:.83rem}
+.card dt{color:#7d8798}
+.card dd{margin:0;word-break:break-all}
+.card .row{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.7rem}
+`
+
+const SCRIPT = String.raw`
+const ROLE_RANK = { member: 1, admin: 2, owner: 3 }
+const state = { self: null, owner: null, members: [], models: { providers: [], defaultModel: null } }
+
+const byId = id => document.getElementById(id)
+const errorBox = byId('error')
+
+async function api(path, init) {
+  const options = Object.assign({ credentials: 'same-origin' }, init)
+  options.headers = Object.assign({ 'content-type': 'application/json' }, init && init.headers)
+  const response = await fetch(path, options)
+  let body = {}
+  try { body = await response.json() } catch { body = {} }
+  if (!response.ok) {
+    const code = body.error || 'failed'
+    const detail = body.message ? '：' + body.message : ''
+    throw new Error(code + detail)
+  }
+  return body
+}
+
+let toastTimer
+function toast(text) {
+  const node = byId('toast')
+  node.textContent = text
+  node.dataset.show = 'true'
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { node.dataset.show = 'false' }, 2400)
+}
+
+function el(tag, attrs) {
+  const node = document.createElement(tag)
+  const extra = Array.prototype.slice.call(arguments, 2)
+  const attributes = attrs || {}
+  Object.keys(attributes).forEach(function (key) {
+    const value = attributes[key]
+    if (value === undefined || value === null) return
+    if (key === 'onClick') node.addEventListener('click', value)
+    else if (key === 'className') node.className = value
+    else node.setAttribute(key, String(value))
+  })
+  // A child list is flattened: passing an array must append its nodes, never
+  // stringify it. That is how a button ends up rendered as [object
+  // HTMLButtonElement] in a table cell.
+  const children = []
+  extra.forEach(function (child) { children.push.apply(children, Array.isArray(child) ? child : [child]) })
+  children.forEach(function (child) {
+    if (child === undefined || child === null) return
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)))
+  })
+  return node
+}
+
+const pill = (text, kind) => el('span', { className: 'pill ' + kind }, text)
+
+function canManage(target) {
+  if (!state.self || target.id === state.self.id) return false
+  if (target.role === 'owner') return false
+  return ROLE_RANK[state.self.role] > ROLE_RANK[target.role]
+}
+
+function memberButtons(member) {
+  const buttons = []
+  if (!canManage(member)) return buttons
+  const base = '/admin/members/' + encodeURIComponent(member.id)
+  const send = (path, method, body, message) => act(function () {
+    return api(path, { method: method, body: JSON.stringify(body) })
+  }, message)
+  if (member.state === 'active') {
+    const flipped = member.role === 'admin' ? 'member' : 'admin'
+    buttons.push(el('button', {
+      className: 'act',
+      onClick: () => send(base, 'PATCH', { role: flipped }, '角色已更新'),
+    }, flipped === 'admin' ? '升为 admin' : '降为 member'))
+  }
+  const nextState = member.state === 'active' ? 'suspended' : 'active'
+  buttons.push(el('button', {
+    className: 'act',
+    onClick: () => send(base, 'PATCH', { state: nextState }, nextState === 'suspended' ? '已停用（Host 已停止）' : '已启用'),
+  }, nextState === 'suspended' ? '停用' : '启用'))
+  buttons.push(el('button', { className: 'act', onClick: () => resetPassword(member) }, '重置口令'))
+  if (member.state !== 'active') {
+    buttons.push(el('button', {
+      className: 'act danger',
+      onClick: () => removeMember(member),
+    }, '删除'))
+  }
+  return buttons
+}
+
+function renderMembers() {
+  const rows = byId('memberRows')
+  rows.replaceChildren()
+  state.members.forEach(function (member) {
+    const isSelf = Boolean(state.self && state.self.id === member.id)
+    const when = member.createdAt ? new Date(member.createdAt).toLocaleString('zh-CN') : '—'
+    rows.append(el('tr', { className: isSelf ? 'self' : '' },
+      el('td', {}, el('strong', {}, member.name), el('div', { style: 'color:#7d8798;font-size:.8rem' }, member.id)),
+      el('td', {}, pill(member.role, member.role)),
+      el('td', {}, pill(member.state, member.state)),
+      el('td', { style: 'color:#7d8798;font-size:.8rem' }, when),
+      el('td', {}, memberButtons(member))))
+  })
+
+  const select = byId('transferTarget')
+  const targets = state.members.filter(member => !state.self || member.id !== state.self.id)
+  const activeTargets = targets.filter(member => member.state === 'active')
+  select.replaceChildren.apply(select, activeTargets.map(function (member) {
+    return el('option', { value: member.id }, member.name + '（' + member.id + '）')
+  }))
+  const submit = byId('transferOwner').querySelector('button')
+  submit.disabled = !(state.self && state.self.role === 'owner') || activeTargets.length === 0
+}
+
+function providerMap() {
+  const map = {}
+  state.models.providers.forEach(function (provider) {
+    const entry = { apiKeyEnv: provider.credentialRef }
+    if (provider.displayName && provider.displayName !== provider.route) entry.displayName = provider.displayName
+    if (provider.api) entry.api = provider.api
+    if (provider.baseURL) entry.baseURL = provider.baseURL
+    if (provider.models) entry.models = provider.models
+    map[provider.route] = entry
+  })
+  return map
+}
+
+function providerCard(provider) {
+  const row = el('div', { className: 'row' })
+  const keyed = provider.credentialSet
+  row.append(el('button', {
+    className: 'act primary',
+    onClick: () => setKey(provider),
+  }, keyed ? '轮换密钥' : '设置密钥'))
+  if (keyed) {
+    row.append(el('button', {
+      className: 'act danger',
+      onClick: () => act(function () {
+        return api('/admin/models/credential?route=' + encodeURIComponent(provider.route), { method: 'DELETE' })
+      }, '密钥已清除'),
+    }, '清除密钥'))
+  }
+  row.append(el('button', { className: 'act', onClick: () => removeProvider(provider) }, '移除路由'))
+
+  const facts = el('dl', {},
+    el('dt', {}, '路由'), el('dd', {}, provider.route),
+    el('dt', {}, '协议'), el('dd', {}, provider.api || '（内置目录）'),
+    el('dt', {}, 'baseURL'), el('dd', {}, provider.baseURL || '（内置目录）'),
+    el('dt', {}, '模型'), el('dd', {}, provider.models ? provider.models.map(model => model.id).join('、') : '（目录默认）'),
+    el('dt', {}, '密钥引用'), el('dd', {}, provider.credentialRef),
+    el('dt', {}, '密钥'), el('dd', {}, pill(keyed ? '已配置' : '未配置', keyed ? 'active' : 'suspended')))
+
+  return el('div', { className: 'card' }, el('h3', {}, provider.displayName), facts, row)
+}
+
+function renderModels() {
+  const host = byId('modelCards')
+  host.replaceChildren()
+  if (state.models.providers.length === 0) {
+    host.append(el('p', { className: 'hint' }, '还没有配置任何模型路由。成员登录后看不到可用模型，也就无法发起会话。'))
+  }
+  state.models.providers.forEach(provider => host.append(providerCard(provider)))
+
+  const select = byId('defaultProvider')
+  const previous = select.value
+  select.replaceChildren.apply(select, state.models.providers.map(function (provider) {
+    return el('option', { value: provider.route }, provider.displayName + '（' + provider.route + '）')
+  }))
+  if (state.models.providers.some(provider => provider.route === previous)) select.value = previous
+
+  const modelsOf = route => {
+    const found = state.models.providers.find(provider => provider.route === route)
+    return found && found.models ? found.models.map(model => model.id) : []
+  }
+  byId('defaultModel').value = (state.models.defaultModel && state.models.defaultModel.model) || modelsOf(select.value)[0] || ''
+  select.onchange = () => { byId('defaultModel').value = modelsOf(select.value)[0] || '' }
+}
+
+function renderAudit(entries) {
+  const rows = byId('auditRows')
+  rows.replaceChildren()
+  entries.forEach(function (entry) {
+    if (entry.unreadable) return
+    const ignore = ['at', 'actor', 'action', 'target']
+    const detail = Object.keys(entry)
+      .filter(key => ignore.indexOf(key) < 0)
+      .map(key => key + '=' + JSON.stringify(entry[key]))
+      .join(' ')
+    const when = entry.at ? new Date(entry.at).toLocaleString('zh-CN') : '—'
+    rows.append(el('tr', {},
+      el('td', { style: 'color:#7d8798;font-size:.8rem' }, when),
+      el('td', {}, entry.actor || '—'),
+      el('td', {}, entry.action || '—'),
+      el('td', { style: 'color:#7d8798;font-size:.8rem' }, (entry.target || '') + (detail ? ' · ' + detail : ''))))
+  })
+}
+
+function renderCapabilities() {
+  const capabilities = state.capabilities
+  const running = capabilities.effective.bundles
+  byId('capabilitySummary').textContent = '运行中 ' + running.length + ' 个插件包 · DSH ' + capabilities.effective.dshVersion
+    + (capabilities.drift.length > 0 ? ' · 与创建时记录不一致：' + capabilities.drift.join('、') : ' · 与创建时记录一致')
+  const host = byId('capabilityRows')
+  host.replaceChildren()
+  const off = capabilities.switchable.filter(name => running.indexOf(name) < 0)
+  if (capabilities.switchable.length === 0) {
+    host.append(el('p', { className: 'hint' }, '这套部署没有可关闭的社区插件。'))
+    return
+  }
+  capabilities.switchable.forEach(function (name) {
+    const box = el('input', { type: 'checkbox' })
+    box.checked = running.indexOf(name) >= 0
+    box.onchange = function () { return toggleBundle(name, box.checked) }
+    host.append(el('label', { className: 'capability' }, box, el('span', {}, name)))
+  })
+  if (off.length > 0) host.append(el('p', { className: 'hint' }, '已关闭：' + off.join('、')))
+}
+
+async function toggleBundle(name, enabled) {
+  const disabled = state.capabilities.switchable.filter(function (candidate) {
+    return candidate === name ? !enabled : state.capabilities.effective.bundles.indexOf(candidate) < 0
+  })
+  await act(function () {
+    return api('/admin/capabilities', { method: 'PUT', body: JSON.stringify({ disabledBundles: disabled }) })
+  }, enabled ? '已启用 ' + name : '已关闭 ' + name + '，成员 Host 将重启')
+}
+
+async function refresh() {
+  const results = await Promise.all([api('/admin/self'), api('/admin/members'), api('/admin/models'), api('/admin/capabilities')])
+  const self = results[0]
+  const members = results[1]
+  const models = results[2]
+  state.self = self.member
+  state.owner = members.owner
+  state.members = members.members
+  state.models = models
+  state.capabilities = results[3]
+  const rolePill = byId('rolePill')
+  rolePill.textContent = self.member.role
+  rolePill.className = 'pill ' + self.member.role
+  renderMembers()
+  renderModels()
+  renderCapabilities()
+  renderAudit((await api('/admin/audit?limit=50')).entries)
+}
+
+async function act(operation, message) {
+  errorBox.textContent = ''
+  try {
+    await operation()
+    if (message) toast(message)
+    await refresh()
+  } catch (error) {
+    errorBox.textContent = error && error.message ? error.message : String(error)
+  }
+}
+
+async function resetPassword(member) {
+  const secret = window.prompt('为 ' + member.id + ' 设置新口令（至少 8 位）')
+  if (secret === null || secret === '') return
+  await act(function () {
+    return api('/admin/members/' + encodeURIComponent(member.id) + '/password', { method: 'POST', body: JSON.stringify({ secret: secret }) })
+  }, '口令已重置，该成员的所有会话已结束')
+}
+
+async function removeMember(member) {
+  if (!window.confirm('删除成员 ' + member.id + '？其 home 目录默认保留。')) return
+  await act(function () {
+    return api('/admin/members/' + encodeURIComponent(member.id), { method: 'DELETE' })
+  }, '已删除')
+}
+
+async function setKey(provider) {
+  const secret = window.prompt('输入 ' + provider.route + ' 的 API Key（写入组织凭据库，不会回显）')
+  if (secret === null || secret === '') return
+  await act(function () {
+    return api('/admin/models/credential', { method: 'PUT', body: JSON.stringify({ route: provider.route, secret: secret }) })
+  }, '密钥已保存')
+}
+
+async function removeProvider(provider) {
+  const providers = providerMap()
+  delete providers[provider.route]
+  const current = state.models.defaultModel
+  const nextDefault = current && current.provider === provider.route ? null : current
+  await act(function () {
+    return api('/admin/models', { method: 'PUT', body: JSON.stringify({ providers: providers, defaultModel: nextDefault }) })
+  }, '路由已移除')
+}
+
+const TABS = document.querySelectorAll('nav button')
+TABS.forEach(function (button) {
+  button.addEventListener('click', function () {
+    TABS.forEach(other => other.setAttribute('aria-selected', String(other === button)))
+    document.querySelectorAll('section').forEach(function (section) {
+      section.dataset.active = String(section.dataset.tab === button.dataset.tab)
+    })
+  })
+})
+
+byId('createMember').addEventListener('submit', function (event) {
+  event.preventDefault()
+  // Capture the element: currentTarget is only valid during dispatch, and this
+  // handler awaits before it resets.
+  const formElement = event.currentTarget
+  const form = new FormData(formElement)
+  const payload = { id: form.get('id'), role: form.get('role'), secret: form.get('secret') }
+  if (form.get('name')) payload.name = form.get('name')
+  act(function () {
+    return api('/admin/members', { method: 'POST', body: JSON.stringify(payload) })
+  }, '成员已创建').then(() => formElement.reset())
+})
+
+byId('transferOwner').addEventListener('submit', function (event) {
+  event.preventDefault()
+  const form = new FormData(event.currentTarget)
+  const target = form.get('memberId')
+  if (!window.confirm('把所有权转让给 ' + target + '？你会降为 admin。')) return
+  act(function () {
+    return api('/admin/ownership', { method: 'POST', body: JSON.stringify({ memberId: target }) })
+  }, '所有权已转让')
+})
+
+byId('addProvider').addEventListener('submit', function (event) {
+  event.preventDefault()
+  const formElement = event.currentTarget
+  const form = new FormData(formElement)
+  const route = String(form.get('route'))
+  const providers = providerMap()
+  const entry = providers[route] || { apiKeyEnv: 'LLM_' + route.toUpperCase().replace(/[^A-Z0-9]+/g, '_') + '_API_KEY' }
+  if (form.get('api')) entry.api = form.get('api')
+  if (form.get('baseURL')) entry.baseURL = form.get('baseURL')
+  if (form.get('model')) entry.models = [{ id: String(form.get('model')) }]
+  providers[route] = entry
+  act(function () {
+    return api('/admin/models', { method: 'PUT', body: JSON.stringify({ providers: providers, defaultModel: state.models.defaultModel }) })
+  }, '模型路由已保存').then(() => formElement.reset())
+})
+
+byId('presetDeepSeek').addEventListener('click', function () {
+  const form = byId('addProvider')
+  form.elements.route.value = 'deepseek'
+  form.elements.api.value = ''
+  form.elements.baseURL.value = ''
+  form.elements.model.value = ''
+  toast('已填入内置 deepseek 路由：协议、baseURL、模型都可留空')
+})
+
+byId('setDefault').addEventListener('submit', function (event) {
+  event.preventDefault()
+  const form = new FormData(event.currentTarget)
+  act(function () {
+    return api('/admin/models', {
+      method: 'PUT',
+      body: JSON.stringify({
+        providers: providerMap(),
+        defaultModel: { provider: form.get('provider'), model: form.get('model') },
+      }),
+    })
+  }, '默认模型已保存')
+})
+
+byId('signOut').addEventListener('click', async function () {
+  await fetch('/logout', { method: 'POST' })
+  location.replace('/login')
+})
+
+refresh().catch(function (error) {
+  errorBox.textContent = error && error.message ? error.message : String(error)
+})
+`
+
+const SHELL = (member, organization) => `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escapeHtml(organization)} — 组织管理</title><style>${STYLE}</style></head><body>
+<header>
+  <h1>${escapeHtml(organization)}</h1>
+  <span class="who">${escapeHtml(member.name)} · <span id="rolePill" class="pill">${escapeHtml(member.role)}</span></span>
+  <span class="spacer"></span>
+  <button class="act" id="signOut">退出</button>
+</header>
+<nav role="tablist">
+  <button role="tab" aria-selected="true" data-tab="members">成员</button>
+  <button role="tab" aria-selected="false" data-tab="models">模型</button>
+  <button role="tab" aria-selected="false" data-tab="capabilities">能力</button>
+  <button role="tab" aria-selected="false" data-tab="audit">审计</button>
+</nav>
+<main>
+  <div id="error" role="alert"></div>
+
+  <section data-tab="members" data-active="true">
+    <h2>成员</h2>
+    <p class="hint">角色层级 owner &gt; admin &gt; member。同级不能互管，任何人都不能对自己执行成员动作；所有权只能转让。</p>
+    <table><thead><tr><th>成员</th><th>角色</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody id="memberRows"></tbody></table>
+    <form class="inline" id="createMember">
+      <label>账号<input name="id" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*" placeholder="如 carol"></label>
+      <label>显示名<input name="name" placeholder="可选"></label>
+      <label>角色<select name="role"><option value="member">member</option><option value="admin">admin</option></select></label>
+      <label>初始口令<input name="secret" type="password" minlength="8" required autocomplete="new-password"></label>
+      <button class="act primary" type="submit">创建成员</button>
+    </form>
+    <h2>所有权</h2>
+    <p class="hint">组织有且只有一个 owner。转让后，原 owner 降为 admin。</p>
+    <form class="inline" id="transferOwner">
+      <label>新 owner<select name="memberId" id="transferTarget"></select></label>
+      <button class="act danger" type="submit">转让所有权</button>
+    </form>
+  </section>
+
+  <section data-tab="models">
+    <h2>模型路由</h2>
+    <p class="hint">组织级配置：写进每个成员 Host 的补丁链，密钥写入组织唯一凭据库，成员的 home 里只会出现密钥引用名。改完策略后成员 Host 会在空闲时被替换；轮换密钥不需要重启。</p>
+    <div id="modelCards"></div>
+    <form class="inline" id="addProvider">
+      <label>路由名<input name="route" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*" placeholder="deepseek"></label>
+      <label>协议<select name="api">
+        <option value="">（用内置目录）</option>
+        <option value="openai-completions">openai-completions</option>
+        <option value="openai-responses">openai-responses</option>
+        <option value="anthropic-messages">anthropic-messages</option>
+        <option value="google-generative-ai">google-generative-ai</option>
+      </select></label>
+      <label>baseURL<input name="baseURL" placeholder="https://…（可空）"></label>
+      <label>模型 id<input name="model" placeholder="可空 = 用目录"></label>
+      <button class="act primary" type="submit">添加/更新路由</button>
+      <button class="act" type="button" id="presetDeepSeek">填入 DeepSeek 官方</button>
+    </form>
+    <h2>默认模型</h2>
+    <p class="hint">新会话从这个模型开始。切换型号也算策略变更，成员 Host 会在空闲时被替换。</p>
+    <form class="inline" id="setDefault">
+      <label>路由<select name="provider" id="defaultProvider"></select></label>
+      <label>模型<input name="model" id="defaultModel" placeholder="deepseek-flash"></label>
+      <button class="act primary" type="submit">保存默认模型</button>
+    </form>
+  </section>
+
+  <section data-tab="capabilities">
+    <h2>插件能力</h2>
+    <p class="hint">这套能力由部署提供，组织只能关掉其中占资源较重的社区插件；官方组件与开物功能不在此列，它们属于产品本身。关闭或启用后，成员 Host 会在空闲时被替换。</p>
+    <p class="hint" id="capabilitySummary"></p>
+    <div id="capabilityRows"></div>
+  </section>
+
+  <section data-tab="audit">
+    <h2>管理动作审计</h2>
+    <p class="hint">只含管理动作与对象，不含密钥、口令或对话内容。</p>
+    <table><thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>对象</th></tr></thead><tbody id="auditRows"></tbody></table>
+  </section>
+</main>
+<div id="toast"></div>
+<script>${SCRIPT}</script></body></html>`
+
+/**
+ * Render the console.
+ * @param options - `{ member, organization }`, used for the header only.
+ */
+export const adminConsolePage = options => SHELL(options.member, options.organization)
+
+/** The inline client script, so a test can prove it parses. */
+export const adminConsoleScript = () => SCRIPT

@@ -12,11 +12,11 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const repository = fileURLToPath(new URL('../../../../', import.meta.url));
-const anchor = realpathSync(join(repository, 'apps/web/node_modules/@deepseek-ai/dsh/package.json'));
+const anchor = realpathSync(join(repository, 'node_modules/@deepseek-ai/dsh/package.json'));
 const officialRequire = createRequire(anchor);
-const {build:esbuildBuild} = createRequire(join(repository, 'apps/web/package.json'))('esbuild');
+const {build:esbuildBuild} = createRequire(join(repository, 'package.json'))('esbuild');
 const build=options=>esbuildBuild({...options,plugins:[preflightExternals,...(options.plugins??[])]});
-const pnpm = join(repository, 'apps/web/node_modules/pnpm/bin/pnpm.cjs');
+const pnpm = join(repository, 'node_modules/pnpm/bin/pnpm.cjs');
 const official = name => import(pathToFileURL(officialRequire.resolve(name)).href);
 const { runPluginCommand } = await official('@deepseek-ai/dsh-plugin-manager/operations');
 const { Context } = await official('@deepseek-ai/cordis');
@@ -72,12 +72,17 @@ async function fixture() {
       membership: () => ({ state: flags.active ? 'active' : 'revoked' }),
     },
     workdshAccess: { sessionOwner: () => flags.owner ? { ownerPrincipalId: actor.principalId, organizationId: actor.organizationId } : undefined },
-    sessionController: { inspect: async id => {
-      assert.equal(id, 'native-session-1');
-      flags.inspections++;
-      flags.onInspect?.(flags.inspections);
-      return { meta: { cwd: source } };
-    } },
+    // DSH 0.2.2 removed sessionController.inspect(): a cold read is a paged
+    // events() walk plus list() for the summary that carries cwd.
+    sessionController: {
+      events: async ({ address }) => {
+        assert.equal(address.sessionId, 'native-session-1');
+        flags.inspections++;
+        flags.onInspect?.(flags.inspections);
+        return { records: [], hasMore: false };
+      },
+      list: async () => ({ items: [{ sessionId: 'native-session-1', cwd: source }] }),
+    },
     connection: { fetch: { register: route => { routes.set(route.path, route); return () => routes.delete(route.path); } } },
   };
   const ctx = {

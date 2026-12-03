@@ -8,8 +8,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
-const official = createRequire(realpathSync(join(root, 'apps/web/node_modules/@deepseek-ai/dsh/package.json')));
-const {build:esbuildBuild} = createRequire(join(root, 'apps/web/package.json'))('esbuild');
+const official = createRequire(realpathSync(join(root, 'node_modules/@deepseek-ai/dsh/package.json')));
+const {build:esbuildBuild} = createRequire(join(root, 'package.json'))('esbuild');
 const build=options=>esbuildBuild({...options,plugins:[preflightExternals,...(options.plugins??[])]});
 
 // Run the actual import Host and durable official JSON journal. Package execution

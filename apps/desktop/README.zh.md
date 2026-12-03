@@ -25,35 +25,35 @@
 ```
 
 ```sh
-WORKDSH_DEPLOYMENT_CONFIG=/absolute/path/company.json corepack yarn workspace dsh-plugin-desktop package:dir
+WORKDSH_DEPLOYMENT_CONFIG=/absolute/path/company.json pnpm run package:dir
 ```
 
-打包将校验后的配置写入应用 Resources 的 `workdsh-config.json`，员工入口只显示该地址，不允许改写。配置只接受 `enterprise.backendUrl`，拒绝密码或 Key。未设置此环境变量的个人构建生成空配置，不沿用上一次公司的地址。开发可运行 `corepack yarn dev` 并手填地址，或用 `WORKDSH_ENTERPRISE_PORTAL` 预填；这不是企业交付配置。
+打包将校验后的配置写入应用 Resources 的 `workdsh-config.json`，员工入口只显示该地址，不允许改写。配置只接受 `enterprise.backendUrl`，拒绝密码或 Key。未设置此环境变量的个人构建生成空配置，不沿用上一次公司的地址。开发可运行 `pnpm dev` 并手填地址，或用 `WORKDSH_ENTERPRISE_PORTAL` 预填；这不是企业交付配置。
 
 ## 开发与验证
 
-使用 Node.js `>=24.9.0`，以及通过 Corepack 启动的 Yarn 4.18.0。在仓库根目录执行：
+使用 Node.js `>=24.9.0`，以及 pnpm `11.28.5`。在仓库根目录执行：
 
 ```sh
-corepack yarn install --immutable
+pnpm install --frozen-lockfile
 corepack pnpm --dir apps/web install --frozen-lockfile
 corepack pnpm --dir apps/web build
 node apps/desktop/scripts/pack-workdsh-profile.mjs apps/web
-corepack yarn dev
+pnpm dev
 ```
 
 `dev` 构建外壳、准备固定版本 Profile 和主运行时，再启动 Electron。图形启动保持显式。无界面验证使用：
 
 ```sh
-corepack yarn test
-corepack yarn typecheck
-corepack yarn check:bilingual-docs
-corepack yarn check:desktop-dsh-alignment
+pnpm test
+pnpm typecheck
+pnpm check:bilingual-docs
+pnpm check:desktop-dsh-alignment
 ```
 
-`corepack yarn check` 是完整 headless 门禁。`corepack yarn workspace dsh-plugin-desktop package:dir` 生成未压缩应用并检查重复 DSH 依赖树。单元测试使用 mock Electron 生命周期，不代表真实窗口、打包运行时或服务器验收。
+`pnpm check` 是完整 headless 门禁。`pnpm run package:dir` 生成未压缩应用并检查重复 DSH 依赖树。单元测试使用 mock Electron 生命周期，不代表真实窗口、打包运行时或服务器验收。
 
-`corepack yarn release:pack` 构建并打包同一提交的 Web 源码与经过核对的 Desktop 组合，保留干净源码发行门禁。Web 发行目录同时生成 `desktop-release-manifest.json` 与对应哈希命名制品，供已发布 Desktop 打包使用。
+`pnpm release:pack` 构建并打包同一提交的 Web 源码与经过核对的 Desktop 组合，保留干净源码发行门禁。Web 发行目录同时生成 `desktop-release-manifest.json` 与对应哈希命名制品，供已发布 Desktop 打包使用。
 
 先构建共享功能及其必要支撑包。`pack-workdsh-profile.mjs` 在 `build/workdsh-profile-release` 生成不可变制品与版本/哈希清单；其他候选通过 `WORKDSH_RELEASE_DIRECTORY` 显式选择。运行时准备安装固定官方版本，生成可移植锁文件，并携带 pnpm JavaScript CLI 支持显式插件操作。`scripts/workdsh-package-boundary.mjs` 中的包清单定义经核对的默认 bundle 与必要支撑包，企业插件不包含在基础安装包中。同一 Profile 保留固定的 SkillHub 0.2.16 和 dshmarket 1.66.8 目录集成，不代表目录内容全部安装或经 kaiwu 审核。不打包正在使用的用户配置或凭据。
 

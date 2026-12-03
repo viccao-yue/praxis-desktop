@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
 const feature=createRequire(new URL('../package.json',import.meta.url));
-const web=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const web=createRequire(new URL('../../../../package.json',import.meta.url));
 const React=feature('react');
 // Evaluate the component's event-bearing element tree without a browser. The
 // sizing/focus effects are inert here; installed UI acceptance covers the DOM.

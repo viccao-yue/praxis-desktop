@@ -5,6 +5,7 @@ import { pipeline } from 'node:stream/promises'
 import { Readable } from 'node:stream'
 import { execFileSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {officialRuntimeLock,officialDesktopArtifact,assertOfficialPrimaryRuntime,writeOfficialRuntimeProvenance,verifyOfficialRuntimeProvenance} from './official-runtime-provenance.mjs'
 export const lock = officialRuntimeLock
 // Older copies rewrote relative links to extraction-directory absolute paths.
@@ -76,7 +77,16 @@ export async function prepareOfficialRelease(desktopRoot, target) {
   try {
     if (target.startsWith('mac-')) execFileSync('/usr/bin/ditto', ['-x', '-k', archive, temporary], { stdio: 'inherit' })
     else {
-      const sevenZip = process.env.WORKDSH_7ZIP ?? join(process.env.ProgramFiles ?? 'C:\\Program Files', '7-Zip/7z.exe')
+      // An installed 7-Zip first, then the copy this workspace already vendors for
+      // electron-builder. Requiring a system install made `pnpm dev` fail on a machine
+      // that has everything it needs checked in.
+      const installed = join(process.env.ProgramFiles ?? 'C:\\Program Files', '7-Zip/7z.exe')
+      // Anchored to this file, not to the caller's argument: the workspace vendors a
+      // 7-Zip for electron-builder, so requiring a system install only made `pnpm dev`
+      // fail on a machine that already carries everything it needs.
+      const vendored = fileURLToPath(new URL('../../../node_modules/electron-winstaller/vendor/7z.exe', import.meta.url))
+      const sevenZip = process.env.WORKDSH_7ZIP ?? (existsSync(installed) ? installed : vendored)
+      if (!existsSync(sevenZip)) throw new Error(`No 7-Zip to extract the official release (${sevenZip}); install one or set WORKDSH_7ZIP`)
       execFileSync(sevenZip, ['x', '-y', archive, '-o' + temporary], { stdio: 'inherit' })
       const inner = nestedArchive(temporary)
       if (inner) execFileSync(sevenZip, ['x', '-y', inner, '-o' + join(temporary, 'application')], { stdio: 'inherit' })

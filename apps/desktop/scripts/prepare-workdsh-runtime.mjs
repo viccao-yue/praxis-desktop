@@ -6,6 +6,10 @@ import { dirname, join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { materializeMissingRootPackages } from './materialize-profile-modules.mjs'
+// The shared instance layout is imported by path, not as a dependency: this is a
+// build script of the Electron carrier, and the carrier's manifest must stay free
+// of runtime workspace packages.
+import { materializeProfile, writeProfileManifest } from '../../../packages/instance/src/index.mjs'
 import { DSH_VERSION, OFFICIAL_PNPM_VERSION } from './runtime-version.mjs'
 import { CATALOG_PACKAGES, ENTERPRISE_PACKAGES, PERSONAL_DEFAULT_EXTRA_BUNDLES, PRODUCT_PACKAGES, RELEASE_PACKAGES } from './workdsh-package-boundary.mjs'
 import { composeProfilePatches, verifyContextComposition, verifyDefaultComposition, verifyDefaultProfile, verifyInstalledDshVersions, verifyOfficialWebPackages, verifyPackageDshReferences, verifyProfileRelease, verifyReleaseArchives } from './verify-profile-release.mjs'
@@ -27,7 +31,10 @@ import { patchSettingsNavIconsAt } from '../../../scripts/praxis/patch-settings-
 const architecture = runtimeArchitecture()
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const contextDefaultsFile = 'praxis-default-context.patch.yml'
-const contextDefaults = readFileSync(join(desktopRoot, 'scripts', contextDefaultsFile), 'utf8')
+// The product defaults are shared with the Web shell, which projects the same rows
+// into every member profile; `profiles/` is where composition lives for both.
+const sharedDefaults = resolve(desktopRoot, '..', '..', 'profiles', 'shared', 'praxis-defaults')
+const contextDefaults = readFileSync(join(sharedDefaults, contextDefaultsFile), 'utf8')
 const output = join(desktopRoot, 'build/workdsh-runtime')
 const profile = join(output, 'profiles/kaiwu')
 const legacyProfile = join(output, 'profiles/workdsh')
@@ -218,7 +225,7 @@ if (!prepared) {
     if (!existsSync(enterpriseManifest)) throw new Error('Desktop release is missing enterprise-plugins/enterprise-plugin-manifest.json')
     const pkg = { name: 'workdsh-desktop-profile', private: true, type: 'module', packageManager: `pnpm@${OFFICIAL_PNPM_VERSION}`, dependencies, optionalDependencies,
       dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', ...PRODUCT_PACKAGES, ...Object.keys(CATALOG_PACKAGES), ...PERSONAL_DEFAULT_EXTRA_BUNDLES, 'workdsh-enterprise-connection'] } } }
-    writeFileSync(join(profile, 'package.json'), JSON.stringify(pkg, null, 2) + '\n')
+    writeProfileManifest(profile, { name: pkg.name, bundles: pkg.dsh.profile.bundles, manifest: pkg })
     // Prefer a flat node_modules for the packaged Profile. Isolated pnpm links
     // break after Windows NSIS copies, producing ERR_MODULE_NOT_FOUND for
     // packages such as js-yaml, cosmokit, resolve.exports, commander and dsh-cmdline.
@@ -277,11 +284,16 @@ if (!prepared) {
       .map(name => join(profile, 'node_modules', name, 'cordis.patch.yml')).filter(existsSync)
       .map(path => readFileSync(path, 'utf8').trim())
     // Praxis: Git / Diff start off, and new tasks start in 标准模式.
-    patches.push(readFileSync(join(desktopRoot, 'scripts/praxis-default-sidebar.patch.yml'), 'utf8').trim())
-    patches.push(readFileSync(join(desktopRoot, 'scripts/praxis-default-preset.patch.yml'), 'utf8').trim())
-    writeFileSync(join(profile, 'cordis.yml'), '[]\n')
-    writeFileSync(join(profile, 'cordis.patch.yml'), composeProfilePatches(patches))
-    writeFileSync(join(profile, contextDefaultsFile), contextDefaults)
+    patches.push(readFileSync(join(sharedDefaults, 'praxis-default-sidebar.patch.yml'), 'utf8').trim())
+    patches.push(readFileSync(join(sharedDefaults, 'praxis-default-preset.patch.yml'), 'utf8').trim())
+    // The profile contract files come from the shared instance layout, the same
+    // one the Web shell materializes per member; Desktop only differs in how many
+    // instances it runs, not in how one is written.
+    materializeProfile(profile, {
+      patch: composeProfilePatches(patches),
+      extraFiles: { [contextDefaultsFile]: contextDefaults },
+      overwrite: true,
+    })
     verifyInstalled()
     // Root junctions survive NSIS. Packages that exist only as .pnpm siblings do not.
     materializeMissingRootPackages(join(profile, 'node_modules'))

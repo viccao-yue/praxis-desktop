@@ -1,0 +1,141 @@
+#!/usr/bin/env node
+/**
+ * Start one praxis Web instance.
+ *
+ * An instance is one organization: this process terminates HTTP and WebSocket,
+ * authenticates the member, decides what that member may ask for, and forwards
+ * everything else to that member's own Host process. Members are separated by the
+ * operating system, not by a policy layer, so a member's sessions, files,
+ * attachments and credentials are theirs alone.
+ *
+ * The organization keeps one copy of what must be shared: the plugin composition
+ * every member host composes, and the model policy each host receives.
+ *
+ * First start has no accounts, so the door serves `/setup` and asks for an owner;
+ * every later start goes straight to `/login`.
+ */
+
+import { existsSync, mkdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { createMemberLoginSessions } from '../src/login-sessions.mjs'
+import { createAuditLog } from '../src/audit.mjs'
+import { WEB_INSTALLATION } from '../src/composition.mjs'
+import { instanceLayout, MEMBER_BUNDLES } from '../src/instance.mjs'
+import { readInstallation } from '../src/launcher.mjs'
+import { isInitialized, ownerOf, readRoster } from '../src/roster.mjs'
+import { createSupervisor } from '../src/supervisor.mjs'
+import { createFrontDoor } from '../src/server.mjs'
+import { emptyCredentials, writeCredentials } from 'workdsh-instance'
+
+const repositoryRoot = resolve(import.meta.dirname, '../../..')
+const usage = `praxis Web — one organization, one Host process per member
+
+  node apps/web/scripts/start.mjs [options]
+
+  --port <n>          front door port (default 39077)
+  --bind <host>       front door bind address (default 127.0.0.1)
+  --instance <dir>    instance root (default <repo>/.praxis-web)
+  --installation <dir> the installation member hosts boot from, i.e. a directory
+                      holding profile-installation.json (default the one the
+                      Desktop build produces)
+  --idle <minutes>    stop a member host after this much inactivity (default 15, 0 = never)
+  --host-port <n>     first loopback port a member host may use (default 39400; busy ports are skipped)
+  --help              this text
+
+Open http://127.0.0.1:<port>/ — the first start asks for an owner account, later
+starts ask for a login. Member hosts listen on loopback ports chosen by the
+supervisor; nothing but this front door is reachable from outside the machine.
+`
+
+const options = { port: 39_077, bind: '127.0.0.1', instance: undefined, installation: undefined, idle: undefined, hostPort: 39_400 }
+for (let index = 2; index < process.argv.length; index += 1) {
+  const flag = process.argv[index]
+  const value = () => {
+    const next = process.argv[index + 1]
+    if (next === undefined || next.startsWith('--')) throw new Error(`${flag} needs a value`)
+    index += 1
+    return next
+  }
+  if (flag === '--help' || flag === '-h') {
+    process.stdout.write(usage)
+    process.exit(0)
+  } else if (flag === '--port') options.port = Number(value())
+  else if (flag === '--bind') options.bind = value()
+  else if (flag === '--instance') options.instance = value()
+  else if (flag === '--installation') options.installation = value()
+  else if (flag === '--idle') options.idle = Number(value())
+  else if (flag === '--host-port') options.hostPort = Number(value())
+  else throw new Error(`unknown option ${flag}\n\n${usage}`)
+}
+if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65_535) throw new Error('--port must be an integer 0-65535')
+if (options.idle !== undefined && (!Number.isFinite(options.idle) || options.idle < 0)) throw new Error('--idle must be a non-negative number of minutes')
+if (!Number.isInteger(options.hostPort) || options.hostPort < 1 || options.hostPort > 65_535) throw new Error('--host-port must be an integer 1-65535')
+
+const layout = instanceLayout(options.instance ?? join(repositoryRoot, '.praxis-web'))
+mkdirSync(layout.root, { recursive: true })
+
+// The organization owns exactly one credential store. It is created empty rather
+// than lazily so a member host never boots against a missing path.
+if (!existsSync(layout.credentialsFile)) writeCredentials(layout.credentialsFile, emptyCredentials())
+
+let roster = readRoster(layout)
+const idleMinutes = options.idle ?? roster.idleMinutes
+
+// One installation serves every member host. It carries the whole composition, so a
+// member profile needs no dependencies of its own; see `src/launcher.mjs`.
+const installation = readInstallation(options.installation ?? process.env.WORKDSH_WEB_INSTALLATION ?? WEB_INSTALLATION)
+
+const log = (event, data = {}) => {
+  process.stdout.write(`${new Date().toISOString()} ${event} ${JSON.stringify(data)}\n`)
+}
+
+const audit = createAuditLog(layout, { log })
+const sessions = createMemberLoginSessions({ rosterOf: () => readRoster(layout) })
+const supervisor = createSupervisor({
+  layout,
+  installation,
+  cwd: repositoryRoot,
+  idleMinutes,
+  portBase: options.hostPort,
+  log,
+})
+const frontDoor = createFrontDoor({ layout, sessions, supervisor, audit, log })
+const origin = `http://${options.bind.includes(':') ? `[${options.bind}]` : options.bind}:${String(options.port)}`
+
+frontDoor.listen(options.port, options.bind, () => {
+  const owner = ownerOf(roster)
+  const lines = [
+    `praxis Web instance "${roster.id}"`,
+    `  instance  ${layout.root}`,
+    `  models    ${layout.modelsFile}`,
+    `  keys      ${layout.credentialsFile}`,
+    `  install   ${installation.directory}`,
+    `  bundles   ${String(MEMBER_BUNDLES.length)} (shared composition)`,
+    `  front     ${origin}/${isInitialized(roster) ? 'login' : 'setup'}`,
+    `  idle      ${idleMinutes === 0 ? 'never' : `${String(idleMinutes)} min`}`,
+    `  hosts     from port ${String(options.hostPort)} (loopback only)`,
+    '',
+  ]
+  if (isInitialized(roster)) lines.push(`  owner     ${owner.id}`, `  members   ${roster.members.map(member => `${member.id}(${member.role})`).join(', ')}`, '')
+  else lines.push('  no owner yet — open the URL above and create one', '')
+  process.stdout.write(`${lines.join('\n')}\n`)
+  log('listening', { origin, initialized: isInitialized(roster), members: roster.members.length })
+  // Keep the printed roster honest after the first-run page is submitted.
+  const timer = setInterval(() => {
+    const next = readRoster(layout)
+    if (next.members.length !== roster.members.length || ownerOf(next)?.id !== ownerOf(roster)?.id) {
+      roster = next
+      log('roster-changed', { members: next.members.map(member => member.id) })
+    }
+  }, 5_000)
+  timer.unref()
+})
+
+const shutdown = signal => {
+  log('shutdown', { signal })
+  frontDoor.close()
+  supervisor.shutdown()
+  setTimeout(() => process.exit(0), 200).unref()
+}
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => shutdown(signal))
+process.on('exit', () => supervisor.shutdown())

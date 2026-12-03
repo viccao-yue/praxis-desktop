@@ -24,7 +24,7 @@ test('preflight separates retired overrides, unavailable direct packages and run
   try {
     await mkdir(join(root, 'apps/web'), { recursive: true });
     await mkdir(join(root, 'packages/feature'), { recursive: true });
-    await writeFile(join(root, 'apps/web/package.json'), JSON.stringify({ devDependencies: { '@deepseek-ai/dsh': '0.2.0-rc.2' }, pnpm: { overrides: { '@deepseek-ai/dsh-old': '0.2.0-rc.2' } } }));
+    await writeFile(join(root, 'package.json'), JSON.stringify({ devDependencies: { '@deepseek-ai/dsh': '0.2.0-rc.2' }, pnpm: { overrides: { '@deepseek-ai/dsh-old': '0.2.0-rc.2' } } }));
     await writeFile(join(root, 'packages/feature/package.json'), JSON.stringify({ peerDependencies: { '@deepseek-ai/dsh-api-removed': '0.2.0-rc.2' } }));
     const request = async url => {
       if (url.includes('/feeds/')) return new Response('version: 0.2.0-rc.2\n');

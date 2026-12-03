@@ -23,7 +23,7 @@
     "cordis.patch.yml"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && node ../../../apps/web/scripts/build-browser-session.mjs",
+    "build": "tsc -p tsconfig.json && node ../../../packages/tooling/scripts/build-browser-session.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "pnpm run build && node --test tests/*.test.mjs"
   },

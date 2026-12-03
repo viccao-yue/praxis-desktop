@@ -1,0 +1,58 @@
+# One pnpm workspace for the whole product.
+#
+# Members:
+#   packages/**        shared kaiwu packages (base assembly, UI, common plugins)
+#   apps/desktop       the Electron shell
+#   apps/web           the Web shell (organization process, member carrier)
+#
+# A shell consumes the shared packages the same way in both cases: the packaged
+# Desktop profile and a deployed Web instance both install packed tarballs, so
+# nothing here relies on a shell reaching into a sibling package's sources.
+packages:
+  - 'packages/*'
+  - 'packages/plugins/*'
+  - 'packages/providers/*'
+  - 'apps/desktop'
+  - 'apps/web'
+
+# Flattened node_modules: electron-builder and the desktop carrier locate
+# Electron and its helpers by plain Node resolution, and the packaged app never
+# ships node_modules at all (`extraMetadata.dependencies: null`).
+nodeLinker: hoisted
+# Owned packages reference each other and the official packages by exact
+# version; link the workspace copy instead of asking the registry.
+linkWorkspacePackages: true
+autoInstallPeers: true
+strictPeerDependencies: false
+
+# Same patch the Yarn `resolutions` entry used to apply.
+patchedDependencies:
+  app-builder-lib@26.15.7: patches/app-builder-lib@26.15.7.patch
+
+# `pptx-viewer-core` imports `convertEmfToDataUrl`/`convertWmfToDataUrl` and
+# declares `emf-converter: ^2.0.2`, but 2.0.4 removed both exports in a patch
+# release. Pin the pair back to the last version that still provides them.
+overrides:
+  'pptx-viewer-core>emf-converter': 2.0.3
+
+# macOS releases are universal, so the physical tree must contain both Darwin
+# CPU variants before Electron Builder assembles the two slices.
+supportedArchitectures:
+  os:
+    - current
+  cpu:
+    - current
+    - x64
+    - arm64
+
+# Dependency install scripts are opt-in, the pnpm 11 equivalent of the previous
+# `enableScripts: false` posture. Electron is absent on purpose: it has no
+# install script and fetches its binary lazily on first require.
+allowBuilds:
+  '@deepseek-ai/dsh-subprocess-local': true
+  core-js: true
+  electron-winstaller: true
+  esbuild: true
+  koffi: true
+  node-pty: true
+  protobufjs: true

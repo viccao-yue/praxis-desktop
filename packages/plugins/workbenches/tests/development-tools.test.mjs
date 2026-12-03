@@ -6,7 +6,7 @@ import {mkdtemp,rm,symlink,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
-const web=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const web=createRequire(new URL('../../../../package.json',import.meta.url));
 const runtime=createRequire(new URL('../../quality-analysis/package.json',import.meta.url));
 const {build}=web('esbuild');
 const {Context}=await import(pathToFileURL(runtime.resolve('@deepseek-ai/cordis')).href);

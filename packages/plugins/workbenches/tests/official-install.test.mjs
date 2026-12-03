@@ -11,11 +11,11 @@ import {execFile,spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {promisify} from 'node:util';
 const rootPath=fileURLToPath(new URL('../../../../',import.meta.url));
-const anchor=realpathSync(join(rootPath,'apps/web/node_modules/@deepseek-ai/dsh/package.json'));
+const anchor=realpathSync(join(rootPath,'node_modules/@deepseek-ai/dsh/package.json'));
 const officialRequire=createRequire(anchor);
 const {runPluginCommand}=await import(pathToFileURL(officialRequire.resolve('@deepseek-ai/dsh-plugin-manager/operations')).href);
-const pnpm=join(rootPath,'apps/web/node_modules/pnpm/bin/pnpm.cjs');
-const {build:esbuildBuild} =createRequire(join(rootPath,'apps/web/package.json'))('esbuild');
+const pnpm=join(rootPath,'node_modules/pnpm/bin/pnpm.cjs');
+const {build:esbuildBuild} =createRequire(join(rootPath,'package.json'))('esbuild');
 const build=options=>esbuildBuild({...options,plugins:[preflightExternals,...(options.plugins??[])]});
 async function loadOwned(relative) {
  const built=await build({entryPoints:[join(rootPath,'packages/plugins/workbenches/src/runtime',relative)],bundle:true,platform:'node',format:'esm',write:false,

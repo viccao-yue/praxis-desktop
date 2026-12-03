@@ -48,8 +48,9 @@
     }
   },
   "scripts": {
-    "build": "node ../../apps/web/node_modules/pnpm/bin/pnpm.cjs --dir ../../apps/web --filter workdsh-ui build && node ../../apps/web/node_modules/pnpm/bin/pnpm.cjs --dir ../../apps/web --filter workdsh-plugin-workbench build && tsc -p tsconfig.json && node ../../apps/web/scripts/build-client-probe.mjs",
-    "typecheck": "node ../../apps/web/node_modules/pnpm/bin/pnpm.cjs --dir ../../apps/web --filter workdsh-ui build && node ../../apps/web/node_modules/pnpm/bin/pnpm.cjs --dir ../../apps/web --filter workdsh-plugin-workbench typecheck && tsc -p tsconfig.json --noEmit"
+    "test": "pnpm run build && node --test tests/*.test.mjs",
+    "build": "pnpm --filter workdsh-ui build && pnpm --filter workdsh-plugin-workbench build && tsc -p tsconfig.json && node ../../packages/tooling/scripts/build-client-probe.mjs",
+    "typecheck": "pnpm --filter workdsh-ui build && pnpm --filter workdsh-plugin-workbench typecheck && tsc -p tsconfig.json --noEmit"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.1.0"

@@ -1,0 +1,243 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { forwardedHeaders } from '../src/proxy.mjs'
+import {
+  MEMBER_BUNDLES,
+  PROFILE_NAME,
+  assertMemberId,
+  capabilityReport,
+  instanceBundles,
+  instanceLayout,
+  memberComposition,
+  prepareMemberInstance,
+} from '../src/instance.mjs'
+import { readRoster, writeRoster } from '../src/roster.mjs'
+import { readProfileManifest, writeModelPolicy } from 'workdsh-instance'
+
+const workspace = () => mkdtempSync(join(tmpdir(), 'workdsh-web-'))
+
+test('a member id may not address anything but a directory inside members/', () => {
+  assert.equal(assertMemberId('alice'), 'alice')
+  assert.equal(assertMemberId('a.b_c-1'), 'a.b_c-1')
+  for (const bad of ['../alice', 'alice/../../etc', '', '.hidden', 'a b', undefined, 42]) {
+    assert.throws(() => assertMemberId(bad), /invalid member id/)
+  }
+})
+
+test('every member host gets its own home, profile and workspace root', () => {
+  const root = workspace()
+  try {
+    const layout = instanceLayout(root)
+    const alice = prepareMemberInstance(layout, 'alice')
+    const bob = prepareMemberInstance(layout, 'bob')
+    assert.notEqual(alice.home, bob.home)
+    assert.ok(alice.home.startsWith(join(root, 'members')))
+    assert.equal(alice.profile, join(alice.home, 'profiles', PROFILE_NAME))
+    assert.equal(layout.memberDocuments('alice'), join(alice.home, 'documents'))
+
+    const manifest = readProfileManifest(alice.profile)
+    assert.equal(manifest.name, `dsh-profile-${PROFILE_NAME}`)
+    assert.deepEqual(manifest.dsh.profile.bundles, MEMBER_BUNDLES)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a member host reports itself as a team member, and carries the governance services', () => {
+  const root = workspace()
+  try {
+    const layout = instanceLayout(root)
+    const patch = memberComposition(layout, 'alice')
+    assert.match(patch, /- id: workdsh-identity-local/)
+    assert.match(patch, /name: workdsh-provider-identity-local/)
+    // The whole point: not a personal owner, and not a personal organization.
+    assert.ok(patch.includes('principalId: "alice"'))
+    assert.ok(patch.includes('role: "member"'))
+    assert.ok(patch.includes("organizationKind: 'team'"))
+    // experts, projects, library, connectors and workbenches inject these by
+    // contract, so a patch without them boots those plugins merely "pending".
+    for (const id of ['workdsh-audit', 'workdsh-access', 'workdsh-session-access', 'workdsh-tool-access']) {
+      assert.match(patch, new RegExp(`- id: ${id}$`, 'm'), `${id} must be projected`)
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a member host has no surface this shell cannot honour', () => {
+  const root = workspace()
+  try {
+    const layout = instanceLayout(root)
+    const patch = memberComposition(layout, 'alice')
+    // The Host runs on a server, so handing a path to the operating system's own
+    // applications and browsing that server for a second workspace are both dead
+    // ends; the door also refuses `workspace/create`.
+    for (const id of ['open-in-app', 'ui-open-in-app', 'directory-picker']) {
+      assert.match(patch, new RegExp(`- id: ${id}\\n {2}disabled: true$`, 'm'), `${id} must be off`)
+    }
+    // The organization-owned panels keep their own reasons.
+    for (const id of ['ui-settings-models', 'ui-plugin-manager', 'ui-settings-plugins']) {
+      assert.match(patch, new RegExp(`- id: ${id}\\n {2}disabled: true$`, 'm'), `${id} must be off`)
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a member profile carries the same product defaults as the Desktop installation', () => {
+  const root = workspace()
+  try {
+    const layout = instanceLayout(root)
+    const patch = memberComposition(layout, 'alice')
+    // The three shared defaults, appended verbatim from profiles/shared/praxis-defaults.
+    assert.match(patch, /- id: better-sidebar\n {2}config:\n {4}tabsEnabled:/)
+    assert.match(patch, /- id: agent-preset-registry\n {2}name: '@deepseek-ai\/dsh-agent-preset-registry'\n {2}config:\n {4}default: standard/)
+    assert.match(patch, /- id: dsh-context\n {2}config:/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('only the community catalog is a resource valve, and a typo stays visible', () => {
+  const root = workspace()
+  try {
+    const layout = instanceLayout(root)
+    assert.equal(instanceBundles(layout).length, MEMBER_BUNDLES.length, 'nothing is off by default')
+
+    writeRoster(layout, {
+      ...readRoster(layout),
+      disabledBundles: ['dsh-comfyui', 'dsh-remotion', '@deepseek-ai/dsh-base'],
+    })
+    const bundles = instanceBundles(layout)
+    assert.equal(bundles.includes('dsh-comfyui'), false)
+    assert.equal(bundles.includes('dsh-remotion'), false)
+    // An official bundle is not a switchable resource: the roster cannot remove it.
+    assert.equal(bundles.includes('@deepseek-ai/dsh-base'), true)
+    assert.equal(bundles.length, MEMBER_BUNDLES.length - 2)
+
+    // The nonsense entry is reported rather than silently dropped.
+    assert.deepEqual(capabilityReport(layout).ignored, ['@deepseek-ai/dsh-base'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('the projected patch shares one credential store and keeps workspaces home-local', () => {
+  const root = workspace()
+  try {
+    const layout = instanceLayout(root)
+    const patch = memberComposition(layout, 'alice')
+    assert.match(patch, /- id: credentials/)
+    assert.ok(patch.includes(JSON.stringify(layout.credentialsFile)))
+    assert.match(patch, /- id: workspace-controller/)
+    assert.ok(patch.includes(JSON.stringify(layout.memberDocuments('alice'))))
+    // The shared store is outside the member home, so it is one file for the organization.
+    assert.equal(layout.credentialsFile.startsWith(layout.memberHome('alice')), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('an organization with no model policy projects no model rows at all', () => {
+  const root = workspace()
+  try {
+    const layout = instanceLayout(root)
+    const patch = memberComposition(layout, 'alice')
+    assert.equal(patch.includes('llm-pi-ai'), false)
+    assert.equal(patch.includes('agent-default-model'), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('the organization model policy reaches every member identically', () => {
+  const root = workspace()
+  try {
+    const layout = instanceLayout(root)
+    mkdirSync(layout.root, { recursive: true })
+    writeModelPolicy(layout.modelsFile, {
+      providers: { deepseek: { apiKeyEnv: 'DEEPSEEK_API_KEY' } },
+      defaultModel: { provider: 'deepseek', model: 'deepseek-flash' },
+    })
+    const alice = prepareMemberInstance(layout, 'alice')
+    const bob = prepareMemberInstance(layout, 'bob')
+    for (const prepared of [alice, bob]) {
+      assert.match(prepared.patch, /- id: llm-pi-ai/)
+      assert.match(prepared.patch, /apiKeyEnv: DEEPSEEK_API_KEY/)
+      assert.match(prepared.patch, /- id: agent-default-model/)
+      const onDisk = readFileSync(join(prepared.profile, 'cordis.patch.yml'), 'utf8')
+      assert.equal(onDisk, prepared.patch.endsWith('\n') ? prepared.patch : `${prepared.patch}\n`)
+    }
+    // The patch differs between members only in the paths that belong to them.
+    assert.notEqual(alice.patch, bob.patch)
+    assert.equal(alice.patch.replaceAll('alice', 'member'), bob.patch.replaceAll('bob', 'member'))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a member profile is rewritten on boot so a stale patch cannot survive', () => {
+  const root = workspace()
+  try {
+    const layout = instanceLayout(root)
+    const first = prepareMemberInstance(layout, 'alice')
+    writeFileSync(join(first.profile, 'cordis.patch.yml'), 'stale\n')
+    mkdirSync(layout.root, { recursive: true })
+    writeModelPolicy(layout.modelsFile, {
+      providers: { deepseek: { apiKeyEnv: 'DEEPSEEK_API_KEY' } },
+      defaultModel: null,
+    })
+    const second = prepareMemberInstance(layout, 'alice')
+    const onDisk = readFileSync(join(second.profile, 'cordis.patch.yml'), 'utf8')
+    assert.equal(onDisk.includes('stale'), false)
+    assert.match(onDisk, /- id: llm-pi-ai/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a member home carries the credential reference, never the value', () => {
+  const root = workspace()
+  try {
+    const layout = instanceLayout(root)
+    mkdirSync(layout.root, { recursive: true })
+    writeModelPolicy(layout.modelsFile, { providers: { deepseek: { apiKeyEnv: 'DEEPSEEK_API_KEY' } }, defaultModel: null })
+    const prepared = prepareMemberInstance(layout, 'alice')
+    const patch = readFileSync(join(prepared.profile, 'cordis.patch.yml'), 'utf8')
+    assert.match(patch, /apiKeyEnv: DEEPSEEK_API_KEY/)
+    // Only the reference name appears; the store it points at lives outside the home.
+    assert.ok(patch.includes(JSON.stringify(layout.credentialsFile)))
+    assert.equal(prepared.profile.startsWith(layout.root), true)
+    assert.equal(layout.credentialsFile.startsWith(layout.memberHome('alice')), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('forwarding replaces exactly the identity-carrying headers', () => {
+  const target = { port: 39_401, cookie: 'dsh-auth=host-credential' }
+  const headers = forwardedHeaders({
+    host: 'front.example:39077',
+    origin: 'http://front.example:39077',
+    cookie: 'workdsh_member=member-token',
+    'content-type': 'application/json',
+    connection: 'keep-alive',
+    te: 'trailers',
+  }, target)
+  assert.equal(headers.host, '127.0.0.1:39401')
+  assert.equal(headers.origin, 'http://127.0.0.1:39401')
+  // The member cookie must never reach a Host process.
+  assert.equal(headers.cookie, 'dsh-auth=host-credential')
+  assert.equal(headers['content-type'], 'application/json')
+  // Hop-by-hop headers are the connection's, not the exchange's.
+  assert.equal('connection' in headers, false)
+  assert.equal('te' in headers, false)
+})
+
+test('a request without an Origin header stays without one', () => {
+  const headers = forwardedHeaders({ host: 'x', cookie: 'c' }, { port: 1, cookie: 'host' })
+  assert.equal('origin' in headers, false)
+})

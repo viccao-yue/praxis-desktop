@@ -51,7 +51,7 @@ test('release bootstrap installs dependencies before loading package validators'
     })
     assert.ifError(result.error)
     assert.match(result.stderr, /Install Desktop dependencies failed with exit code 42/)
-    assert.deepEqual(JSON.parse(readFileSync(marker, 'utf8')), ['yarn', 'install', '--immutable'])
+    assert.deepEqual(JSON.parse(readFileSync(marker, 'utf8')), ['pnpm', 'install', '--frozen-lockfile'])
   } finally { rmSync(directory, { recursive: true, force: true }) }
 })
 
@@ -239,7 +239,7 @@ test('preserves official executable-expression tags without executing them while
 })
 
 test('verifies the resolved Desktop context plugin settings and rejects duplicates or a changed value', () => {
-  const defaults = readFileSync(new URL('./praxis-default-context.patch.yml', import.meta.url), 'utf8')
+  const defaults = readFileSync(new URL('../../../profiles/shared/praxis-defaults/praxis-default-context.patch.yml', import.meta.url), 'utf8')
   const resolved = defaults.replace('  config:', '  name: dsh-context\n  config:')
   const official = '- id: test\n  disabled: !!js "false"\n'
   assert.doesNotThrow(() => verifyContextComposition(official + resolved, defaults))

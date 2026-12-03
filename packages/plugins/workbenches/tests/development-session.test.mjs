@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-const { build } = createRequire(new URL('../../../../apps/web/package.json', import.meta.url))('esbuild');
+const { build } = createRequire(new URL('../../../../package.json', import.meta.url))('esbuild');
 const built = await build({ entryPoints: [fileURLToPath(new URL('../src/runtime/development-session.ts', import.meta.url))], bundle: true, platform: 'node', format: 'esm', write: false });
 const { createWorkbenchDevelopmentSessionVerifier: verifier } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 const nativeBuilt = await build({ entryPoints: [fileURLToPath(new URL('../src/runtime/native-development-session.ts', import.meta.url))], bundle: true, platform: 'node', format: 'esm', write: false });
@@ -18,7 +18,12 @@ test('native adapter uses established ownership and enterprise protected cold re
     const services = {
       workdshIdentity: { resolve: async () => actor, profile: () => ({ principalId: 'member', organization: { id: 'org', kind } }), membership: () => ({ state: 'active' }) },
       workdshAccess: { sessionOwner: () => owner },
-      sessionController: { inspect: async () => { nativeReads++; return { meta: { cwd: root } }; } },
+      // DSH 0.2.2 removed sessionController.inspect(): a cold read is a paged
+      // events() walk plus list() for the summary that carries cwd.
+      sessionController: {
+        events: async (_query, signal) => { signal?.throwIfAborted(); nativeReads++; return { records: [], hasMore: false }; },
+        list: async () => ({ items: [{ sessionId: 'session-1', cwd: root }] }),
+      },
     };
     const ctx = { get: name => services[name] };
     const development = { target: { hostId: 'host' }, source: { hostId: 'host', directory: root, revision: 'source-1' } };
