@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { materializeMissingRootPackages } from './materialize-profile-modules.mjs'
 import { DSH_VERSION, OFFICIAL_PNPM_VERSION } from './runtime-version.mjs'
-import { CATALOG_PACKAGES, ENTERPRISE_PACKAGES, PERSONAL_DEFAULT_EXTRA_BUNDLES, PRODUCT_PACKAGES, RELEASE_PACKAGES } from './workdsh-package-boundary.mjs'
+import { CATALOG_PACKAGE_INSTALL_SPECS, CATALOG_PACKAGES, catalogDependencies, catalogDependencySpec, ENTERPRISE_PACKAGES, PERSONAL_DEFAULT_EXTRA_BUNDLES, PRODUCT_PACKAGES, RELEASE_PACKAGES } from './workdsh-package-boundary.mjs'
 import { composeProfilePatches, verifyContextComposition, verifyDefaultComposition, verifyDefaultProfile, verifyInstalledDshVersions, verifyOfficialWebPackages, verifyPackageDshReferences, verifyProfileRelease, verifyReleaseArchives } from './verify-profile-release.mjs'
 import { runtimeArchitecture, runtimeArchitectureYaml } from './runtime-architecture.mjs'
 import { patchAccountMenuAt } from '../../../scripts/praxis/patch-account-menu.mjs'
@@ -47,7 +47,7 @@ verifyReleaseArchives(manifest, release)
 // layout v12: hoisted Profile node_modules. Windows NSIS often materializes pnpm
 // junctions as plain folders, so nested .pnpm siblings like js-yaml/cosmokit/
 // resolve.exports/commander disappear unless packages are reachable from the Profile root.
-const marker = JSON.stringify({ harness: DSH_VERSION, pnpm: OFFICIAL_PNPM_VERSION, layout: 'workbench-platform-external-enterprise-v16', architecture, release: manifest, catalog: CATALOG_PACKAGES, contextDefaults })
+const marker = JSON.stringify({ harness: DSH_VERSION, pnpm: OFFICIAL_PNPM_VERSION, layout: 'workbench-platform-external-enterprise-v16', architecture, release: manifest, catalog: CATALOG_PACKAGES, catalogInstallSpecs: CATALOG_PACKAGE_INSTALL_SPECS, contextDefaults })
 const PROFILE_ROOT_JS_YAML = '4.3.2'
 const PROFILE_ROOT_COSMOKIT = '1.8.6'
 // dsh-app-boot imports resolve.exports; first-run `plugin install` fails on Windows
@@ -128,7 +128,8 @@ function verifyInstalled() {
   verifyWindowsSafeRootPackages()
   for (const [name, version] of Object.entries(CATALOG_PACKAGES)) {
     const installed = readJson(join(profile, 'node_modules', name, 'package.json'))
-    if (installed.version !== version || base.dependencies?.[name] !== version || !base.dsh?.profile?.bundles?.includes(name)) {
+    const spec = catalogDependencySpec(name)
+    if (installed.version !== version || base.dependencies?.[name] !== spec || !base.dsh?.profile?.bundles?.includes(name)) {
       throw new Error('Pinned community catalog integration is missing: ' + name)
     }
   }
@@ -238,7 +239,7 @@ if (!prepared) {
       'resolve.exports': PROFILE_ROOT_RESOLVE_EXPORTS,
       commander: PROFILE_ROOT_COMMANDER,
       '@deepseek-ai/dsh-cmdline': PROFILE_ROOT_DSH_CMDLINE,
-      ...manifest.requiredPeers, ...CATALOG_PACKAGES }
+      ...manifest.requiredPeers, ...catalogDependencies() }
     const optionalDependencies = {}
     for (const item of manifest.packages) {
       cpSync(join(release, item.filename), join(cache, item.filename))

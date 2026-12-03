@@ -55,9 +55,34 @@ export const CATALOG_PACKAGES = Object.freeze({
   'dsh-free-search': '0.9.31',
   // Context dashboard and /context for both Desktop spaces.
   'dsh-context': '0.85.1',
-  // Do NOT default-install dsh-email (settings paper-plane 邮件). Keep
-  // @lucagiftzek/dsh-mail as an explicit user install (settings gear 邮件).
+  // WorkBuddy model bridge for personal and enterprise Homes.
+  // https://www.npmjs.com/package/dsh-connect-workbuddy
+  'dsh-connect-workbuddy': '5.36.1',
+  // Settings-gear 邮件（@lucagiftzek/dsh-mail）. Still do NOT default-install
+  // the separate dsh-email package (paper-plane / sidebar workbench).
+  // https://www.npmjs.com/package/@lucagiftzek/dsh-mail
+  '@lucagiftzek/dsh-mail': '0.2.1',
+  // Session recycle bin for personal and enterprise Homes (GitHub-only; see
+  // CATALOG_PACKAGE_INSTALL_SPECS). Do not use the npm package of the same
+  // name — that is a different plugin (fountunt/dsh-session-cleaner).
+  // 0.7.9 matches DSH 0.2.2-rc.5; 0.8.x requires >=0.2.3-alpha.2.
+  'dsh-session-cleaner': '0.7.9',
 })
+
+/** Install specs that differ from the package version (GitHub-only catalog pins). */
+export const CATALOG_PACKAGE_INSTALL_SPECS = Object.freeze({
+  'dsh-session-cleaner': 'github:jackxiao17/dsh-session-cleaner#v0.7.9',
+})
+
+/** Dependency string written into the packaged kaiwu Profile. */
+export function catalogDependencySpec(name) {
+  return CATALOG_PACKAGE_INSTALL_SPECS[name] ?? CATALOG_PACKAGES[name]
+}
+
+/** Full dependency map for prepare/install of community catalog packages. */
+export function catalogDependencies() {
+  return Object.fromEntries(Object.keys(CATALOG_PACKAGES).map(name => [name, catalogDependencySpec(name)]))
+}
 
 export const RELEASE_PACKAGES = Object.freeze([
   'workdsh-contracts',

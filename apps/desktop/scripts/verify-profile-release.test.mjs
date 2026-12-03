@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, delimiter, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DSH_VERSION } from './runtime-version.mjs'
-import { ENTERPRISE_PACKAGES, PACKAGE_DIRECTORIES, PERSONAL_DEFAULT_EXTRA_BUNDLES, PRODUCT_PACKAGES, RELEASE_PACKAGES } from './workdsh-package-boundary.mjs'
+import { CATALOG_PACKAGES, catalogDependencies, catalogDependencySpec, ENTERPRISE_PACKAGES, PACKAGE_DIRECTORIES, PERSONAL_DEFAULT_EXTRA_BUNDLES, PRODUCT_PACKAGES, RELEASE_PACKAGES } from './workdsh-package-boundary.mjs'
 
 test('release bootstrap installs dependencies before loading package validators', () => {
   const directory = mkdtempSync(join(tmpdir(), 'kaiwu clean release '))
@@ -253,4 +253,22 @@ test('includes packages loaded from owned patches even when declared as dependen
  assert.equal(result['@deepseek-ai/cordis'],'4.0.5')
  assert.equal(result.optional,undefined)
  assert.equal(result.buildOnly,undefined)
+})
+
+test('pins dsh-session-cleaner from GitHub for personal and enterprise default Profiles', () => {
+  assert.equal(CATALOG_PACKAGES['dsh-session-cleaner'], '0.7.9')
+  assert.equal(catalogDependencySpec('dsh-session-cleaner'), 'github:jackxiao17/dsh-session-cleaner#v0.7.9')
+  assert.equal(catalogDependencySpec('dsh-context'), CATALOG_PACKAGES['dsh-context'])
+  assert.equal(catalogDependencies()['dsh-session-cleaner'], 'github:jackxiao17/dsh-session-cleaner#v0.7.9')
+})
+
+test('defaults context, WorkBuddy, ASR voice and mail for personal and enterprise Profiles', () => {
+  assert.equal(CATALOG_PACKAGES['dsh-context'], '0.85.1')
+  assert.equal(CATALOG_PACKAGES['dsh-connect-workbuddy'], '5.36.1')
+  assert.equal(CATALOG_PACKAGES['@bittersmilezzz/dsh-asr-voice'], '0.4.7')
+  assert.equal(CATALOG_PACKAGES['@lucagiftzek/dsh-mail'], '0.2.1')
+  for (const name of ['dsh-context', 'dsh-connect-workbuddy', '@bittersmilezzz/dsh-asr-voice', '@lucagiftzek/dsh-mail']) {
+    assert.equal(catalogDependencySpec(name), CATALOG_PACKAGES[name])
+    assert.equal(catalogDependencies()[name], CATALOG_PACKAGES[name])
+  }
 })
