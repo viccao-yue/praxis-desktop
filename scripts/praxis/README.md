@@ -78,6 +78,7 @@
 | `patch-better-sidebar-settings-icon.mjs` | 设置「侧边卡片」去掉多余齿轮，只留卡片图标 |
 | `patch-hide-plugins-sidebar.mjs` | 隐藏侧栏「插件」钉；仍从「更多 → 浏览更多插件」进入 |
 | `patch-unpin-remotion.mjs` | Remotion 默认放进侧栏「更多」，不占主钉列表 |
+| `patch-workspace-session-resize.mjs` | 侧栏工作区/项目分割线：上拖压缩导航并拉高下区，松手锁定上下高度，双击复位 |
 | `patch-appearance-dark-dialog.mjs` | 深色模式下设置弹层跟深色表面，不再停在白底 |
 | `patch-remotion-native.mjs` | Remotion 页改用与其他页面相同的标题、按钮和页签，并从设置侧栏去掉 Remotion |
 | `patch-remotion-job.mjs` | 查询 Remotion 任务时使用 prepare/preview/render 返回的任务编号；工程编号不再报成「编号无效」 |

@@ -27,6 +27,7 @@ import { patchRemotionJobBarAt } from '../../../scripts/praxis/patch-remotion-jo
 import { patchEmailNativeAt } from '../../../scripts/praxis/patch-email-native.mjs'
 import { patchDshMailZhAt } from '../../../scripts/praxis/patch-dsh-mail-zh.mjs'
 import { patchSettingsNavIconsAt } from '../../../scripts/praxis/patch-settings-nav-icons.mjs'
+import { patchWorkspaceSessionResizeAt } from '../../../scripts/praxis/patch-workspace-session-resize.mjs'
 const architecture = runtimeArchitecture()
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const contextDefaultsFile = 'praxis-default-context.patch.yml'
@@ -208,6 +209,8 @@ function verifyInstalled() {
   patchDshMailZhAt(profile)
   // Praxis: IM机器人 / 视觉模型 / ComfyUI / 邮件 each get their own settings-nav glyph.
   patchSettingsNavIconsAt(profile)
+  // Praxis: sidebar split above the workspace/projects region; lock both heights on release.
+  patchWorkspaceSessionResizeAt(profile)
   for (const id of ['workdsh-installation-probe', 'workdsh-identity-local', 'workdsh-access', 'workdsh-audit', 'workdsh-workbenches']) {
     if (!config.stdout.includes('id: ' + id)) throw new Error('Missing required infrastructure: ' + id)
   }
