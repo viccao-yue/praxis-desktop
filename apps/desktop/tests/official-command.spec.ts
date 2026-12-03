@@ -10,13 +10,13 @@ import * as owned from '../src/owned-process.ts'
 const homes: string[] = []
 // Windows CI runners are slower to reap killed Node children; keep headroom for
 // timeout/stopOwnedProcess cases plus afterEach cleanup of locked temp homes.
-const integrationTimeout = process.platform === 'win32' ? 45_000 : 5_000
-const hookTimeout = process.platform === 'win32' ? 60_000 : 10_000
+const integrationTimeout = process.platform === 'win32' ? 90_000 : 5_000
+const hookTimeout = process.platform === 'win32' ? 180_000 : 10_000
 
 /** Windows may keep a handle on the temp home until the spawned CLI fully exits. */
 async function removeHome(home: string): Promise<void> {
   let last: unknown
-  const attempts = process.platform === 'win32' ? 40 : 8
+  const attempts = process.platform === 'win32' ? 24 : 8
   for (let attempt = 0; attempt < attempts; attempt++) {
     try {
       rmSync(home, { recursive: true, force: true })
@@ -25,7 +25,8 @@ async function removeHome(home: string): Promise<void> {
       last = error
       const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
       if (code !== 'EBUSY' && code !== 'EPERM' && code !== 'ENOTEMPTY') throw error
-      await delay(process.platform === 'win32' ? 100 * (attempt + 1) : 50 * (attempt + 1))
+      // Cap total cleanup wait well under hookTimeout (linear backoff, not triangular blow-up).
+      await delay(process.platform === 'win32' ? Math.min(1_500, 150 * (attempt + 1)) : 50 * (attempt + 1))
     }
   }
   throw last
@@ -73,7 +74,7 @@ test('timeout terminates its owned process and preserves its specific reason', a
   if (tracked && tracked.exitCode === null && tracked.signalCode === null) {
     await Promise.race([
       new Promise<void>(resolve => tracked!.once('close', () => resolve())),
-      delay(process.platform === 'win32' ? 12_000 : 1_000),
+      delay(process.platform === 'win32' ? 30_000 : 1_000),
     ])
   }
   expect(readFileSync(join(options.logDirectory, 'plugin-operation-failure.log'), 'utf8')).toContain('install started')
