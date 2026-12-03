@@ -1,19 +1,19 @@
 # 开物Praxis Desktop 3.5.4
 
-在 `3.5.3` 基线上，将个人区已常用的会话回收站、WorkBuddy、设置邮件等目录插件纳入 kaiwu 默认 Profile，使企业区与个人区安装后默认插件对齐。
+在 `3.5.3` 基线上，将个人区已常用的会话回收站、WorkBuddy 等目录插件纳入 kaiwu 默认 Profile，使企业区与个人区安装后默认插件对齐。
 
 ## 本包变更
 
 - 默认安装 `dsh-session-cleaner`（会话回收站，GitHub 锁定 `0.7.9`，兼容 DSH `0.2.2-rc.5`）。
-- 默认安装 `dsh-connect-workbuddy`（`5.36.1`）与 `@lucagiftzek/dsh-mail`（`0.2.1`）。
+- 默认安装 `dsh-connect-workbuddy`（`5.36.1`）。
 - 继续默认安装已有的 `dsh-context`、`@bittersmilezzz/dsh-asr-voice` 等目录插件；个人区与企业区共用同一套清单。
-- 仍不默认安装独立的 `dsh-email` 侧栏邮件包。
+- 暂不默认安装 `@lucagiftzek/dsh-mail`（打包 Host 冒烟存在 ESM 竞态，仍可手动安装）；也不默认安装独立的 `dsh-email` 侧栏邮件包。
 - 版本号推进到 `3.5.4`。
 
 ## 验证
 
 - 目录锁定与 GitHub 安装规格单测已覆盖。
-- 新装或覆盖升级后进入企业区：插件列表应出现会话回收站、上下文、语音、WorkBuddy、设置邮件；企业身份与协作仍仅在企业登录后启用。
+- 新装或覆盖升级后进入企业区：插件列表应出现会话回收站、上下文、语音、WorkBuddy；企业身份与协作仍仅在企业登录后启用。
 - 发行工作流还会核对版本、来源提交、随包运行时、企业插件来源及附件 SHA-256。
 
 ## 下载与升级

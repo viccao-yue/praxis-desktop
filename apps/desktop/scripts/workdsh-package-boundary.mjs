@@ -58,10 +58,9 @@ export const CATALOG_PACKAGES = Object.freeze({
   // WorkBuddy model bridge for personal and enterprise Homes.
   // https://www.npmjs.com/package/dsh-connect-workbuddy
   'dsh-connect-workbuddy': '5.36.1',
-  // Settings-gear 邮件（@lucagiftzek/dsh-mail）. Still do NOT default-install
-  // the separate dsh-email package (paper-plane / sidebar workbench).
-  // https://www.npmjs.com/package/@lucagiftzek/dsh-mail
-  '@lucagiftzek/dsh-mail': '0.2.1',
+  // Do NOT default-install @lucagiftzek/dsh-mail yet: packaged Host smoke hits
+  // ERR_REQUIRE_ESM_RACE_CONDITION via mailparser/htmlparser2/dom-serializer.
+  // Keep dsh-email (paper-plane / sidebar workbench) out of defaults as well.
   // Session recycle bin for personal and enterprise Homes (GitHub-only; see
   // CATALOG_PACKAGE_INSTALL_SPECS). Do not use the npm package of the same
   // name — that is a different plugin (fountunt/dsh-session-cleaner).
