@@ -39,10 +39,6 @@ const AFTER_PRETTY = `\t\t\tif (id === "archived-sessions") return (0, react_jsx
 \t\t\t\tsize: 16
 \t\t\t});
 \t\t\t${MARKER}
-\t\t\tif (id === "session-cleaner-trash") return (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconArchiveOutlineMedium, {
-\t\t\t\tclassName: SettingsRoot_module_css_default.navIcon,
-\t\t\t\tsize: 16
-\t\t\t});
 \t\t\tif (id === "xmanrui-dsh-im") return (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconNewChatOutlineMedium, {
 \t\t\t\tclassName: SettingsRoot_module_css_default.navIcon,
 \t\t\t\tsize: 16
@@ -59,7 +55,7 @@ ${EMAIL_BRANCH_PRETTY}\t\t\treturn (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_c
 
 const BEFORE_COMPACT = `if(id===\`archived-sessions\`)return(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconArchiveOutlineMedium,{size:16});return(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconSettingsOutlineMedium,{size:16})`
 
-const AFTER_COMPACT = `if(id===\`archived-sessions\`)return(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconArchiveOutlineMedium,{size:16});${MARKER}if(id===\`session-cleaner-trash\`)return(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconArchiveOutlineMedium,{size:16});if(id===\`xmanrui-dsh-im\`)return(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconNewChatOutlineMedium,{size:16});if(id===\`vision\`)return(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconThinkOutlineMedium,{size:16});if(id===\`comfyui\`)return(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconSparkleMedium,{size:16});${EMAIL_BRANCH_COMPACT}return(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconSettingsOutlineMedium,{size:16})`
+const AFTER_COMPACT = `if(id===\`archived-sessions\`)return(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconArchiveOutlineMedium,{size:16});${MARKER}if(id===\`xmanrui-dsh-im\`)return(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconNewChatOutlineMedium,{size:16});if(id===\`vision\`)return(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconThinkOutlineMedium,{size:16});if(id===\`comfyui\`)return(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconSparkleMedium,{size:16});${EMAIL_BRANCH_COMPACT}return(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconSettingsOutlineMedium,{size:16})`
 
 export function patchSettingsNavIconsSource(source) {
   let next = source
@@ -92,6 +88,7 @@ export function patchSettingsNavIconsSource(source) {
     next = next.slice(0, gearAt) + emailBranch + next.slice(gearAt)
     changed = true
   }
+  // Drop a previously shipped 会话回收站 settings glyph if the entry was reverted to the sidebar.
   const trashId = compact ? 'id===`session-cleaner-trash`' : 'id === "session-cleaner-trash"'
   const trashBranch = compact
     ? 'if(id===`session-cleaner-trash`)return(0,react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconArchiveOutlineMedium,{size:16});'
@@ -100,16 +97,12 @@ export function patchSettingsNavIconsSource(source) {
 \t\t\t\tsize: 16
 \t\t\t});
 `
-  if (!next.includes(trashId)) {
-    const markerAt = next.indexOf(MARKER)
-    if (markerAt < 0) throw new Error('Settings nav icon patch: marker missing before trash glyph')
-    // Insert right after the marker so 会话回收站 sits with the archive glyph family.
-    const insertAt = markerAt + MARKER.length
-    next = next.slice(0, insertAt) + trashBranch + next.slice(insertAt)
+  if (next.includes(trashId)) {
+    next = next.replace(trashBranch, '')
     changed = true
   }
-  if (!next.includes(MARKER) || !next.includes(emailId) || !next.includes('IconPaperPlaneOutlineMedium') || !next.includes(trashId)) {
-    throw new Error('Settings nav icon patch did not apply the email or trash glyph')
+  if (!next.includes(MARKER) || !next.includes(emailId) || !next.includes('IconPaperPlaneOutlineMedium') || next.includes(trashId)) {
+    throw new Error('Settings nav icon patch did not apply the email glyph')
   }
   return { source: next, changed, already: !changed }
 }
@@ -125,7 +118,7 @@ const invoked = process.argv[1]?.endsWith('patch-settings-nav-icons.mjs')
 if (invoked && process.argv.includes('--self-test')) {
   const sample = `function navIcon(id) {\n${BEFORE_PRETTY}\n\t\t\t\tclassName: SettingsRoot_module_css_default.navIcon,\n\t\t\t\tsize: 16\n\t\t\t});\n\t\t}`
   const once = patchSettingsNavIconsSource(sample)
-  if (!once.changed || !once.source.includes(MARKER) || !once.source.includes('IconNewChatOutlineMedium') || !once.source.includes('IconThinkOutlineMedium') || !once.source.includes('IconSparkleMedium') || !once.source.includes('IconPaperPlaneOutlineMedium') || !once.source.includes('session-cleaner-trash')) {
+  if (!once.changed || !once.source.includes(MARKER) || !once.source.includes('IconNewChatOutlineMedium') || !once.source.includes('IconThinkOutlineMedium') || !once.source.includes('IconSparkleMedium') || !once.source.includes('IconPaperPlaneOutlineMedium') || once.source.includes('session-cleaner-trash')) {
     throw new Error('self-test did not add the settings glyphs')
   }
   if (!once.source.includes('IconSettingsOutlineMedium')) throw new Error('self-test removed the fallback gear')
@@ -134,12 +127,12 @@ if (invoked && process.argv.includes('--self-test')) {
   const withoutEmail = once.source.replace(EMAIL_BRANCH_PRETTY, '')
   const repaired = patchSettingsNavIconsSource(withoutEmail)
   if (!repaired.changed || !repaired.source.includes(EMAIL_ID_PRETTY)) throw new Error('self-test did not repair a missing email glyph')
-  const withoutTrash = once.source.replace(/\t\t\tif \(id === "session-cleaner-trash"\) return \(0, react_jsx_runtime\.jsx\)\(_deepseek_ai_dsh_client_ui_primitives\.IconArchiveOutlineMedium, \{\n\t\t\t\tclassName: SettingsRoot_module_css_default\.navIcon,\n\t\t\t\tsize: 16\n\t\t\t\}\);\n/, '')
-  const repairedTrash = patchSettingsNavIconsSource(withoutTrash)
-  if (!repairedTrash.changed || !repairedTrash.source.includes('session-cleaner-trash')) throw new Error('self-test did not repair a missing trash glyph')
+  const withTrash = once.source.replace(MARKER, `${MARKER}\t\t\tif (id === "session-cleaner-trash") return (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.IconArchiveOutlineMedium, {\n\t\t\t\tclassName: SettingsRoot_module_css_default.navIcon,\n\t\t\t\tsize: 16\n\t\t\t});\n`)
+  const cleanedTrash = patchSettingsNavIconsSource(withTrash)
+  if (!cleanedTrash.changed || cleanedTrash.source.includes('session-cleaner-trash')) throw new Error('self-test did not remove a leftover trash glyph')
   const compactSample = `function navIcon(id){${BEFORE_COMPACT}}`
   const compactOnce = patchSettingsNavIconsSource(compactSample)
-  if (!compactOnce.changed || !compactOnce.source.includes(EMAIL_ID_COMPACT) || !compactOnce.source.includes('IconSparkleMedium') || !compactOnce.source.includes('session-cleaner-trash')) {
+  if (!compactOnce.changed || !compactOnce.source.includes(EMAIL_ID_COMPACT) || !compactOnce.source.includes('IconSparkleMedium') || compactOnce.source.includes('session-cleaner-trash')) {
     throw new Error('self-test compact did not add glyphs')
   }
   let missing = false

@@ -26,7 +26,6 @@ import { patchRemotionJobAt } from '../../../scripts/praxis/patch-remotion-job.m
 import { patchRemotionJobBarAt } from '../../../scripts/praxis/patch-remotion-job-bar.mjs'
 import { patchEmailNativeAt } from '../../../scripts/praxis/patch-email-native.mjs'
 import { patchDshMailZhAt } from '../../../scripts/praxis/patch-dsh-mail-zh.mjs'
-import { patchSessionCleanerSettingsAt } from '../../../scripts/praxis/patch-session-cleaner-settings.mjs'
 import { patchSettingsNavIconsAt } from '../../../scripts/praxis/patch-settings-nav-icons.mjs'
 const architecture = runtimeArchitecture()
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -196,9 +195,7 @@ function verifyInstalled() {
   patchEmailNativeAt(profile)
   // Praxis: optional @lucagiftzek/dsh-mail Chinese overlay + button contrast (no-op if absent).
   patchDshMailZhAt(profile)
-  // Praxis: optional 会话回收站 lives under 设置, not the sidebar footer (no-op if absent).
-  patchSessionCleanerSettingsAt(profile)
-  // Praxis: IM机器人 / 视觉模型 / ComfyUI / 邮件 / 会话回收站 each get their own settings-nav glyph.
+  // Praxis: IM机器人 / 视觉模型 / ComfyUI / 邮件 each get their own settings-nav glyph.
   patchSettingsNavIconsAt(profile)
   for (const id of ['workdsh-installation-probe', 'workdsh-identity-local', 'workdsh-access', 'workdsh-audit', 'workdsh-workbenches']) {
     if (!config.stdout.includes('id: ' + id)) throw new Error('Missing required infrastructure: ' + id)
