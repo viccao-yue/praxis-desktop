@@ -32,6 +32,47 @@ export function migrateLegacyTeamInstructions(text: string): string {
   return text.replace(/workdsh_expert_team_(?:start|ask|delegate|status|complete|deliver|cancel)\b/g, tool => LEGACY_TEAM_TOOL_REPLACEMENTS[tool] ?? tool);
 }
 
+/**
+ * Official DSH removed the standalone `/list-agents` export; `list_agents` now lives on
+ * `@deepseek-ai/dsh-tool-subagent-control`. Frozen expert presets compiled before that
+ * change still declare the old row and fail AgentPresetRegistry activation.
+ * Strip only at register time so on-disk digests stay immutable.
+ */
+const OBSOLETE_PRESET_PLUGIN_NAMES = new Set([
+  '@deepseek-ai/dsh-tool-subagent-control/list-agents',
+]);
+const OBSOLETE_PRESET_PLUGIN_IDS = new Set([
+  'tool-subagent-list-agents',
+]);
+
+type PresetPluginRow = PresetDefinition['plugins'][number] & {
+  group?: boolean;
+  config?: PresetDefinition['plugins'] | Record<string, unknown>;
+  id?: string;
+  name?: string;
+};
+
+function migrateLegacyPresetPluginRows(rows: PresetDefinition['plugins']): PresetDefinition['plugins'] {
+  const next: Array<PresetDefinition['plugins'][number]> = [];
+  for (const raw of rows) {
+    const row = raw as PresetPluginRow;
+    if (row.group === true && Array.isArray(row.config)) {
+      next.push({ ...row, config: migrateLegacyPresetPluginRows(row.config as PresetDefinition['plugins']) } as PresetDefinition['plugins'][number]);
+      continue;
+    }
+    const name = typeof row.name === 'string' ? row.name : '';
+    const id = typeof row.id === 'string' ? row.id : '';
+    if (OBSOLETE_PRESET_PLUGIN_NAMES.has(name) || OBSOLETE_PRESET_PLUGIN_IDS.has(id)) continue;
+    next.push(raw);
+  }
+  return next;
+}
+
+/** Drop obsolete plugin rows from a frozen declaration before Agent roster registration. */
+export function migrateLegacyPresetDefinition(definition: PresetDefinition): PresetDefinition {
+  return { ...definition, plugins: migrateLegacyPresetPluginRows(definition.plugins) };
+}
+
 export interface CompiledPreset {
   readonly presetId: string;
   readonly presetDir: string;
@@ -134,7 +175,7 @@ export async function registerExpertPreset(ctx: Context, presetId: string, expec
   try {
     // Await inside this call. A later `.then` loses the plugin fiber, and
     // `ctx.effect` there both throws and drops the only unregister handle.
-    registration.dispose = await ctx.agentPresets.register(definition);
+    registration.dispose = await ctx.agentPresets.register(migrateLegacyPresetDefinition(definition));
     if (registration.dispose) disposeByPresetId.set(presetId, registration.dispose);
   } catch (error) {
     if (pending.get(presetId) === registration) pending.delete(presetId);
