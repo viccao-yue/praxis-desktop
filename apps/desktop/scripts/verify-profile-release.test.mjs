@@ -262,12 +262,12 @@ test('pins dsh-session-cleaner from GitHub for personal and enterprise default P
   assert.equal(catalogDependencies()['dsh-session-cleaner'], 'github:jackxiao17/dsh-session-cleaner#v0.7.9')
 })
 
-test('defaults context, WorkBuddy, ASR voice and mail for personal and enterprise Profiles', () => {
+test('defaults context, WorkBuddy and ASR voice for personal and enterprise Profiles', () => {
   assert.equal(CATALOG_PACKAGES['dsh-context'], '0.85.1')
   assert.equal(CATALOG_PACKAGES['dsh-connect-workbuddy'], '5.36.1')
   assert.equal(CATALOG_PACKAGES['@bittersmilezzz/dsh-asr-voice'], '0.4.7')
-  assert.equal(CATALOG_PACKAGES['@lucagiftzek/dsh-mail'], '0.2.1')
-  for (const name of ['dsh-context', 'dsh-connect-workbuddy', '@bittersmilezzz/dsh-asr-voice', '@lucagiftzek/dsh-mail']) {
+  assert.equal(CATALOG_PACKAGES['@lucagiftzek/dsh-mail'], undefined)
+  for (const name of ['dsh-context', 'dsh-connect-workbuddy', '@bittersmilezzz/dsh-asr-voice']) {
     assert.equal(catalogDependencySpec(name), CATALOG_PACKAGES[name])
     assert.equal(catalogDependencies()[name], CATALOG_PACKAGES[name])
   }
