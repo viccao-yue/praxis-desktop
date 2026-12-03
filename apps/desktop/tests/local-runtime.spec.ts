@@ -197,6 +197,41 @@ it('seeds editable context defaults in both spaces without overwriting existing 
   }
 })
 
+it('remounts dsh-session-cleaner and heals broken archive shadows in personal and enterprise Homes', () => {
+  const { source, home, base } = fixture()
+  const pin = 'github:jackxiao17/dsh-session-cleaner#v0.7.9'
+  writeFileSync(join(source, 'package.json'), JSON.stringify({
+    ...base,
+    dependencies: { ...base.dependencies, 'dsh-session-cleaner': pin },
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'workdsh-plugin-skills', 'dsh-session-cleaner'] } },
+  }))
+  const homes = [home, join(home, '..', 'enterprise-home')]
+  for (const space of homes) {
+    const first = materializeRuntimeProfile(source, space)
+    markProfileUpdated(source, first.profile)
+    const manifest = join(first.profile, 'package.json')
+    const user = JSON.parse(readFileSync(manifest, 'utf8'))
+    user.dependencies = {
+      ...(user.dependencies ?? {}),
+      'dsh-session-cleaner': 'file:/tmp/plugin-archives/broken-session-cleaner.tgz',
+    }
+    user.dsh.profile.bundles = (user.dsh.profile.bundles ?? []).filter((name: string) => name !== 'dsh-session-cleaner')
+    writeFileSync(manifest, JSON.stringify(user))
+    const brokenRoot = join(first.profile, 'node_modules', 'dsh-session-cleaner')
+    mkdirSync(join(brokenRoot, 'package'), { recursive: true })
+    writeFileSync(join(brokenRoot, 'package.json'), JSON.stringify({ _pnpmPlaceholder: true }))
+    writeFileSync(join(brokenRoot, 'package', 'package.json'), JSON.stringify({
+      name: 'dsh-session-cleaner', version: '0.7.7', main: './lib/index.js',
+    }))
+
+    const healed = materializeRuntimeProfile(source, space)
+    expect(healed.changed).toBe(true)
+    const next = JSON.parse(readFileSync(manifest, 'utf8'))
+    expect(next.dsh.profile.bundles).toContain('dsh-session-cleaner')
+    expect(next.dependencies['dsh-session-cleaner']).toBe(pin)
+  }
+})
+
 it('strips dsh-email sidebar/workbench registration while keeping 设置', () => {
   const { home } = fixture()
   const client = join(home, 'profiles/kaiwu/node_modules/dsh-email/lib/client.js')
