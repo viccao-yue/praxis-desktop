@@ -155,6 +155,68 @@ function seedMnemonDefaults(source: string, profile: string): void {
 /** Product catalog memory plugin: living-memory → mnemon (personal and enterprise Homes). */
 const LIVING_MEMORY_PACKAGE = 'dsh-living-memory'
 const MNEMON_PACKAGE = 'dsh-mnemon'
+/** Session recycle bin for personal and enterprise Homes (GitHub-pinned in packaged Profile). */
+const SESSION_CLEANER_PACKAGE = 'dsh-session-cleaner'
+
+/**
+ * Detect a member-shadowed session-cleaner install that cannot load (nested
+ * package/ from a bad archive, or pnpm placeholder without main/exports).
+ */
+function sessionCleanerInstallBroken(modulesRoot: string): boolean {
+  const root = join(modulesRoot, SESSION_CLEANER_PACKAGE)
+  const manifest = join(root, 'package.json')
+  if (!existsSync(manifest)) return false
+  try {
+    const meta = json(manifest)
+    if (meta._pnpmPlaceholder) return true
+    if (!meta.main && !meta.exports) return true
+    if (existsSync(join(root, 'package', 'package.json'))) return true
+    return false
+  } catch {
+    return true
+  }
+}
+
+/**
+ * Keep 会话回收站 mounted for both Homes when the packaged Profile ships it.
+ * Replaces broken file:/plugin-archives member shadows so the product pin wins
+ * on Windows and macOS upgrades alike.
+ */
+function ensureSessionCleaner(release: ProfilePackage, target: string): boolean {
+  if (!release.dsh?.profile?.bundles?.includes(SESSION_CLEANER_PACKAGE)) return false
+  const manifestPath = join(target, 'package.json')
+  if (!existsSync(manifestPath)) return false
+  const pin = release.dependencies?.[SESSION_CLEANER_PACKAGE]
+  if (typeof pin !== 'string' || !pin) return false
+  const current = json(manifestPath)
+  let mutated = false
+  current.dsh ??= {}
+  current.dsh.profile ??= {}
+  current.dsh.profile.bundles ??= []
+  if (!current.dsh.profile.bundles.includes(SESSION_CLEANER_PACKAGE)) {
+    current.dsh.profile.bundles.push(SESSION_CLEANER_PACKAGE)
+    mutated = true
+  }
+  const modules = join(target, 'node_modules')
+  const dep = current.dependencies?.[SESSION_CLEANER_PACKAGE]
+  const broken = sessionCleanerInstallBroken(modules)
+  const archiveShadow = typeof dep === 'string' && (dep.includes('plugin-archives') || /^file:/u.test(dep))
+  // Force the packaged GitHub pin when shadowed by a local archive or the member
+  // install cannot load. Healthy non-archive user pins stay untouched.
+  if (broken || archiveShadow) {
+    current.dependencies ??= {}
+    if (current.dependencies[SESSION_CLEANER_PACKAGE] !== pin) {
+      current.dependencies[SESSION_CLEANER_PACKAGE] = pin
+      mutated = true
+    } else if (broken) {
+      // Pin already matches, but the on-disk package is unusable — reinstall.
+      mutated = true
+    }
+  }
+  if (!mutated) return false
+  writeJson(manifestPath, current)
+  return true
+}
 
 /**
  * On overlay upgrade, drop living-memory and ensure mnemon when the packaged
@@ -354,6 +416,8 @@ export function materializeRuntimeProfile(source: string, home: string): { profi
   // Settings owns 邮件; plugin reinstall must not leave a sidebar workbench.
   hideEmailWorkbench(home)
   fixMineruDropSession(home, source)
+  // 会话回收站: remount + heal broken member shadows on personal and enterprise Homes.
+  if (ensureSessionCleaner(release, target)) changed = true
   // Caller installs changed dependencies with the pinned official package manager before marking success.
   if (changed) writeJson(state, { digest: previous?.digest ?? digest, base: previous?.base ?? base, pendingInstallation: true })
   else writeJson(state, { digest, base })
