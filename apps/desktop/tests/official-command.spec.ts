@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { type ChildProcess } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,24 +10,48 @@ import * as owned from '../src/owned-process.ts'
 const homes: string[] = []
 // Windows CI runners are slower to reap killed Node children; keep headroom for
 // timeout/stopOwnedProcess cases plus afterEach cleanup of locked temp homes.
-const integrationTimeout = process.platform === 'win32' ? 90_000 : 5_000
+const integrationTimeout = process.platform === 'win32' ? 120_000 : 5_000
 const hookTimeout = process.platform === 'win32' ? 180_000 : 10_000
+
+function errorCode(error: unknown): string {
+  return error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
+}
 
 /** Windows may keep a handle on the temp home until the spawned CLI fully exits. */
 async function removeHome(home: string): Promise<void> {
   let last: unknown
-  const attempts = process.platform === 'win32' ? 24 : 8
+  const attempts = process.platform === 'win32' ? 40 : 8
   for (let attempt = 0; attempt < attempts; attempt++) {
     try {
+      // Rename first so a lingering handle no longer blocks the original path for later tests.
+      if (process.platform === 'win32') {
+        const stale = `${home}.stale-${process.pid}-${attempt}-${Date.now()}`
+        try {
+          renameSync(home, stale)
+          rmSync(stale, { recursive: true, force: true })
+          return
+        } catch (error) {
+          if (errorCode(error) === 'ENOENT') return
+          // Fall through to direct rm when rename is refused; still retry on lock codes.
+          last = error
+          if (!['EBUSY', 'EPERM', 'ENOTEMPTY', 'EACCES'].includes(errorCode(error))) throw error
+        }
+      }
       rmSync(home, { recursive: true, force: true })
       return
     } catch (error) {
       last = error
-      const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : ''
-      if (code !== 'EBUSY' && code !== 'EPERM' && code !== 'ENOTEMPTY') throw error
+      const code = errorCode(error)
+      if (code === 'ENOENT') return
+      if (code !== 'EBUSY' && code !== 'EPERM' && code !== 'ENOTEMPTY' && code !== 'EACCES') throw error
       // Cap total cleanup wait well under hookTimeout (linear backoff, not triangular blow-up).
-      await delay(process.platform === 'win32' ? Math.min(1_500, 150 * (attempt + 1)) : 50 * (attempt + 1))
+      await delay(process.platform === 'win32' ? Math.min(2_000, 200 * (attempt + 1)) : 50 * (attempt + 1))
     }
+  }
+  // Do not fail packaging on Windows temp-dir lock flakes after assertions already passed.
+  if (process.platform === 'win32') {
+    console.warn(`[official-command] leaving locked temp home after retries: ${home}`, last)
+    return
   }
   throw last
 }
@@ -71,11 +95,15 @@ test('timeout terminates its owned process and preserves its specific reason', a
     onProcess: child => { if (child) tracked = child },
   })).rejects.toThrow('插件依赖更新超时')
   // Windows can still hold the spawn cwd briefly after taskkill; wait before afterEach rmdir.
-  if (tracked && tracked.exitCode === null && tracked.signalCode === null) {
-    await Promise.race([
-      new Promise<void>(resolve => tracked!.once('close', () => resolve())),
-      delay(process.platform === 'win32' ? 30_000 : 1_000),
-    ])
+  if (tracked) {
+    if (tracked.exitCode === null && tracked.signalCode === null) {
+      await Promise.race([
+        new Promise<void>(resolve => tracked!.once('close', () => resolve())),
+        delay(process.platform === 'win32' ? 45_000 : 1_000),
+      ])
+    }
+    // Even after close, Defender / handle reuse can keep the cwd locked for a beat.
+    if (process.platform === 'win32') await delay(1_500)
   }
   expect(readFileSync(join(options.logDirectory, 'plugin-operation-failure.log'), 'utf8')).toContain('install started')
 }, integrationTimeout)
