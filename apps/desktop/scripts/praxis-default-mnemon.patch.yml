@@ -1,0 +1,44 @@
+# Shared Desktop defaults for the Memory System (dsh-mnemon).
+# Top-level overrides only — do not copy the package insert block (duplicate IDs break Settings).
+# Matches the product-chosen Mac baseline: layered strategy + auto-capture + light-context.
+- id: mnemon
+  config:
+    remoteAccess: read-only
+    timeoutMs: 10000
+    defaultRecallLimit: 10
+    embedding:
+      enabled: false
+      endpoint: http://localhost:11434
+      model: nomic-embed-text
+    memoryView:
+      strategyTypeId: default-three-tier
+      entries:
+        include:mnemon-strategy-auto-capture:
+          config: {}
+        include:mnemon-strategy-light-context:
+          config: {}
+        include:mnemon-source-skills:
+          config: {}
+    recallQuality:
+      policy: strict-v1
+      lowScoreThreshold: 0.25
+      highScoreThreshold: 0.6
+      candidateMultiplier: 3
+      maxMediumResults: 4
+      maxRankedResults: 4
+      maxUnknownResults: 2
+    routingGuidance: true
+    displayMode: builtin
+    tabEnabled: true
+    writeEnabled: true
+    lifecycleEnabled: true
+    recallMode: guided
+    writebackMode: guided
+    idleReviewMs: 30000
+    confirmWrites: true
+- id: mnemon-strategy-auto-capture
+  disabled: false
+- id: mnemon-strategy-light-context
+  disabled: false
+- id: mnemon-source-skills
+  disabled: true

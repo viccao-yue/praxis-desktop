@@ -107,6 +107,8 @@ const PERSONAL_SIDEBAR_DEFAULTS = `- id: better-sidebar
 
 const CONTEXT_PACKAGE = 'dsh-context'
 const CONTEXT_DEFAULTS = 'praxis-default-context.patch.yml'
+const MNEMON_DEFAULTS = 'praxis-default-mnemon.patch.yml'
+const MNEMON_DEFAULT_IDS = new Set(['mnemon', 'mnemon-strategy-auto-capture', 'mnemon-strategy-light-context', 'mnemon-source-skills'])
 // The official Profile accepts !!js expressions. Preserve the tag without evaluating it.
 // Avoid TypeScript parameter properties: packaged Host checks run this file under
 // the bundled Node strip-only loader, which rejects that syntax.
@@ -120,18 +122,33 @@ const PROFILE_PATCH_SCHEMA = DEFAULT_SCHEMA.extend(new Type('tag:yaml.org,2002:j
   kind: 'scalar', construct: value => new ProfileExpression(value),
   instanceOf: ProfileExpression, represent: (value: ProfileExpression) => value.source,
 }))
+type ProfilePatchRow = { id?: string, config?: unknown, disabled?: unknown, insert?: { id?: string, config?: unknown }[] }
+function readProfilePatches(path: string): ProfilePatchRow[] {
+  const parsed = existsSync(path) ? load(readFileSync(path, 'utf8'), { schema: PROFILE_PATCH_SCHEMA }) ?? [] : []
+  if (!Array.isArray(parsed)) throw new Error('Profile 补丁必须是 YAML 列表')
+  return parsed
+}
 function seedContextDefaults(source: string, profile: string): void {
   const filename = join(profile, 'cordis.patch.yml')
-  const readPatches = (path: string): { id?: string, config?: unknown, insert?: { id?: string, config?: unknown }[] }[] => {
-    const parsed = existsSync(path) ? load(readFileSync(path, 'utf8'), { schema: PROFILE_PATCH_SCHEMA }) ?? [] : []
-    if (!Array.isArray(parsed)) throw new Error('Profile 补丁必须是 YAML 列表')
-    return parsed
-  }
-  const patches = readPatches(filename)
+  const patches = readProfilePatches(filename)
   if (patches.some(row => row?.id === CONTEXT_PACKAGE && row.config !== undefined
     || Array.isArray(row?.insert) && row.insert.some(entry => entry?.id === CONTEXT_PACKAGE && entry.config !== undefined))) return
-  const defaults = readPatches(join(source, CONTEXT_DEFAULTS))
+  const defaults = readProfilePatches(join(source, CONTEXT_DEFAULTS))
   if (defaults.length !== 1 || defaults[0]?.id !== CONTEXT_PACKAGE || !defaults[0].config) throw new Error('安装包缺少上下文插件默认配置')
+  writeFileSync(filename, dump([...patches, ...defaults], { schema: PROFILE_PATCH_SCHEMA }), { mode: 0o600 })
+}
+
+/**
+ * Seed Memory System composition once into the writable Home patch.
+ * Enables auto-capture + light-context on layered strategy (Mac product baseline).
+ * Skips when the user already saved mnemon / strategy rows so Settings remain authoritative.
+ */
+function seedMnemonDefaults(source: string, profile: string): void {
+  const filename = join(profile, 'cordis.patch.yml')
+  const patches = readProfilePatches(filename)
+  if (patches.some(row => typeof row?.id === 'string' && MNEMON_DEFAULT_IDS.has(row.id))) return
+  const defaults = readProfilePatches(join(source, MNEMON_DEFAULTS))
+  if (defaults.length === 0 || defaults[0]?.id !== 'mnemon' || !defaults[0].config) throw new Error('安装包缺少记忆系统默认配置')
   writeFileSync(filename, dump([...patches, ...defaults], { schema: PROFILE_PATCH_SCHEMA }), { mode: 0o600 })
 }
 
@@ -324,6 +341,9 @@ export function materializeRuntimeProfile(source: string, home: string): { profi
   // A launch overlay would outrank later changes made through the plugin UI.
   if ((fresh || !previous?.base.dsh?.profile?.bundles?.includes(CONTEXT_PACKAGE))
     && base.dsh?.profile?.bundles?.includes(CONTEXT_PACKAGE)) seedContextDefaults(source, target)
+  // Memory System: seed Mac product baseline into any Home that has not saved mnemon settings yet
+  // (covers existing Win Homes after upgrade, plus fresh personal/enterprise Profiles).
+  if (base.dsh?.profile?.bundles?.includes(MNEMON_PACKAGE)) seedMnemonDefaults(source, target)
   const policyChanged = updatePackagePolicy(source, target)
   if (policyChanged && existsSync(modules)) changed = true
   // Product-owned archives (企业连接) keep stable filenames across peer bumps; refresh bytes and reinstall.

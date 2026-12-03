@@ -31,6 +31,8 @@ const architecture = runtimeArchitecture()
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const contextDefaultsFile = 'praxis-default-context.patch.yml'
 const contextDefaults = readFileSync(join(desktopRoot, 'scripts', contextDefaultsFile), 'utf8')
+const mnemonDefaultsFile = 'praxis-default-mnemon.patch.yml'
+const mnemonDefaults = readFileSync(join(desktopRoot, 'scripts', mnemonDefaultsFile), 'utf8')
 const output = join(desktopRoot, 'build/workdsh-runtime')
 const profile = join(output, 'profiles/kaiwu')
 const legacyProfile = join(output, 'profiles/workdsh')
@@ -161,6 +163,8 @@ function verifyInstalled() {
   const cli = join(profile, 'node_modules/@deepseek-ai/dsh/lib/bin.js')
   const defaultsPath = join(profile, contextDefaultsFile)
   if (readFileSync(defaultsPath, 'utf8') !== contextDefaults) throw new Error('Packaged context defaults differ from source')
+  const mnemonDefaultsPath = join(profile, mnemonDefaultsFile)
+  if (readFileSync(mnemonDefaultsPath, 'utf8') !== mnemonDefaults) throw new Error('Packaged mnemon defaults differ from source')
   const config = spawnSync(process.execPath, [cli, '--profile', 'kaiwu', '--patch', defaultsPath, '--dump-config'], { env: { ...process.env, DSH_HOME: output }, encoding: 'utf8', timeout: 120_000, maxBuffer: 8 * 1024 * 1024 })
   if (config.error || config.status !== 0) throw new Error('Official runtime composition failed: ' + (config.error ?? config.stderr))
   verifyOfficialWebPackages(manifest, profile, config.stdout)
@@ -310,6 +314,7 @@ if (!prepared) {
     writeFileSync(join(profile, 'cordis.yml'), '[]\n')
     writeFileSync(join(profile, 'cordis.patch.yml'), composeProfilePatches(patches))
     writeFileSync(join(profile, contextDefaultsFile), contextDefaults)
+    writeFileSync(join(profile, mnemonDefaultsFile), mnemonDefaults)
     verifyInstalled()
     // Root junctions survive NSIS. Packages that exist only as .pnpm siblings do not.
     materializeMissingRootPackages(join(profile, 'node_modules'))
