@@ -237,6 +237,27 @@ it('keeps user install policies while updating the product-owned official versio
   markProfileUpdated(source, profile)
   expect(materializeRuntimeProfile(source, home).changed).toBe(false)
 })
+it('keeps a user overrides table when the installation owns none instead of refusing the Home', () => {
+  const { source, home } = fixture()
+  // A release packed without its official-version pins writes a bare `overrides:`
+  // key, which YAML reads as null. That is a thinner policy, not a broken Home.
+  writeFileSync(join(source, 'pnpm-workspace.yaml'), 'autoInstallPeers: true\noverrides:\n')
+  const { profile } = materializeRuntimeProfile(source, home)
+  const policy = join(profile, 'pnpm-workspace.yaml')
+  mkdirSync(join(profile, 'node_modules'))
+  const userPolicy = 'overrides:\n  "@deepseek-ai/dsh": "0.2.2-rc.5"\n  "user-lib": "1.0.0"\n'
+  writeFileSync(policy, userPolicy)
+  expect(() => materializeRuntimeProfile(source, home)).not.toThrow()
+  expect(readFileSync(policy, 'utf8')).toBe(userPolicy)
+})
+it('refuses a Home whose own overrides block is not a table', () => {
+  const { source, home } = fixture()
+  writeFileSync(join(source, 'pnpm-workspace.yaml'), 'autoInstallPeers: true\noverrides:\n  "@deepseek-ai/dsh": "0.2.0-rc.2"\n')
+  const { profile } = materializeRuntimeProfile(source, home)
+  mkdirSync(join(profile, 'node_modules'))
+  writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'overrides: not-a-table\n')
+  expect(() => materializeRuntimeProfile(source, home)).toThrow(/包版本约束无效/)
+})
 it('retries a failed version-policy installation after restart until official installation succeeds', () => {
   const { source, home } = fixture()
   const policy = join(source, 'pnpm-workspace.yaml')

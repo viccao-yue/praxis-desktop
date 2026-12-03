@@ -65,8 +65,10 @@ The front door. Not because it is tidier, but because it is the only place that 
 > because those settings are that process's.
 
 The line is drawn at **ownership**, and it is the same line for every role. A
-member's own preferences, sessions, workspaces and terminal are theirs and stay
-writable. What the organization owns is refused at the door with `403
+member's own sessions, workspaces and terminal are theirs and stay writable, and so
+is the organization's one profile — plugins, MCP servers and plugin configuration,
+because there is exactly one composition and everybody shares it. What the
+organization owns and nobody may rewrite from DSH is refused at the door with `403
 forbidden-endpoint`, and the Host never sees the request:
 
 | refused | for whom | why |
@@ -74,8 +76,12 @@ forbidden-endpoint`, and the Host never sees the request:
 | `credentials/set` · `credentials/unset` | everyone | one credential store; a write changes every member's key resolution at once |
 | `settings/mutate` · `replace` · `update` with `ns` in `llm*` / `agent-default-model` / `credentials` | everyone | that is the provider configuration and the default model |
 | `llm/listConfigurableProviders` | everyone | it edits provider configuration |
-| `pluginManager/*` · `pluginMarket/*` | everyone | the plugin set is a deployment concern |
 | `dynamicCordisRunner/*` · `account/*` | `member` | the developer inspector and the desktop account surface |
+
+`pluginManager/*` and `pluginMarket/*` used to be refused for everyone. They are not
+any more: one shared profile means one composition, and installing, removing and
+configuring a plugin is everybody's work in DSH's own plugin page and plugin market
+(`docs/spec/20261203-web-plugins.md`).
 
 `credentials/describe` stays open: it answers "is a key configured", which cannot
 change anything and which the official interface asks while rendering. A settings
@@ -83,16 +89,18 @@ write the door cannot attribute is refused too — failing closed there costs no
 anything they are entitled to.
 
 **Why the owner is walled too.** Configuration that belongs to the instance has
-exactly one home: `/admin`. A model added inside DSH would live in that one member's
-own patch chain, so it reaches nobody — and the next boot overwrites it, because the
-organization owns the whole chain. Rather than leave two places that appear to
-configure the same thing, the DSH surface is closed for every role and the panels
-that own it are not part of any member's process.
+exactly one home: `/admin`. A model added inside DSH would live in the one shared
+profile, would be the same for everybody, and would be overwritten by the next
+projection — so the model settings page is absent and the writes are refused. The
+policy is also projected into a door layer that the loader applies *above* the
+shared profile, so a member writing provider rows into the profile by hand still
+changes nobody's model.
 
-**Absence, not disabled.** Those panels are switched off in the profile, so nobody
-meets a refused call in the first place: the Models settings page, the plugin
-manager and the plugin settings page are absent for everyone; the Cordis inspector
-and the account surfaces are absent for a plain member. That is why a promotion or a
+**Absence, not disabled.** The panels the shell cannot honour are switched off in
+the door layer, so nobody meets a refused call in the first place: the Models
+settings page, the desktop account surfaces and the Cordis inspector (for plain
+members) are absent. The plugin manager and the plugin settings page are the
+opposite — they are how everybody works, so they stay. That is why a promotion or a
 demotion is a composition change that replaces the member's Host.
 
 ## Who am I, and how do I leave

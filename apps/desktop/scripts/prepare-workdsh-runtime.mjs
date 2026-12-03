@@ -230,7 +230,12 @@ if (!prepared) {
     // break after Windows NSIS copies, producing ERR_MODULE_NOT_FOUND for
     // packages such as js-yaml, cosmokit, resolve.exports, commander and dsh-cmdline.
     writeFileSync(join(profile, '.npmrc'), 'node-linker=hoisted\n')
-    const overrides = Object.entries(manifest.runtimeOverrides ?? {}).map(([name, version]) => `  ${JSON.stringify(name)}: ${JSON.stringify(version)}`).join('\n')
+    // An empty table here used to ship as a bare `overrides:` key, which YAML reads
+    // as null. Fail closed instead: a Profile without its official-version pins is
+    // not a releasable installation.
+    const overrideTable = Object.entries(manifest.runtimeOverrides ?? {})
+    if (overrideTable.length === 0) throw new Error('kaiwu release carries no product-owned runtime overrides; repack the Profile with scripts/pack-workdsh-profile.mjs')
+    const overrides = overrideTable.map(([name, version]) => `  ${JSON.stringify(name)}: ${JSON.stringify(version)}`).join('\n')
     writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'autoInstallPeers: true\nstrictPeerDependencies: false\n' + runtimeArchitectureYaml(architecture) + 'overrides:\n' + overrides + '\n')
     run(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['--yes', `pnpm@${OFFICIAL_PNPM_VERSION}`, '--dir', profile, 'install', '--prod', '--ignore-scripts'], { shell: process.platform === 'win32' })
     // Promote mandatory official peers into this installation's single root
@@ -298,12 +303,20 @@ if (!prepared) {
     // Root junctions survive NSIS. Packages that exist only as .pnpm siblings do not.
     materializeMissingRootPackages(join(profile, 'node_modules'))
     writeFileSync(markerPath, marker + '\n')
-    rmSync(backup, { recursive: true, force: true })
   } catch (error) {
-    rmSync(output, { recursive: true, force: true })
-    if (existsSync(backup)) renameSync(backup, output)
+    // Keep the original failure. A rollback that cannot finish must report where
+    // the previous runtime is instead of replacing the cause with its own error.
+    try {
+      rmSync(output, { recursive: true, force: true })
+      if (existsSync(backup)) renameSync(backup, output)
+    } catch (rollback) {
+      console.error(`kaiwu runtime rollback failed (${String(rollback)}); the previous runtime is still at ${backup}`)
+    }
     throw error
   }
+  // A leftover that could not be removed is not a build failure: the runtime is complete and marked.
+  try { rmSync(backup, { recursive: true, force: true }) }
+  catch { console.error(`kept the previous runtime at ${backup}; remove it after the next successful start`) }
 }
 // dsh-mineru drag-drop reads sessions.list.current; ship the mainView-compatible lookup.
 {

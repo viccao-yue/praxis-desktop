@@ -40,6 +40,15 @@ import {
 } from './roster.mjs'
 import { rmSync } from 'node:fs'
 import { capabilityReport, SWITCHABLE_BUNDLES } from './instance.mjs'
+import {
+  clearBreaker,
+  listSnapshots,
+  pluginReport,
+  profileDigestOf,
+  readBreaker,
+  restoreSnapshot,
+  writeSnapshot,
+} from './plugins.mjs'
 
 const MEMBER_PATH = /^\/admin\/members\/([^/]+)$/
 const MEMBER_PASSWORD_PATH = /^\/admin\/members\/([^/]+)\/password$/
@@ -275,6 +284,71 @@ export function createAdminApi(options) {
   }
 
   /**
+   * The organization's plugin composition: what boots, what each member's Host
+   * actually mounted, the snapshots and the circuit breaker.
+   *
+   * Read-only on purpose. Installing, removing and configuring a plugin happens in
+   * DSH's own plugin page and plugin market, for every member — this console only
+   * looks, and offers the three things that keep a shared composition recoverable:
+   * a snapshot, a rollback and a rotation.
+   */
+  const readPlugins = actor => {
+    assertAdministrator(actor)
+    return pluginReport(layout, readRoster(layout).members)
+  }
+
+  const takeSnapshot = actor => {
+    assertAdministrator(actor)
+    const snapshot = writeSnapshot(layout, { reason: 'manual', actor: actor.id })
+    audit.record(actor.id, 'plugins.snapshot', { snapshot: snapshot.id })
+    log('plugins-snapshot', { snapshot: snapshot.id })
+    return { status: 201, body: { ...pluginReport(layout, readRoster(layout).members), snapshot } }
+  }
+
+  /**
+   * Put a snapshot's composition back and retire every member Host.
+   *
+   * `{ id }` chooses one; without it the newest snapshot *other than the current
+   * composition* is used, which is what "undo that install" means for a composition
+   * nobody attributed to a member.
+   */
+  const rollbackPlugins = async (actor, request) => {
+    assertAdministrator(actor)
+    const body = await readJson(request)
+    if (!body.ok) throw controlError('invalid-input', body.error)
+    const requested = body.value?.id
+    const current = profileDigestOf(layout)
+    const target = typeof requested === 'string' && requested !== ''
+      ? { id: requested }
+      : listSnapshots(layout).find(entry => entry.digest !== current)
+    if (target === undefined) throw controlError('no-snapshot', 'there is no other snapshot to roll back to')
+    const restored = restoreSnapshot(layout, target.id)
+    const replaced = supervisor.invalidate()
+    audit.record(actor.id, 'plugins.rollback', { snapshot: restored.id, replaced })
+    log('plugins-rollback', { snapshot: restored.id, replaced })
+    return { status: 200, body: { ...pluginReport(layout, readRoster(layout).members), restored, hostsReplaced: replaced } }
+  }
+
+  /** Retire every running member Host now, so they come back on the current composition. */
+  const rotateHosts = actor => {
+    assertAdministrator(actor)
+    const replaced = supervisor.invalidate()
+    audit.record(actor.id, 'plugins.rotate', { replaced })
+    log('plugins-rotate', { replaced })
+    return { ...pluginReport(layout, readRoster(layout).members), hostsReplaced: replaced }
+  }
+
+  /** Forget the composition that failed to boot, allowing one recovery attempt again. */
+  const clearPluginBreaker = actor => {
+    assertAdministrator(actor)
+    const cleared = readBreaker(layout)
+    clearBreaker(layout)
+    audit.record(actor.id, 'plugins.breaker-clear', { cleared: cleared?.digest })
+    log('plugins-breaker-clear', { digest: cleared?.digest })
+    return { cleared: cleared ?? null, ...pluginReport(layout, readRoster(layout).members) }
+  }
+
+  /**
    * Answer one `/admin/*` request.
    *
    * @returns true when the route was this API's and the response was written.
@@ -295,6 +369,11 @@ export function createAdminApi(options) {
       else if (pathname === '/admin/audit' && method === 'GET') result = { body: listAudit(actor, url) }
       else if (pathname === '/admin/capabilities' && method === 'GET') result = { body: readCapabilities(actor) }
       else if (pathname === '/admin/capabilities' && method === 'PUT') result = await writeCapabilities(actor, request)
+      else if (pathname === '/admin/plugins' && method === 'GET') result = { body: readPlugins(actor) }
+      else if (pathname === '/admin/plugins/snapshot' && method === 'POST') result = await takeSnapshot(actor)
+      else if (pathname === '/admin/plugins/rollback' && method === 'POST') result = await rollbackPlugins(actor, request)
+      else if (pathname === '/admin/plugins/rotate' && method === 'POST') result = { body: rotateHosts(actor) }
+      else if (pathname === '/admin/plugins/breaker' && method === 'DELETE') result = { body: clearPluginBreaker(actor) }
       else {
         const password = MEMBER_PASSWORD_PATH.exec(pathname)
         if (password !== null && method === 'POST') {

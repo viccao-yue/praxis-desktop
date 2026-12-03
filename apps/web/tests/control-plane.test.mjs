@@ -276,15 +276,13 @@ test('a member keeps their own settings and loses the organization\'s', async ()
   }
 })
 
-test('a member may never reach the organization-owned write surfaces', async () => {
+test('a member may never reach the organization-owned model and credential surfaces', async () => {
   const instance = await bootstrapped()
   try {
     await instance.carol.post('/login', { memberId: 'carol', secret: 'carol-secret' })
     for (const [endpoint, args] of [
       ['credentials/set', { ref: 'DEEPSEEK_API_KEY', value: 'sk-stolen' }],
       ['credentials/unset', { ref: 'DEEPSEEK_API_KEY' }],
-      ['pluginManager/installBundle', { name: 'evil' }],
-      ['pluginMarket/search', { query: 'x' }],
       ['dynamicCordisRunner/invoke', {}],
       ['account/signOut', {}],
       ['llm/listConfigurableProviders', {}],
@@ -298,6 +296,17 @@ test('a member may never reach the organization-owned write surfaces', async () 
     const credentials = readCredentials(instance.layout.credentialsFile)
     assert.deepEqual(credentials.refs, {})
 
+    // Plugins are the exception on purpose: one shared profile means one composition,
+    // and the official plugin page and market are how anybody changes it
+    // (`docs/spec/20261203-web-plugins.md`).
+    for (const endpoint of ['pluginManager/installBundle', 'pluginMarket/search']) {
+      const response = await instance.carol.rpc(endpoint, {})
+      assert.equal(response.status, 200, endpoint)
+      assert.equal(response.body.reachedHost, true, endpoint)
+    }
+    const before = instance.seen.length
+    assert.ok(instance.seen.some(entry => entry.url === '/api/pluginManager/installBundle'))
+
     // Reading whether a key is configured changes nothing and is how the official
     // interface renders; the write is what the door refuses.
     const described = await instance.carol.rpc('credentials/describe', { refs: ['DEEPSEEK_API_KEY'] })
@@ -310,7 +319,7 @@ test('a member may never reach the organization-owned write surfaces', async () 
     assert.equal(list.body.reachedHost, true)
     const read = await instance.carol.rpc('settings/describe', {})
     assert.equal(read.status, 200)
-    assert.equal(instance.seen.length, 3)
+    assert.equal(instance.seen.length, before + 3)
   } finally {
     await instance.close()
   }
@@ -326,11 +335,15 @@ test('an administrator reaches what a member lost, and the same organization wal
 
     // What belongs to the instance control plane is closed to every role: there
     // must be exactly one place to configure a model.
-    for (const endpoint of ['credentials/set', 'pluginManager/installBundle', 'pluginMarket/search']) {
+    for (const endpoint of ['credentials/set', 'llm/listConfigurableProviders']) {
       const response = await instance.owner.rpc(endpoint, {})
       assert.equal(response.status, 403, endpoint)
       assert.equal(response.body.error, 'forbidden-endpoint', endpoint)
     }
+    // Plugins reach the Host for the owner as well.
+    const installed = await instance.owner.rpc('pluginManager/installBundle', {})
+    assert.equal(installed.status, 200)
+    assert.equal(installed.body.reachedHost, true)
     // And a personal preference is still nobody else's business.
     const own = await instance.owner.rpc('settings/mutate', { ns: 'ui-theme', ops: [] })
     assert.equal(own.status, 200)
@@ -661,6 +674,72 @@ test('a member can sign out and their cookie stops working', async () => {
     const out = await instance.carol.post('/logout')
     assert.equal(out.status, 303, 'a browser is moved onward; the client API would get JSON instead')
     assert.equal((await instance.carol.get('/whoami')).status, 401)
+  } finally {
+    await instance.close()
+  }
+})
+
+// ---- the plugin ops surface -------------------------------------------------
+// One shared composition means one place to look at it and three ways to recover.
+// Installing stays DSH's business; these routes only observe, snapshot, roll back
+// and rotate (`docs/spec/20261203-web-plugins.md`).
+
+test('the plugin ops surface is an administrator surface', async () => {
+  const instance = await bootstrapped()
+  try {
+    await instance.carol.post('/login', { memberId: 'carol', secret: 'carol-secret' })
+    for (const [method, path] of [
+      ['GET', '/admin/plugins'],
+      ['POST', '/admin/plugins/snapshot'],
+      ['POST', '/admin/plugins/rollback'],
+      ['POST', '/admin/plugins/rotate'],
+      ['DELETE', '/admin/plugins/breaker'],
+    ]) {
+      const answer = method === 'GET'
+        ? await instance.carol.get(path)
+        : method === 'DELETE' ? await instance.carol.del(path) : await instance.carol.post(path, {})
+      assert.equal(answer.status, 403, `${method} ${path}`)
+      assert.equal(answer.body.error, 'role-forbidden', `${method} ${path}`)
+    }
+    assert.deepEqual(instance.seen, [], 'a member never reaches a Host through the ops surface')
+  } finally {
+    await instance.close()
+  }
+})
+
+test('the ops surface reports the composition, the members and the snapshots', async () => {
+  const instance = await bootstrapped()
+  try {
+    const report = await instance.owner.get('/admin/plugins')
+    assert.equal(report.status, 200)
+    assert.equal(typeof report.body.digest, 'string')
+    assert.ok(Array.isArray(report.body.bundles))
+    assert.deepEqual(report.body.snapshots, [], 'nothing has booted, so nothing is known to work')
+    assert.equal(report.body.breaker, null)
+    assert.deepEqual(report.body.members.map(row => row.member).sort(), ['carol', 'owner'])
+    assert.equal(report.body.members.every(row => row.booted === false), true)
+
+    // A snapshot is what a rollback can go back to.
+    const taken = await instance.owner.post('/admin/plugins/snapshot', {})
+    assert.equal(taken.status, 201)
+    assert.equal(taken.body.snapshots.length, 1)
+    assert.equal(taken.body.snapshots[0].reason, 'manual')
+    const audit = await instance.owner.get('/admin/audit')
+    assert.ok(audit.body.entries.some(entry => entry.action === 'plugins.snapshot'))
+
+    // Rolling back to the composition already in place is refused by name: there is
+    // no *other* snapshot to restore.
+    const refused = await instance.owner.post('/admin/plugins/rollback', {})
+    assert.equal(refused.status, 409)
+    assert.equal(refused.body.error, 'no-snapshot')
+
+    // Rotation and breaker clearing are the two other recovery levers.
+    const rotated = await instance.owner.post('/admin/plugins/rotate', {})
+    assert.equal(rotated.status, 200)
+    assert.equal(typeof rotated.body.hostsReplaced, 'number')
+    const cleared = await instance.owner.del('/admin/plugins/breaker')
+    assert.equal(cleared.status, 200)
+    assert.equal(cleared.body.cleared, null)
   } finally {
     await instance.close()
   }

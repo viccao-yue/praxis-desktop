@@ -49,19 +49,29 @@ export function readInstallation(directory) {
 /**
  * Write the launcher one member host is started with.
  *
- * The file is generated rather than shipped because it embeds two absolute paths;
- * it is rewritten on every boot so an installation move cannot leave a stale copy
- * behind. `patchFiles` is empty on purpose: the whole projected patch chain is the
- * member profile's own `cordis.patch.yml`, which the loader reads as the user layer.
+ * The file is generated rather than shipped because it embeds absolute paths; it is
+ * rewritten on every boot so an installation move cannot leave a stale copy behind.
+ *
+ * Two things are worth reading twice:
+ *
+ *   - `profile` is the **shared** organization profile: one directory, every member
+ *     host. That is what makes a plugin installed by anybody visible to everybody,
+ *     and what makes two simultaneous installs queue on one profile lock instead of
+ *     racing in two.
+ *   - `patchFiles` is the **door layer** — one patch per member, applied by the loader
+ *     after the profile's own patch file. Identity, the workspace root, the
+ *     organization's model policy and the closed panels live there, so a member
+ *     cannot author them into the shared profile and have them stick.
  *
  * @param home - the member's `DSH_HOME`.
- * @param options - `{ installation, profile, profileName }`.
+ * @param options - `{ installation, profile, profileName, patchFiles }`.
  * @returns the launcher's absolute path.
  */
 export function writeMemberHostLauncher(home, options) {
   const { installation } = options
   const profileDirectory = resolve(options.profile)
   const profileName = options.profileName ?? 'web'
+  const patchFiles = (options.patchFiles ?? []).map(file => resolve(file))
   const directory = join(home, HOST_DIRECTORY)
   mkdirSync(directory, { recursive: true })
   const launcher = join(directory, 'host.mjs')
@@ -73,6 +83,9 @@ import { loadProfileDirectory, loadLayeredEnv, reportSkippedBundles } from ${url
 
 const installAnchor = ${JSON.stringify(installation.anchor)}
 const profile = loadProfileDirectory('dsh', ${JSON.stringify(profileDirectory)}, installAnchor)
+// The shared profile lives at a path the loader would name after the directory; the
+// name the deployment uses (and the one plugin tooling prints) is the product's.
+profile.name = ${JSON.stringify(profileName)}
 reportSkippedBundles('dsh', profile)
 // A receipt of what this boot actually mounted, so the front door can tell
 // "the installation is short a plugin" from "the member turned something off".
@@ -86,7 +99,7 @@ await runProfile({
   environment: loadLayeredEnv('dsh'),
   profile: ${JSON.stringify(profileName)},
   resolvedProfile: { profile, installAnchor },
-  patchFiles: [],
+  patchFiles: ${JSON.stringify(patchFiles)},
   args: process.argv.slice(2),
 })
 `)

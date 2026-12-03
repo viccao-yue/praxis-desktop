@@ -192,8 +192,14 @@ function updatePackagePolicy(source: string, target: string): boolean {
   }
   const owned = parse(policy), user = parse(current)
   if (JSON.stringify(user.overrides) === JSON.stringify(owned.overrides)) return false
-  if ((user.overrides !== undefined && (!user.overrides || typeof user.overrides !== 'object' || Array.isArray(user.overrides)))
-    || !owned.overrides || typeof owned.overrides !== 'object' || Array.isArray(owned.overrides)) throw new Error('Profile 包版本约束无效')
+  const isTable = (value: unknown): value is Record<string, unknown> => Boolean(value)
+    && typeof value === 'object' && !Array.isArray(value)
+  // A Home written by an older installation can carry a corrupted overrides block;
+  // rewriting it would discard whatever the user meant, so refuse that Profile.
+  if (user.overrides !== undefined && !isTable(user.overrides)) throw new Error('Profile 包版本约束无效')
+  // An installation that owns no overrides has nothing to enforce. That is a thinner
+  // policy, not a broken Home, so keep the user's own table instead of failing to start.
+  if (!isTable(owned.overrides)) return false
   // Official runtime/Cordis versions are product-owned. Other install preferences and overrides are user-owned.
   const overrides = { ...user.overrides as Record<string, unknown>, ...owned.overrides as Record<string, unknown> }
   if (JSON.stringify(user.overrides) === JSON.stringify(overrides)) return false

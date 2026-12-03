@@ -230,9 +230,9 @@ test('one instance isolates members by process and shares only what it owns', { 
   assert.equal(carolPage.status, 200)
   const carolHtml = await carolPage.text()
   assert.equal(carolHtml.includes('__DSH_BOOT__'), true, 'the official app shell is served')
-  // The door's only DOM addition: who you are, and a way out.
-  assert.match(carolHtml, /id="workdsh-identity"/, 'the identity badge travels with the page')
-  assert.match(carolHtml, /卡罗尔/)
+  // Identity and the way out are a client-plugin slot now, so the forwarded document
+  // is the Host's own bytes: the front door splices nothing into it.
+  assert.equal(carolHtml.includes('workdsh-identity'), false, 'the door authors nothing in the official document')
   assert.equal(carolHtml.includes('href="/admin"'), false, 'a member gets no console link')
   await fetch(`${origin}/`, { headers: { cookie: dave.cookie } })
 
@@ -286,17 +286,71 @@ test('one instance isolates members by process and shares only what it owns', { 
   const homes = readdirSync(resolve(instanceRoot, 'members')).sort()
   // Only members who have signed in own a home: a roster entry is not a process.
   assert.deepEqual(homes, ['carol', 'dave'])
+  // One profile for the whole organization, outside every member home
+  // (`docs/spec/20261203-web-plugins.md`): that is what makes a plugin one member
+  // installs visible to the others.
+  const profile = resolve(instanceRoot, 'profile')
+  assert.equal(existsSync(resolve(profile, 'package.json')), true, 'the shared profile exists')
+  assert.equal(existsSync(resolve(instanceRoot, 'profile', 'cordis.patch.yml')), true)
   for (const memberId of homes) {
-    const profile = resolve(instanceRoot, 'members', memberId, 'home', 'profiles', 'web')
-    assert.equal(existsSync(resolve(profile, 'package.json')), true)
+    assert.equal(existsSync(resolve(instanceRoot, 'members', memberId, 'home', 'profiles', 'web')), false, `${memberId} has no profile of its own any more`)
     assert.equal(existsSync(resolve(instanceRoot, 'members', memberId, 'home', 'documents')), true, `${memberId} keeps its own first-use workspace root`)
-    const patch = readFileSync(resolve(profile, 'cordis.patch.yml'), 'utf8')
+    // What a member cannot author for themselves rides in the door layer, and the
+    // door layer carries the organization's credential store and model policy.
+    const patch = readFileSync(resolve(instanceRoot, 'members', memberId, 'home', '.praxis-host', 'door.patch.yml'), 'utf8')
     assert.ok(patch.includes(JSON.stringify(resolve(instanceRoot, 'credentials.yaml'))), `${memberId} reads the one credential store`)
     assert.match(patch, /- id: llm-pi-ai/, `${memberId} receives the organization model policy`)
+    assert.ok(patch.includes(`principalId: "${memberId}"`), `${memberId} carries its own identity`)
     if (patch.includes('DEEPSEEK_API_KEY')) {
       assert.equal(patch.includes(probeKey), false, `${memberId} never receives the key itself`)
     }
   }
+  // The shared layer is the members' document: the door must not have written any of
+  // its own rows into it.
+  const sharedPatch = readFileSync(resolve(profile, 'cordis.patch.yml'), 'utf8')
+  assert.equal(sharedPatch.includes('workdsh-identity-local'), false, 'identity never lands in the shared layer')
+  assert.equal(sharedPatch.includes('llm-pi-ai'), false, 'the model policy never lands in the shared layer')
+
+  // ---- plugins are the organization's, and anybody may change them ------
+  // The door no longer refuses the plugin surfaces: one shared profile means one
+  // composition, and DSH's own plugin page and plugin market are how it changes
+  // (`docs/spec/20261203-web-plugins.md`).
+  const listed = await rpc(carol.cookie, 'pluginManager/listBundles', {})
+  assert.notEqual(listed.http, 403, 'a member reaches the official plugin manager')
+  assert.equal(listed.http, 200, `the Host answers listBundles: ${JSON.stringify(listed).slice(0, 200)}`)
+  assert.ok(
+    (listed.value ?? []).some(row => row.name === 'dsh-context'),
+    'the official plugin page has the organization composition to render',
+  )
+  const market = await rpc(carol.cookie, 'pluginMarket/search', { query: 'context' })
+  assert.notEqual(market.http, 403, 'the plugin market is reachable through the door too')
+
+  // ---- a change to the shared profile is a deployment change for everybody ----
+  // What an install leaves behind is `package.json` plus the lockfile. The install
+  // itself spawns pnpm and needs a registry, so this pins the part this shell owns:
+  // one mutation retires every member host, and the shared patch layer is not the
+  // front door's to rewrite.
+  const sharedManifestFile = resolve(profile, 'package.json')
+  const sharedManifest = JSON.parse(readFileSync(sharedManifestFile, 'utf8'))
+  sharedManifest.dsh.profile.bundles = [...sharedManifest.dsh.profile.bundles, 'dsh-acceptance-not-installed']
+  writeFileSync(sharedManifestFile, `${JSON.stringify(sharedManifest, null, 2)}\n`)
+  for (const member of ['carol', 'dave']) await fetch(`${origin}/`, { headers: { cookie: member === 'carol' ? carol.cookie : dave.cookie } })
+  await delay(4_000)
+  const afterInstall = (await health()).hosts
+  for (const member of ['carol', 'dave']) {
+    const row = afterInstall.find(host => host.member === member)
+    assert.ok(row === undefined || row.stale === true, `${member}'s host must be retired by the shared change: ${JSON.stringify(row)}`)
+  }
+  assert.equal(readFileSync(resolve(profile, 'cordis.patch.yml'), 'utf8').includes('workdsh-identity-local'), false, 'the front door still does not write the shared layer')
+
+  // ---- and a member host boots again from the shared profile ------------
+  // The retired hosts are gone; asking for a page boots one from the one profile every
+  // member shares, with its own door layer on top.
+  const revived = await fetch(`${origin}/`, { headers: { cookie: carol.cookie } })
+  assert.equal(revived.status, 200, 'a member host boots again from the shared profile')
+  const revivedReceipt = JSON.parse(readFileSync(resolve(instanceRoot, 'members', 'carol', 'home', '.praxis-host', 'boot.json'), 'utf8'))
+  assert.equal(revivedReceipt.profile, 'web', 'the shared profile boots under the product profile name')
+  assert.ok(revivedReceipt.skipped.some(row => row.packageName === 'dsh-acceptance-not-installed'), `an unknown bundle is skipped with a reason: ${JSON.stringify(revivedReceipt.skipped).slice(0, 300)}`)
 
   // ---- a model policy change restarts the member hosts -----------------
   const beforePolicyChange = (await hostOf('carol')).port

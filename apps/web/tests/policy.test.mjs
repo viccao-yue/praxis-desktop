@@ -41,17 +41,29 @@ test('no Web user may register a second workspace, whatever their role', () => {
   }
 })
 
-test('the instance control plane is closed to every role', () => {  for (const endpoint of [
+test('the instance control plane is closed to every role', () => {
+  for (const endpoint of [
     'credentials/set',
     'credentials/unset',
-    'pluginManager/installBundle',
-    'pluginManager/listBundles',
-    'pluginMarket/setIndexes',
     'llm/listConfigurableProviders',
   ]) {
     for (const role of ROLES) assert.notEqual(denialOf(role, endpoint), undefined, `${role} ${endpoint}`)
   }
-  assert.equal(ORGANIZATION_ENDPOINTS.length, 4)
+  assert.equal(ORGANIZATION_ENDPOINTS.length, 2)
+})
+
+test('plugins belong to everybody now: DSH owns the surface, not the door', () => {
+  // `docs/spec/20261203-web-plugins.md`: one shared profile, and every member may
+  // install, remove and configure through the official plugin page and the market.
+  for (const endpoint of [
+    'pluginManager/installBundle',
+    'pluginManager/removeBundle',
+    'pluginManager/listBundles',
+    'pluginMarket/search',
+    'pluginMarket/setIndexes',
+  ]) {
+    for (const role of ROLES) assert.equal(denialOf(role, endpoint), undefined, `${role} ${endpoint}`)
+  }
 })
 
 test('reading whether a key is configured is not writing one', () => {

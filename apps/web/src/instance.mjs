@@ -7,22 +7,42 @@
  *   <root>/models.yml         the organization's model policy
  *   <root>/credentials.yaml   the organization's credential store (one copy)
  *   <root>/audit.jsonl        what administrators did to the organization
+ *   <root>/profile/           the one profile every member host boots (shared)
  *   <root>/members/<id>/home  that member's whole Host home
  *   <root>/logs/<id>.log      that member host's own output
  *
- * Every member profile is materialized from the same bundle list and the same
- * patch chain; only paths inside the member's own home differ, and the model
- * policy rows are identical for everybody.
+ * Two layers, and the difference between them is the whole design:
+ *
+ *   - the **shared profile** holds everything the organization is (bundle list,
+ *     plugin enable/disable, plugin config, MCP servers, theme and locale). Any
+ *     member may write it through the official surfaces — plugin page, plugin
+ *     market, settings — and everyone sees one composition, because there is
+ *     exactly one profile. It is written once and then owned by those surfaces;
+ *     the front door only reconciles the base bundle list into it.
+ *   - the **door layer** is one patch per member, written into that member's home
+ *     before launch and applied *above* the shared profile. It carries what no
+ *     member may set for themselves: the member's identity, this member's
+ *     workspace root, the organization's credential store and model policy, the
+ *     panels the organization closes, and the product defaults. The front door
+ *     rewrites it on every boot, so a member editing their own copy changes
+ *     nothing beyond the process they already own.
+ *
+ * Sessions, files, attachments, storage and skills stay in each member's home;
+ * the profile never holds them.
  */
-import { mkdirSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import {
+  ENTRY_FILE,
+  PATCH_FILE,
   credentialsPatchRow,
   instanceFilesOf,
-  materializeProfile,
   modelPatchRows,
-  profileDirectoryOf,
   readModelPolicy,
+  readProfileManifest,
+  writeProfileEntryFile,
+  writeProfileManifest,
+  writeProfilePatch,
 } from 'workdsh-instance'
 import { assertMemberId, findMember, readRoster } from './roster.mjs'
 import { COMPOSITION, MEMBER_BUNDLES, REPOSITORY_ROOT } from './composition.mjs'
@@ -30,15 +50,44 @@ import { COMPOSITION, MEMBER_BUNDLES, REPOSITORY_ROOT } from './composition.mjs'
 export { assertMemberId }
 /** The shared composition every member host boots; Desktop ships the same one. */
 export { MEMBER_BUNDLES }
-/** Profile name inside each member home. */
+/** Profile name the loader reports for the shared profile. */
 export const PROFILE_NAME = 'web'
+
+/**
+ * The one profile directory every member host boots.
+ *
+ * Not per member: plugins and their configuration belong to the organization, and a
+ * profile is the only place DSH's plugin manager writes. One profile therefore means
+ * one composition for everybody — and one lock, so two members installing at the same
+ * time queue instead of racing.
+ */
+export const sharedProfileOf = layout => join(layout.root, 'profile')
+
+/** The door patch one member host applies above the shared profile. */
+export const doorLayerOf = (layout, memberId) =>
+  join(layout.memberHome(assertMemberId(memberId)), '.praxis-host', 'door.patch.yml')
+
+/**
+ * What the shared profile's own patch file starts as.
+ *
+ * `[]` and not a prose header: the loader parses this file as a patch operation list,
+ * and an empty list is the one spelling that cannot be misread. Everything else in it
+ * is written by the official surfaces (plugin page, plugin market, settings).
+ */
+const SHARED_PROFILE_PATCH = `# The organization's shared patch layer. Written by the official plugin page, the
+# plugin market and the settings forms — one composition for every member host.
+# The front door does not rewrite this file: doing so once erased every setting,
+# plugin toggle and MCP server a member had saved.
+[]
+
+`
 
 /**
  * Product default patch rows, shared with the Desktop installation.
  *
  * These live in `profiles/shared/praxis-defaults/` because both shells project the
  * same product defaults: Desktop concatenates them into its installation patch
- * chain, Web appends them to every member profile.
+ * chain, Web projects them into every member's door layer.
  */
 export const SHARED_DEFAULTS_DIRECTORY = join(REPOSITORY_ROOT, 'profiles', 'shared', 'praxis-defaults')
 /** The defaults, in the order Desktop applies them. */
@@ -102,9 +151,14 @@ export function capabilityReport(layout) {
  * Loader entries that are not part of *any* Web member's process.
  *
  * The organization's model configuration lives in the admin console, not in a DSH
- * settings page, and the plugin set is a deployment concern. Leaving those panels
- * in place would mean two places that appear to configure the same thing, one of
- * which is silently reverted on the next boot — so they are absent instead.
+ * settings page: one Host carries one provider set, and in a shared profile that set
+ * is the organization's. The model settings page is therefore absent from every
+ * member host, and the door layer also outranks anything a member writes into the
+ * shared profile about providers.
+ *
+ * The plugin manager and the plugin settings page are deliberately **not** here:
+ * installing, removing, enabling and configuring plugins is something every member
+ * may do, through DSH's own surfaces (`docs/spec/20261203-web-plugins.md`).
  *
  * `open-in-app` is closed for the same reason the workspace picker is: it hands a
  * path to the operating system's own applications, and this Host runs on a
@@ -116,8 +170,6 @@ export function capabilityReport(layout) {
  */
 export const ORGANIZATION_DISABLED_ENTRIES = Object.freeze([
   'ui-settings-models',
-  'ui-plugin-manager',
-  'ui-settings-plugins',
   'open-in-app',
   'ui-open-in-app',
   'directory-picker',
@@ -153,7 +205,6 @@ export function instanceLayout(root) {
     auditFile: join(instanceRoot, 'audit.jsonl'),
     memberRoot,
     memberHome: memberId => join(memberRoot(memberId), 'home'),
-    memberProfile: memberId => profileDirectoryOf(join(memberRoot(memberId), 'home'), PROFILE_NAME),
     memberLog: memberId => join(instanceRoot, 'logs', `${assertMemberId(memberId)}.log`),
     memberDocuments: memberId => join(memberRoot(memberId), 'home', 'documents'),
   }
@@ -171,21 +222,26 @@ export function roleOf(layout, memberId) {
 }
 
 /**
- * The patch chain every member host applies.
+ * The door layer one member host applies above the shared profile.
  *
- * Three things are projected here and nothing else: the one credential store, a
- * first-use Workspace inside the member's own home, and the organization's model
- * policy. The policy is emitted as loader rows because that is the same
- * representation the official settings service persists into when someone edits a
- * live form — one meaning, two writers, no translation layer to get wrong.
+ * This is everything no member may decide for themselves: identity, the one
+ * credential store, this member's workspace root, the organization's model policy,
+ * the panels the organization closes, and the product defaults. It is handed to the
+ * loader as a `--patch` overlay, which the loader applies *after* the profile's own
+ * patch file — so a member writing `llm`, an identity row or a re-enabled panel into
+ * the shared profile cannot override what is written here.
+ *
+ * The model policy is emitted as loader rows because that is the same representation
+ * the official settings service persists into when someone edits a live form — one
+ * meaning, two writers, no translation layer to get wrong.
  *
  * @param layout - from `instanceLayout`.
  * @param memberId - the member.
  * @param policy - a normalized model policy (`readModelPolicy`).
- * @param role - the member's role; decides whether the organization-owned panels
- *   exist in this process at all.
+ * @param role - the member's role; decides whether the developer surfaces exist in
+ *   this process at all.
  */
-export function organizationPatch(layout, memberId, policy, role = 'member') {
+export function doorPatch(layout, memberId, policy, role = 'member') {
   const roster = readRoster(layout)
   const rows = [
     '# This member host is one member of one team organization. The organization owns',
@@ -247,37 +303,76 @@ export function organizationPatch(layout, memberId, policy, role = 'member') {
 }
 
 /**
- * The patch chain this member would get right now.
+ * The door layer this member would get right now.
  *
  * Pure: nothing is written, so the supervisor can hash it to decide whether a
  * running host is still current without touching the filesystem.
  */
-export function memberComposition(layout, memberId) {
-  return organizationPatch(layout, memberId, readModelPolicy(layout.modelsFile), roleOf(layout, memberId))
+export function doorComposition(layout, memberId) {
+  return doorPatch(layout, memberId, readModelPolicy(layout.modelsFile), roleOf(layout, memberId))
+}
+
+/**
+ * Create or reconcile the one profile every member host boots.
+ *
+ * Two writers, and they own different fields:
+ *
+ *   - the front door owns the **base** bundle list, because switching a catalog
+ *     bundle off in `/admin` is a deployment decision;
+ *   - the official surfaces own everything else in the profile — the bundles a
+ *     member installed, their dependencies, the lockfile, and the patch file.
+ *
+ * So this reconciles rather than overwrites: base bundles follow the roster,
+ * bundles the roster does not know about are kept, the patch file is only created
+ * when it is missing. Rewriting the patch here would erase every plugin toggle,
+ * every plugin config form and every MCP server a member ever saved — which is
+ * exactly what the per-member materializer used to do on every boot.
+ *
+ * @param layout - from `instanceLayout`.
+ * @returns the shared profile directory.
+ */
+export function ensureSharedProfile(layout) {
+  const directory = sharedProfileOf(layout)
+  mkdirSync(directory, { recursive: true })
+  const existing = readProfileManifest(directory)
+  const base = instanceBundles(layout)
+  if (existing === undefined) {
+    writeProfileEntryFile(directory)
+    writeProfileManifest(directory, { name: `dsh-profile-${PROFILE_NAME}`, bundles: base })
+    writeProfilePatch(directory, SHARED_PROFILE_PATCH)
+    return directory
+  }
+  // Keep what members installed: a bundle the organization's composition does not
+  // name is theirs, not a typo to be pruned on the next boot.
+  const installed = (existing.dsh?.profile?.bundles ?? []).filter(name => !MEMBER_BUNDLES.includes(name))
+  const next = [...base, ...installed]
+  const current = existing.dsh?.profile?.bundles ?? []
+  if (current.length !== next.length || current.some((name, index) => name !== next[index])) {
+    writeProfileManifest(directory, { bundles: next })
+  }
+  if (!existsSync(join(directory, ENTRY_FILE))) writeProfileEntryFile(directory)
+  if (!existsSync(join(directory, PATCH_FILE))) writeProfilePatch(directory, SHARED_PROFILE_PATCH)
+  return directory
 }
 
 /**
  * Materialize everything one member host needs before it can boot.
  *
- * The organization owns the whole patch chain, so it is rewritten on every boot
- * rather than left alone: a policy change must not depend on a file the previous
- * boot left behind.
+ * The door layer is rewritten on every boot rather than left alone: a policy change
+ * must not depend on a file the previous boot left behind. The shared profile is
+ * only reconciled — see `ensureSharedProfile` for why it must not be rewritten.
  *
- * @returns `{ home, profile, patch }`.
+ * @returns `{ home, profile, doorLayer, patch, bundles }`.
  */
 export function prepareMemberInstance(layout, memberId) {
   const home = layout.memberHome(memberId)
-  const profile = layout.memberProfile(memberId)
   // The first-use Workspace root exists up front: the controller creates its leaf
   // directory lazily, but the root is this member's, never the host account's.
   mkdirSync(layout.memberDocuments(memberId), { recursive: true })
-  const patch = memberComposition(layout, memberId)
-  const bundles = instanceBundles(layout)
-  materializeProfile(profile, {
-    name: `dsh-profile-${PROFILE_NAME}`,
-    bundles,
-    patch,
-    overwrite: true,
-  })
-  return { home, profile, patch, bundles }
+  const profile = ensureSharedProfile(layout)
+  const patch = doorComposition(layout, memberId)
+  const doorLayer = doorLayerOf(layout, memberId)
+  mkdirSync(dirname(doorLayer), { recursive: true })
+  writeFileSync(doorLayer, patch.endsWith('\n') ? patch : `${patch}\n`)
+  return { home, profile, doorLayer, patch, bundles: instanceBundles(layout) }
 }

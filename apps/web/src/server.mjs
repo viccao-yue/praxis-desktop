@@ -35,6 +35,7 @@ import {
 import { forwardHttp, forwardUpgrade } from './proxy.mjs'
 import { COMPOSITION, MEMBER_BUNDLES } from './composition.mjs'
 import { capabilityReport } from './instance.mjs'
+import { listSnapshots, profileDigestOf, readBreaker } from './plugins.mjs'
 
 const PAGE_STYLE = `
 :root{color-scheme:dark}
@@ -157,6 +158,13 @@ export function createFrontDoor(options) {
         members: roster.members.length,
         hosts: supervisor.status(),
         capabilities: capabilityReport(layout),
+        // One shared composition: the digest says whether what boots is what was
+        // snapshotted, and the breaker says whether it failed to boot already.
+        plugins: {
+          digest: profileDigestOf(layout),
+          latestSnapshot: listSnapshots(layout)[0]?.id ?? null,
+          breaker: readBreaker(layout)?.digest ?? null,
+        },
       })
       return true
     }

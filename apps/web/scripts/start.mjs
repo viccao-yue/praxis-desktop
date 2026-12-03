@@ -22,11 +22,12 @@ import { join, resolve } from 'node:path'
 import { createMemberLoginSessions } from '../src/login-sessions.mjs'
 import { createAuditLog } from '../src/audit.mjs'
 import { WEB_INSTALLATION } from '../src/composition.mjs'
-import { instanceLayout, MEMBER_BUNDLES } from '../src/instance.mjs'
+import { ensureSharedProfile, instanceLayout, MEMBER_BUNDLES } from '../src/instance.mjs'
 import { readInstallation } from '../src/launcher.mjs'
 import { isInitialized, ownerOf, readRoster } from '../src/roster.mjs'
 import { createSupervisor } from '../src/supervisor.mjs'
 import { createFrontDoor } from '../src/server.mjs'
+import { createCompositionWatcher } from '../src/plugins.mjs'
 import { emptyCredentials, writeCredentials } from 'workdsh-instance'
 
 const repositoryRoot = resolve(import.meta.dirname, '../../..')
@@ -76,6 +77,10 @@ if (!Number.isInteger(options.hostPort) || options.hostPort < 1 || options.hostP
 const layout = instanceLayout(options.instance ?? join(repositoryRoot, '.praxis-web'))
 mkdirSync(layout.root, { recursive: true })
 
+// The one profile every member host boots. It exists before the first member host
+// does, so the composition a member sees is never "whatever the first boot left".
+const sharedProfile = ensureSharedProfile(layout)
+
 // The organization owns exactly one credential store. It is created empty rather
 // than lazily so a member host never boots against a missing path.
 if (!existsSync(layout.credentialsFile)) writeCredentials(layout.credentialsFile, emptyCredentials())
@@ -102,6 +107,12 @@ const supervisor = createSupervisor({
   log,
 })
 const frontDoor = createFrontDoor({ layout, sessions, supervisor, audit, log })
+
+// Nobody at the front door sees the install a member performs inside their own Host,
+// so a poll on the shared composition is the only honest record of it: one audit entry
+// per change, naming the packages that arrived, left, were enabled or disabled, plus a
+// rotation so an idle Host comes back on the new composition.
+const watcher = createCompositionWatcher({ layout, audit, log, supervisor })
 const origin = `http://${options.bind.includes(':') ? `[${options.bind}]` : options.bind}:${String(options.port)}`
 
 frontDoor.listen(options.port, options.bind, () => {
@@ -109,6 +120,7 @@ frontDoor.listen(options.port, options.bind, () => {
   const lines = [
     `praxis Web instance "${roster.id}"`,
     `  instance  ${layout.root}`,
+    `  profile   ${sharedProfile} (one composition, every member)`,
     `  models    ${layout.modelsFile}`,
     `  keys      ${layout.credentialsFile}`,
     `  install   ${installation.directory}`,
@@ -135,9 +147,13 @@ frontDoor.listen(options.port, options.bind, () => {
 
 const shutdown = signal => {
   log('shutdown', { signal })
+  watcher.stop()
   frontDoor.close()
   supervisor.shutdown()
   setTimeout(() => process.exit(0), 200).unref()
 }
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => shutdown(signal))
-process.on('exit', () => supervisor.shutdown())
+process.on('exit', () => {
+  watcher.stop()
+  supervisor.shutdown()
+})

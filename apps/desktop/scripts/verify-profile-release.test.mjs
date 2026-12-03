@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
-import { requiredRuntimeDependencies, composeProfilePatches, verifyBuiltPackageExports, verifyContextComposition, verifyDefaultComposition, verifyDefaultProfile, verifyInstalledDshVersions, verifyPackageDshReferences, verifyProfileRelease, verifyReleaseArchives } from './verify-profile-release.mjs'
+import { requiredRuntimeDependencies, composeProfilePatches, verifyBuiltPackageExports, verifyContextComposition, verifyDefaultComposition, verifyDefaultProfile, verifyInstalledDshVersions, verifyPackageDshReferences, verifyProfileRelease, verifyReleaseArchives, verifyRuntimeOverrides } from './verify-profile-release.mjs'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -50,7 +50,7 @@ test('release bootstrap installs dependencies before loading package validators'
       },
     })
     assert.ifError(result.error)
-    assert.match(result.stderr, /Install Desktop dependencies failed with exit code 42/)
+    assert.match(result.stderr, /Install workspace dependencies failed with exit code 42/)
     assert.deepEqual(JSON.parse(readFileSync(marker, 'utf8')), ['pnpm', 'install', '--frozen-lockfile'])
   } finally { rmSync(directory, { recursive: true, force: true }) }
 })
@@ -62,11 +62,21 @@ test('accepts a kaiwu release aligned with the pinned DSH runtime', () => {
   }, DSH_VERSION))
 })
 
+test('rejects a release that carries no product-owned official-version pins', () => {
+  assert.throws(() => verifyProfileRelease({ harness: DSH_VERSION }, DSH_VERSION), /no product-owned runtime overrides/)
+  assert.throws(() => verifyProfileRelease({ harness: DSH_VERSION, runtimeOverrides: {} }, DSH_VERSION), /no product-owned runtime overrides/)
+  assert.throws(() => verifyRuntimeOverrides(undefined, DSH_VERSION), /no product-owned runtime overrides/)
+  assert.throws(() => verifyRuntimeOverrides({ 'other-package': '1.0.0' }, DSH_VERSION), /does not pin @deepseek-ai\/dsh to/)
+  assert.throws(() => verifyRuntimeOverrides({ '@deepseek-ai/dsh': DSH_VERSION }, DSH_VERSION, ['@deepseek-ai/dsh-agent']), /does not pin installed official package @deepseek-ai\/dsh-agent/)
+  // Platform and helper packages outside the dsh family keep their own versions.
+  assert.doesNotThrow(() => verifyRuntimeOverrides({ '@deepseek-ai/dsh': DSH_VERSION }, DSH_VERSION, ['@deepseek-ai/cosmokit', '@deepseek-ai/libreoffice-kit-win32-x64']))
+})
+
 test('rejects an older kaiwu release instead of relabeling its compatibility', () => {
   assert.throws(() => verifyProfileRelease({ harness: 'obsolete-dsh-version' }, DSH_VERSION), /targets DSH/)
   assert.throws(() => verifyProfileRelease({
     harness: DSH_VERSION,
-    runtimeOverrides: { '@deepseek-ai/dsh-agent': 'obsolete-dsh-version' },
+    runtimeOverrides: { '@deepseek-ai/dsh': DSH_VERSION, '@deepseek-ai/dsh-agent': 'obsolete-dsh-version' },
   }, DSH_VERSION), /overrides @deepseek-ai\/dsh-agent/)
 })
 
@@ -84,10 +94,12 @@ test('rejects a kaiwu package built against another DSH version', () => {
 test('requires release package changes to be reviewed before Desktop bundles them', () => {
   assert.doesNotThrow(() => verifyProfileRelease({
     harness: DSH_VERSION,
+    runtimeOverrides: { '@deepseek-ai/dsh': DSH_VERSION },
     packages: [{ name: 'workdsh-plugin-experts' }],
   }, DSH_VERSION, ['workdsh-plugin-experts']))
   assert.throws(() => verifyProfileRelease({
     harness: DSH_VERSION,
+    runtimeOverrides: { '@deepseek-ai/dsh': DSH_VERSION },
     packages: [{ name: 'workdsh-plugin-experts' }, { name: 'new-plugin' }],
   }, DSH_VERSION, ['workdsh-plugin-experts']), /package set changed/)
 })
@@ -124,7 +136,9 @@ test('Desktop ships the workbench platform with its default features and keeps b
 })
 
 test('Desktop archives close every declared owned runtime dependency and include workbench delivery entry points', () => {
-  const desktop = fileURLToPath(new URL('..', import.meta.url))
+  // PACKAGE_DIRECTORIES are relative to the shared packages workspace, which is
+  // where both carriers build the owned sources from.
+  const desktop = fileURLToPath(new URL('../../../packages', import.meta.url))
   for (const name of RELEASE_PACKAGES) {
     const manifest = JSON.parse(readFileSync(join(desktop, PACKAGE_DIRECTORIES[name], 'package.json'), 'utf8'))
     assert.equal(manifest.name, name)

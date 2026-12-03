@@ -18,15 +18,28 @@
  * never reaches the Host at all.
  *
  * The line is drawn at *ownership*, not at read-versus-write: a member's own
- * preferences, sessions, workspaces and terminal are theirs and stay writable;
- * what the organization owns — provider configuration, the default model, the one
- * credential store, plugin installation and the desktop account surface — is not.
+ * preferences, sessions, workspaces and terminal are theirs and stay writable, and
+ * so is everything the organization shares through its one profile — plugins, MCP
+ * servers, plugin configuration. What the organization owns and a member may never
+ * rewrite is the provider configuration, the default model and the one credential
+ * store.
+ *
+ * Plugins used to be on the closed side. They are not any more: one shared profile
+ * means one composition, and the answer to "who may install a plugin" is "everybody,
+ * through DSH's own surfaces" (`docs/spec/20261203-web-plugins.md`). What a member
+ * still cannot do is author their own identity, their own model policy or a
+ * re-enabled organization panel into that profile — the door layer outranks it.
  */
 import { ControlError, controlError } from './errors.mjs'
 import { ROLE_RANK } from './roster.mjs'
 
 /**
  * RPC endpoints no Web user may reach, whatever their role.
+ *
+ * Plugins are deliberately **not** here any more: the organization runs one shared
+ * profile, so installing, removing and configuring a plugin is a member's own work
+ * in DSH's own surfaces — the plugin page, the plugin market, the settings forms.
+ * See `docs/spec/20261203-web-plugins.md`.
  *
  * `credentials/describe` is deliberately *not* here: it answers "is a key
  * configured for this route", which the official interface asks while rendering,
@@ -35,8 +48,6 @@ import { ROLE_RANK } from './roster.mjs'
  */
 export const ORGANIZATION_ENDPOINTS = Object.freeze([
   /^credentials\/(?!describe$)/,
-  /^pluginManager\//,
-  /^pluginMarket\//,
   /^llm\/listConfigurableProviders$/,
 ])
 

@@ -9,13 +9,16 @@ import {
   PROFILE_NAME,
   assertMemberId,
   capabilityReport,
+  doorComposition,
+  doorLayerOf,
+  ensureSharedProfile,
   instanceBundles,
   instanceLayout,
-  memberComposition,
   prepareMemberInstance,
+  sharedProfileOf,
 } from '../src/instance.mjs'
 import { readRoster, writeRoster } from '../src/roster.mjs'
-import { readProfileManifest, writeModelPolicy } from 'workdsh-instance'
+import { readProfileManifest, writeModelPolicy, writeProfileManifest } from 'workdsh-instance'
 
 const workspace = () => mkdtempSync(join(tmpdir(), 'workdsh-web-'))
 
@@ -27,7 +30,7 @@ test('a member id may not address anything but a directory inside members/', () 
   }
 })
 
-test('every member host gets its own home, profile and workspace root', () => {
+test('every member host gets its own home and door layer, and they share one profile', () => {
   const root = workspace()
   try {
     const layout = instanceLayout(root)
@@ -35,12 +38,61 @@ test('every member host gets its own home, profile and workspace root', () => {
     const bob = prepareMemberInstance(layout, 'bob')
     assert.notEqual(alice.home, bob.home)
     assert.ok(alice.home.startsWith(join(root, 'members')))
-    assert.equal(alice.profile, join(alice.home, 'profiles', PROFILE_NAME))
     assert.equal(layout.memberDocuments('alice'), join(alice.home, 'documents'))
 
+    // One profile, outside every member home: this is what makes a plugin one member
+    // installs visible to the others, and what serializes two installs.
+    assert.equal(alice.profile, sharedProfileOf(layout))
+    assert.equal(bob.profile, alice.profile)
+    assert.equal(alice.profile.startsWith(join(root, 'members')), false)
     const manifest = readProfileManifest(alice.profile)
     assert.equal(manifest.name, `dsh-profile-${PROFILE_NAME}`)
     assert.deepEqual(manifest.dsh.profile.bundles, MEMBER_BUNDLES)
+
+    // The door layer is per member, inside that member's home.
+    assert.equal(alice.doorLayer, doorLayerOf(layout, 'alice'))
+    assert.notEqual(alice.doorLayer, bob.doorLayer)
+    assert.ok(alice.doorLayer.startsWith(alice.home))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('the shared profile keeps what members installed and follows the organization roster', () => {
+  const root = workspace()
+  try {
+    const layout = instanceLayout(root)
+    // A member installed two bundles through DSH; the profile says so.
+    const directory = ensureSharedProfile(layout)
+    writeProfileManifest(directory, { bundles: [...MEMBER_BUNDLES, 'dsh-somebody-installed-this'] })
+
+    // The organization then switches a catalog bundle off.
+    writeRoster(layout, { ...readRoster(layout), disabledBundles: ['dsh-comfyui'] })
+    ensureSharedProfile(layout)
+    const manifest = readProfileManifest(directory)
+    assert.equal(manifest.dsh.profile.bundles.includes('dsh-comfyui'), false, 'the roster still wins for base bundles')
+    assert.equal(manifest.dsh.profile.bundles.includes('dsh-somebody-installed-this'), true, 'an install is not a typo to prune')
+
+    // And reconciling is idempotent.
+    const before = readFileSync(join(directory, 'package.json'), 'utf8')
+    ensureSharedProfile(layout)
+    assert.equal(readFileSync(join(directory, 'package.json'), 'utf8'), before)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('the front door never rewrites the shared patch layer', () => {
+  const root = workspace()
+  try {
+    const layout = instanceLayout(root)
+    const directory = ensureSharedProfile(layout)
+    // Stand in for what the settings service, the plugin page and the market write.
+    const saved = '- id: dsh-context\n  config:\n    defaultPlacement: tab\n'
+    writeFileSync(join(directory, 'cordis.patch.yml'), saved)
+    prepareMemberInstance(layout, 'alice')
+    prepareMemberInstance(layout, 'bob')
+    assert.equal(readFileSync(join(directory, 'cordis.patch.yml'), 'utf8'), saved)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -50,7 +102,7 @@ test('a member host reports itself as a team member, and carries the governance 
   const root = workspace()
   try {
     const layout = instanceLayout(root)
-    const patch = memberComposition(layout, 'alice')
+    const patch = doorComposition(layout, 'alice')
     assert.match(patch, /- id: workdsh-identity-local/)
     assert.match(patch, /name: workdsh-provider-identity-local/)
     // The whole point: not a personal owner, and not a personal organization.
@@ -67,20 +119,24 @@ test('a member host reports itself as a team member, and carries the governance 
   }
 })
 
-test('a member host has no surface this shell cannot honour', () => {
+test('a member host has no surface this shell cannot honour, and keeps the plugin surfaces', () => {
   const root = workspace()
   try {
     const layout = instanceLayout(root)
-    const patch = memberComposition(layout, 'alice')
+    const patch = doorComposition(layout, 'alice')
     // The Host runs on a server, so handing a path to the operating system's own
     // applications and browsing that server for a second workspace are both dead
     // ends; the door also refuses `workspace/create`.
     for (const id of ['open-in-app', 'ui-open-in-app', 'directory-picker']) {
       assert.match(patch, new RegExp(`- id: ${id}\\n {2}disabled: true$`, 'm'), `${id} must be off`)
     }
-    // The organization-owned panels keep their own reasons.
-    for (const id of ['ui-settings-models', 'ui-plugin-manager', 'ui-settings-plugins']) {
-      assert.match(patch, new RegExp(`- id: ${id}\\n {2}disabled: true$`, 'm'), `${id} must be off`)
+    // The model settings page belongs to the admin console: one Host carries one
+    // provider set, and in a shared profile that set is the organization's.
+    assert.match(patch, /- id: ui-settings-models\n {2}disabled: true$/m, 'the model settings page must be off')
+    // The plugin surfaces are the opposite: they are how everybody installs and
+    // configures plugins (`docs/spec/20261203-web-plugins.md`).
+    for (const id of ['ui-plugin-manager', 'ui-settings-plugins']) {
+      assert.equal(new RegExp(`- id: ${id}\\n {2}disabled: true$`, 'm').test(patch), false, `${id} must stay available`)
     }
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -91,7 +147,7 @@ test('a member profile carries the same product defaults as the Desktop installa
   const root = workspace()
   try {
     const layout = instanceLayout(root)
-    const patch = memberComposition(layout, 'alice')
+    const patch = doorComposition(layout, 'alice')
     // The three shared defaults, appended verbatim from profiles/shared/praxis-defaults.
     assert.match(patch, /- id: better-sidebar\n {2}config:\n {4}tabsEnabled:/)
     assert.match(patch, /- id: agent-preset-registry\n {2}name: '@deepseek-ai\/dsh-agent-preset-registry'\n {2}config:\n {4}default: standard/)
@@ -129,7 +185,7 @@ test('the projected patch shares one credential store and keeps workspaces home-
   const root = workspace()
   try {
     const layout = instanceLayout(root)
-    const patch = memberComposition(layout, 'alice')
+    const patch = doorComposition(layout, 'alice')
     assert.match(patch, /- id: credentials/)
     assert.ok(patch.includes(JSON.stringify(layout.credentialsFile)))
     assert.match(patch, /- id: workspace-controller/)
@@ -145,7 +201,7 @@ test('an organization with no model policy projects no model rows at all', () =>
   const root = workspace()
   try {
     const layout = instanceLayout(root)
-    const patch = memberComposition(layout, 'alice')
+    const patch = doorComposition(layout, 'alice')
     assert.equal(patch.includes('llm-pi-ai'), false)
     assert.equal(patch.includes('agent-default-model'), false)
   } finally {
@@ -168,7 +224,7 @@ test('the organization model policy reaches every member identically', () => {
       assert.match(prepared.patch, /- id: llm-pi-ai/)
       assert.match(prepared.patch, /apiKeyEnv: DEEPSEEK_API_KEY/)
       assert.match(prepared.patch, /- id: agent-default-model/)
-      const onDisk = readFileSync(join(prepared.profile, 'cordis.patch.yml'), 'utf8')
+      const onDisk = readFileSync(prepared.doorLayer, 'utf8')
       assert.equal(onDisk, prepared.patch.endsWith('\n') ? prepared.patch : `${prepared.patch}\n`)
     }
     // The patch differs between members only in the paths that belong to them.
@@ -179,19 +235,19 @@ test('the organization model policy reaches every member identically', () => {
   }
 })
 
-test('a member profile is rewritten on boot so a stale patch cannot survive', () => {
+test('the door layer is rewritten on boot so a stale copy cannot survive', () => {
   const root = workspace()
   try {
     const layout = instanceLayout(root)
     const first = prepareMemberInstance(layout, 'alice')
-    writeFileSync(join(first.profile, 'cordis.patch.yml'), 'stale\n')
+    writeFileSync(first.doorLayer, 'stale\n')
     mkdirSync(layout.root, { recursive: true })
     writeModelPolicy(layout.modelsFile, {
       providers: { deepseek: { apiKeyEnv: 'DEEPSEEK_API_KEY' } },
       defaultModel: null,
     })
     const second = prepareMemberInstance(layout, 'alice')
-    const onDisk = readFileSync(join(second.profile, 'cordis.patch.yml'), 'utf8')
+    const onDisk = readFileSync(second.doorLayer, 'utf8')
     assert.equal(onDisk.includes('stale'), false)
     assert.match(onDisk, /- id: llm-pi-ai/)
   } finally {
@@ -206,7 +262,7 @@ test('a member home carries the credential reference, never the value', () => {
     mkdirSync(layout.root, { recursive: true })
     writeModelPolicy(layout.modelsFile, { providers: { deepseek: { apiKeyEnv: 'DEEPSEEK_API_KEY' } }, defaultModel: null })
     const prepared = prepareMemberInstance(layout, 'alice')
-    const patch = readFileSync(join(prepared.profile, 'cordis.patch.yml'), 'utf8')
+    const patch = readFileSync(prepared.doorLayer, 'utf8')
     assert.match(patch, /apiKeyEnv: DEEPSEEK_API_KEY/)
     // Only the reference name appears; the store it points at lives outside the home.
     assert.ok(patch.includes(JSON.stringify(layout.credentialsFile)))

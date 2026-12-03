@@ -14,8 +14,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createSupervisor } from '../src/supervisor.mjs'
-import { instanceLayout, prepareMemberInstance } from '../src/instance.mjs'
-import { setCredentialRef, writeModelPolicy } from 'workdsh-instance'
+import { doorLayerOf, instanceLayout, prepareMemberInstance, sharedProfileOf } from '../src/instance.mjs'
+import { readProfileManifest, setCredentialRef, writeModelPolicy, writeProfileManifest } from 'workdsh-instance'
 
 const workspace = () => mkdtempSync(join(tmpdir(), 'workdsh-supervisor-'))
 
@@ -52,14 +52,34 @@ test('a key written into the organization store is not a deployment change', () 
   }
 })
 
-test('a member rewriting its own booted patch is not a deployment change either', () => {
+test('a settings write into the shared profile is not a deployment change either', () => {
+  const root = workspace()
+  try {
+    const { layout, supervisor } = supervisorFor(root)
+    const beforeAlice = supervisor.revision('alice')
+    const beforeBob = supervisor.revision('bob')
+    // Exactly what a theme choice, a plugin toggle or an MCP server leaves behind:
+    // the shared patch layer changes, `package.json` and the lockfile do not.
+    writeFileSync(join(sharedProfileOf(layout), 'cordis.patch.yml'), '# whatever a host would write\n')
+    assert.equal(supervisor.revision('alice'), beforeAlice, 'a theme must not restart everybody')
+    assert.equal(supervisor.revision('bob'), beforeBob)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('installing a plugin into the shared profile is a deployment change for every member', () => {
   const root = workspace()
   try {
     const { layout, supervisor } = supervisorFor(root)
     const before = supervisor.revision('alice')
-    // Exactly what an official settings form write would leave behind.
-    writeFileSync(join(layout.memberProfile('alice'), 'cordis.patch.yml'), '# whatever a host would write\n')
-    assert.equal(supervisor.revision('alice'), before)
+    const profile = sharedProfileOf(layout)
+    // What the official plugin manager leaves behind after `installBundle`.
+    const manifest = readProfileManifest(profile)
+    writeProfileManifest(profile, { bundles: [...manifest.dsh.profile.bundles, 'dsh-installed-by-somebody'] })
+    writeFileSync(join(profile, 'pnpm-lock.yaml'), 'lock-with-one-more-package\n')
+    assert.notEqual(supervisor.revision('alice'), before)
+    assert.notEqual(supervisor.revision('bob'), before)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -81,14 +101,15 @@ test('a model policy change is a deployment change for every member', () => {
   }
 })
 
-test('two members revize differently because their compositions differ', () => {
+test('two members revize differently because their door layers differ', () => {
   const root = workspace()
   try {
     const { layout, supervisor } = supervisorFor(root)
-    // Each member patch carries its own documents path, so the compositions are
-    // per member by construction.
+    // Each door layer carries its own identity and documents path, so the revision is
+    // per member by construction — while the profile they boot is the same one.
     assert.notEqual(supervisor.revision('alice'), supervisor.revision('bob'))
-    assert.notEqual(layout.memberProfile('alice'), layout.memberProfile('bob'))
+    assert.notEqual(doorLayerOf(layout, 'alice'), doorLayerOf(layout, 'bob'))
+    assert.equal(prepareMemberInstance(layout, 'alice').profile, prepareMemberInstance(layout, 'bob').profile)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -122,6 +143,31 @@ test('invalidating an idle instance marks nothing and reports zero', () => {
     const { supervisor } = supervisorFor(root)
     assert.equal(supervisor.invalidate(), 0)
     supervisor.shutdown()
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('turning a plugin on or off does retire every host, a theme does not', () => {
+  const root = workspace()
+  try {
+    const { layout, supervisor } = supervisorFor(root)
+    const profile = sharedProfileOf(layout)
+    const before = supervisor.revision('alice')
+
+    // A settings form write: the patch file changes, nothing about what runs does.
+    writeFileSync(join(profile, 'cordis.patch.yml'), '- id: ui-theme\n  config:\n    preference: dark\n')
+    assert.equal(supervisor.revision('alice'), before, 'a theme must not retire anybody')
+
+    // The plugin page flipping a switch: same file, different meaning.
+    const bobBefore = supervisor.revision('bob')
+    writeFileSync(join(profile, 'cordis.patch.yml'), '- id: dsh-context\n  disabled: true\n')
+    const off = supervisor.revision('alice')
+    assert.notEqual(off, before, 'a toggle is a composition change')
+    assert.notEqual(supervisor.revision('bob'), bobBefore, 'for every member, not just the one who flipped it')
+
+    writeFileSync(join(profile, 'cordis.patch.yml'), '- id: dsh-context\n  disabled: false\n')
+    assert.notEqual(supervisor.revision('alice'), off, 're-enabling is a change of its own')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

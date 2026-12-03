@@ -19,6 +19,7 @@ export const STATUS_OF = Object.freeze({
   'peer-action-forbidden': 409,
   'conflict': 409,
   'setup-complete': 409,
+  'no-snapshot': 409,
 })
 
 /** A refusal the control plane makes on purpose. */

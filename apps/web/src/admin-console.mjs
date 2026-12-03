@@ -287,7 +287,7 @@ async function toggleBundle(name, enabled) {
 }
 
 async function refresh() {
-  const results = await Promise.all([api('/admin/self'), api('/admin/members'), api('/admin/models'), api('/admin/capabilities')])
+  const results = await Promise.all([api('/admin/self'), api('/admin/members'), api('/admin/models'), api('/admin/capabilities'), api('/admin/plugins')])
   const self = results[0]
   const members = results[1]
   const models = results[2]
@@ -296,13 +296,68 @@ async function refresh() {
   state.members = members.members
   state.models = models
   state.capabilities = results[3]
+  state.plugins = results[4]
   const rolePill = byId('rolePill')
   rolePill.textContent = self.member.role
   rolePill.className = 'pill ' + self.member.role
   renderMembers()
   renderModels()
   renderCapabilities()
+  renderPlugins()
   renderAudit((await api('/admin/audit?limit=50')).entries)
+}
+
+/**
+ * The plugin ops page: what boots, what each member mounted, and the history a
+ * rollback can use. Read-only apart from the three recovery actions.
+ */
+function renderPlugins() {
+  const plugins = state.plugins
+  byId('pluginDigest').textContent = '组合摘要 ' + plugins.digest
+    + ' · 启动 ' + plugins.bundles.length + ' 个包'
+    + (plugins.installed.length > 0 ? ' · 额外安装 ' + plugins.installed.join('、') : ' · 没有额外安装的包')
+    + (plugins.latestSnapshot ? ' · 最近快照 ' + plugins.latestSnapshot.id : ' · 还没有快照')
+
+  const breaker = byId('pluginBreaker')
+  breaker.replaceChildren()
+  if (plugins.breaker) {
+    breaker.append(el('p', { className: 'hint', style: 'color:#ff8a8a' },
+      '熔断记录：组合 ' + plugins.breaker.digest + ' 启动失败（' + plugins.breaker.member + '），已自动回滚到 '
+      + plugins.breaker.restoredFrom + '。原因：' + plugins.breaker.reason))
+  }
+
+  const memberRows = byId('pluginMemberRows')
+  memberRows.replaceChildren()
+  plugins.members.forEach(function (row) {
+    memberRows.append(el('tr', {},
+      el('td', {}, row.member),
+      el('td', {}, row.booted ? '已启动' : '未启动'),
+      el('td', {}, row.booted ? String(row.mounted) : '—'),
+      el('td', { style: 'color:' + (row.skipped.length > 0 ? '#ff8a8a' : '#7d8798') },
+        row.skipped.length > 0
+          ? row.skipped.map(skipped => skipped.packageName + ': ' + skipped.reason).join('; ')
+          : row.booted ? '无' : '还没有启动过')))
+  })
+
+  const snapshotRows = byId('pluginSnapshotRows')
+  snapshotRows.replaceChildren()
+  if (plugins.snapshots.length === 0) {
+    snapshotRows.append(el('tr', {}, el('td', { colspan: '4', className: 'hint' }, '还没有快照：任何成员 Host 成功启动后会自动留一份，也可以现在手动保存。')))
+  }
+  plugins.snapshots.forEach(function (entry) {
+    snapshotRows.append(el('tr', {},
+      el('td', {}, entry.id),
+      el('td', {}, entry.reason || ''),
+      el('td', {}, entry.actor || ''),
+      el('td', {}, el('button', { className: 'act', type: 'button', onclick: function () { return rollbackToSnapshot(entry.id) } }, '回滚到这一份'))))
+  })
+}
+
+async function rollbackToSnapshot(id) {
+  if (!window.confirm('把全组织组合回滚到 ' + id + '？所有成员 Host 会被替换。')) return
+  await act(function () {
+    return api('/admin/plugins/rollback', { method: 'POST', body: JSON.stringify({ id: id }) })
+  }, '已回滚到 ' + id)
 }
 
 async function act(operation, message) {
@@ -421,6 +476,31 @@ byId('setDefault').addEventListener('submit', function (event) {
   }, '默认模型已保存')
 })
 
+byId('pluginSnapshot').addEventListener('click', function () {
+  act(function () {
+    return api('/admin/plugins/snapshot', { method: 'POST', body: '{}' })
+  }, '已保存一份组合快照')
+})
+
+byId('pluginRollback').addEventListener('click', function () {
+  if (!window.confirm('把全组织组合回滚到上一份快照？所有成员 Host 会被替换。')) return
+  act(function () {
+    return api('/admin/plugins/rollback', { method: 'POST', body: '{}' })
+  }, '已回滚到上一份快照')
+})
+
+byId('pluginRotate').addEventListener('click', function () {
+  act(function () {
+    return api('/admin/plugins/rotate', { method: 'POST', body: '{}' })
+  }, '已标记轮换：成员 Host 会在空闲时被替换')
+})
+
+byId('pluginClearBreaker').addEventListener('click', function () {
+  act(function () {
+    return api('/admin/plugins/breaker', { method: 'DELETE' })
+  }, '熔断记录已清除，下一次启动失败会再自动回滚一次')
+})
+
 byId('signOut').addEventListener('click', async function () {
   await fetch('/logout', { method: 'POST' })
   location.replace('/login')
@@ -444,6 +524,7 @@ const SHELL = (member, organization) => `<!doctype html>
   <button role="tab" aria-selected="true" data-tab="members">成员</button>
   <button role="tab" aria-selected="false" data-tab="models">模型</button>
   <button role="tab" aria-selected="false" data-tab="capabilities">能力</button>
+  <button role="tab" aria-selected="false" data-tab="plugins">插件</button>
   <button role="tab" aria-selected="false" data-tab="audit">审计</button>
 </nav>
 <main>
@@ -500,6 +581,25 @@ const SHELL = (member, organization) => `<!doctype html>
     <p class="hint">这套能力由部署提供，组织只能关掉其中占资源较重的社区插件；官方组件与开物功能不在此列，它们属于产品本身。关闭或启用后，成员 Host 会在空闲时被替换。</p>
     <p class="hint" id="capabilitySummary"></p>
     <div id="capabilityRows"></div>
+  </section>
+
+  <section data-tab="plugins">
+    <h2>组织插件</h2>
+    <p class="hint">全组织共用一份组合：装、卸、启停都在 DSH 自己的「插件」页与「插件广场」里做，任何成员都可以。
+      这里只看和救：组合摘要、每个成员 Host 上一次真正挂载了什么、快照历史，以及三个急救动作。</p>
+    <p class="hint" id="pluginDigest"></p>
+    <div id="pluginBreaker"></div>
+    <div class="row" id="pluginActions">
+      <button class="act" type="button" id="pluginSnapshot">保存快照</button>
+      <button class="act" type="button" id="pluginRollback">回滚到上一份快照</button>
+      <button class="act" type="button" id="pluginRotate">立即轮换全部 Host</button>
+      <button class="act danger" type="button" id="pluginClearBreaker">解除熔断</button>
+    </div>
+    <h2>成员 Host 健康</h2>
+    <table><thead><tr><th>成员</th><th>上次启动</th><th>挂载</th><th>跳过（原因）</th></tr></thead><tbody id="pluginMemberRows"></tbody></table>
+    <h2>快照</h2>
+    <p class="hint">每次有成员 Host 成功启动都会留一份；回滚只恢复组合与锁文件，不删已下载的包。</p>
+    <table><thead><tr><th>快照</th><th>来源</th><th>记录者</th><th>操作</th></tr></thead><tbody id="pluginSnapshotRows"></tbody></table>
   </section>
 
   <section data-tab="audit">

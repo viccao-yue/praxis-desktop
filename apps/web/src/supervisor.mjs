@@ -16,8 +16,9 @@ import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { contentRevision } from 'workdsh-instance'
-import { instanceBundles, memberComposition, prepareMemberInstance } from './instance.mjs'
+import { doorComposition, instanceBundles, prepareMemberInstance, sharedProfileOf } from './instance.mjs'
 import { writeMemberHostLauncher } from './launcher.mjs'
+import { recoverFromFailedBoot, rememberWorkingComposition, toggleSignatureOf } from './plugins.mjs'
 
 const PROBE_TIMEOUT_MS = 2_000
 /**
@@ -70,11 +71,20 @@ export function createSupervisor(options) {
   /**
    * Revision of what the *deployment* owns, for one member.
    *
-   * The inputs are the text the deployment would write — the bundle list and the
-   * whole projected patch chain — plus which installation serves them and the
-   * workspace lock file. No file a member host may rewrite is hashed: doing that
-   * once made every key save look like a deployment change, and the supervisor
-   * replaced the host in the middle of the request that was saving it.
+   * The inputs are the text the deployment would write — the bundle list and this
+   * member's door layer — plus which installation serves them, the repository lock
+   * file, and the shared profile's own composition: its `package.json` (which
+   * bundles and extra dependencies it carries) and its lockfile.
+   *
+   * The shared profile's **patch file is deliberately not hashed**. It is where
+   * every member's settings, plugin toggles and MCP servers live; hashing it would
+   * turn "somebody picked a dark theme" into "restart every member host". Installs
+   * and removals do change `package.json` and the lockfile, so those still retire
+   * every host — and the installing member keeps working through HMR meanwhile.
+   *
+   * Nothing a member host may rewrite is hashed as a file: an earlier version hashed
+   * the model files, and every key save looked like a deployment change that
+   * replaced the host in the middle of the request that saved it.
    */
   const lockText = () => {
     try {
@@ -83,13 +93,28 @@ export function createSupervisor(options) {
       return '\u0001absent'
     }
   }
+  const sharedProfileText = profile => {
+    const read = file => {
+      try {
+        return readFileSync(join(profile, file), 'utf8')
+      } catch {
+        return '\u0001absent'
+      }
+    }
+    return `${read('package.json')}\n${read('pnpm-lock.yaml')}`
+  }
   const revisionOf = memberId =>
     contentRevision(
       // The bundles an organization actually runs, so switching one off is a
       // deployment change like any other.
       instanceBundles(layout).join('\n'),
-      memberComposition(layout, memberId),
+      doorComposition(layout, memberId),
       `${installation.anchor}\n${lockText()}`,
+      sharedProfileText(sharedProfileOf(layout)),
+      // Plugin toggles only: `disabled:` rows retire every Host on its next sweep,
+      // while a settings write (a theme, a locale, an MCP server) does not. Both live
+      // in the same patch file, so the difference has to be read out of it.
+      toggleSignatureOf(layout),
     )
 
   /**
@@ -166,7 +191,14 @@ export function createSupervisor(options) {
     const port = await allocatePort()
     const home = prepared.home
     // The launcher is generated per boot so it cannot outlive an installation move.
-    const launcher = writeMemberHostLauncher(home, { installation, profile: prepared.profile })
+    // The door layer rides along as a `--patch` overlay: the loader applies overlays
+    // after the shared profile's own patch, which is what keeps identity and the
+    // organization's model policy out of a member's reach.
+    const launcher = writeMemberHostLauncher(home, {
+      installation,
+      profile: prepared.profile,
+      patchFiles: [prepared.doorLayer],
+    })
     const logFile = layout.memberLog(memberId)
     mkdirSync(dirname(logFile), { recursive: true })
     const sink = createWriteStream(logFile, { flags: 'a' })
@@ -222,7 +254,31 @@ export function createSupervisor(options) {
     host.cookie = cookie
     host.ready = true
     log('ready', { member: memberId, port, ms: Date.now() - startedAt })
+    // "The last composition that worked" is what a rollback can honestly mean here:
+    // the front door never sees who installed what, so the unit of recovery is the
+    // whole shared composition, recorded the moment one actually booted.
+    const snapshot = rememberWorkingComposition(layout, memberId)
+    if (snapshot !== undefined) log('composition-snapshot', { member: memberId, snapshot: snapshot.id })
     return host
+  }
+
+  /**
+   * Start one member host, and survive one bad composition.
+   *
+   * A Host that cannot boot is the only fatal failure mode of a shared profile: one
+   * member installs something that breaks the composition and *everybody* is down.
+   * The breaker restores the last good snapshot and retries exactly once — never a
+   * loop, because a composition broken beyond a restore must fail visibly.
+   */
+  const spawnWithBreaker = async memberId => {
+    try {
+      return await spawnHost(memberId)
+    } catch (error) {
+      const restored = recoverFromFailedBoot(layout, String(error?.message ?? error), memberId)
+      if (restored === undefined) throw error
+      log('breaker-restore', { member: memberId, from: restored.id })
+      return await spawnHost(memberId)
+    }
   }
 
   /**
@@ -252,7 +308,7 @@ export function createSupervisor(options) {
     }
     const pending = starting.get(memberId)
     if (pending === undefined) {
-      const startingPromise = spawnHost(memberId)
+      const startingPromise = spawnWithBreaker(memberId)
         .then(host => {
           host.inFlight += 1
           return { port: host.port, cookie: host.cookie, release: () => releaseHost(memberId) }
