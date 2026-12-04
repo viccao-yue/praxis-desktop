@@ -20,6 +20,7 @@ export {
   materializeProfile,
   profileDirectoryOf,
   readProfileManifest,
+  seedProfileDefaults,
   writeProfileEntryFile,
   writeProfileManifest,
   writeProfilePatch,

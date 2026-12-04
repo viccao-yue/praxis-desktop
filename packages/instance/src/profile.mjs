@@ -77,6 +77,61 @@ export function writeProfilePatch(directory, patch) {
 }
 
 /**
+ * The entry ids a default row list declares, in file order.
+ *
+ * Read with a scanner for the same reason the Web shell scans rather than parses:
+ * the patch layer may carry official `!!js` expressions, and this only has to answer
+ * "is this default already here".
+ */
+function defaultIdsOf(text) {
+  const ids = []
+  for (const match of String(text).matchAll(/^- id:[ \t]*(.+?)[ \t]*$/gmu)) {
+    ids.push(match[1].replace(/^["']|["']$/gu, ''))
+  }
+  return ids
+}
+
+/**
+ * Seed one product default into a patch chain, once.
+ *
+ * Two shapes, one meaning — the default is applied exactly once and the layer's owner
+ * keeps the last word:
+ *
+ *   - a **pristine** chain (the empty list materialization writes, comments allowed)
+ *     is replaced by the rows: an empty flow list cannot take appended block rows;
+ *   - a chain that already has rows somebody else wrote is **appended to**, keeping
+ *     every byte of it. Appending is what makes an existing Home or instance pick up a
+ *     default that shipped later, which is exactly what Desktop does to a Home.
+ *
+ * Either way, a layer that already names any of the default's ids is left untouched:
+ * that copy belongs to whoever edited it, and seeding again would overwrite a setting.
+ *
+ * Rows are written as text rather than parsed and re-dumped, so official `!!js`
+ * expressions survive byte for byte.
+ *
+ * @param directory - profile directory.
+ * @param rows - the product default's YAML row list.
+ * @returns `true` when the rows were written.
+ */
+export function seedProfileDefaults(directory, rows) {
+  if (typeof rows !== 'string' || rows.trim() === '') fail('default rows must be YAML text')
+  const ids = defaultIdsOf(rows)
+  if (ids.length === 0) fail('default rows must declare at least one entry id')
+  const path = join(directory, PATCH_FILE)
+  const text = existsSync(path) ? readFileSync(path, 'utf8') : ''
+  const lines = text.split('\n')
+  const body = lines.filter(line => !line.trimStart().startsWith('#') && line.trim() !== '').join('\n').trim()
+  const pristine = body === '[]' || body === ''
+  const present = new Set(defaultIdsOf(text))
+  if (!pristine && ids.some(id => present.has(id))) return false
+  const header = lines.filter(line => line.trimStart().startsWith('#')).join('\n').trimEnd()
+  const head = pristine ? (header === '' ? '' : `${header}\n`) : `${text.trimEnd()}\n`
+  mkdirSync(directory, { recursive: true })
+  writeFileSync(path, `${head}${rows.trimEnd()}\n`)
+  return true
+}
+
+/**
  * Materialize one profile directory.
  *
  * Files that already exist are left untouched unless `overwrite` is set, so a

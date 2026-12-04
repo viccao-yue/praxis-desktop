@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  CATALOG_PACKAGE_INSTALL_SPECS,
   CATALOG_PACKAGES,
   PERSONAL_DEFAULT_EXTRA_BUNDLES,
   PRODUCT_PACKAGES,
@@ -24,6 +25,12 @@ test('the shared composition matches the Desktop release boundary', () => {
   assert.deepEqual(composition.officialBundles, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'])
   assert.deepEqual(composition.productBundles, [...PRODUCT_PACKAGES])
   assert.deepEqual(composition.catalogPackages, { ...CATALOG_PACKAGES })
+  // `deepEqual` ignores key order, but a member host derives its bundle list from
+  // key order and that order is the patch-chain order, so compare it directly.
+  assert.deepEqual(Object.keys(composition.catalogPackages), Object.keys(CATALOG_PACKAGES))
+  // A catalog entry that installs from something other than its npm name+version
+  // is part of the same contract: both shells must agree on where it comes from.
+  assert.deepEqual(composition.catalogInstallSpecs, { ...CATALOG_PACKAGE_INSTALL_SPECS })
   assert.deepEqual(composition.extraBundles, [...PERSONAL_DEFAULT_EXTRA_BUNDLES])
   // Desktop personal mode also carries the enterprise connection entry point.
   assert.deepEqual(composition.desktopOnlyBundles, ['workdsh-enterprise-connection'])
@@ -31,7 +38,10 @@ test('the shared composition matches the Desktop release boundary', () => {
 
 test('Web boots the Desktop composition minus the Desktop-only entry point', () => {
   const bundles = memberBundles(composition)
-  assert.equal(bundles.length, 24)
+  // Counted from the Desktop boundary rather than from a hand-kept number, so a
+  // catalog entry that never becomes a bundle fails here instead of shipping.
+  const expected = 2 + PRODUCT_PACKAGES.length + Object.keys(CATALOG_PACKAGES).length + PERSONAL_DEFAULT_EXTRA_BUNDLES.length
+  assert.equal(bundles.length, expected, `a member host boots ${String(bundles.length)} bundles, expected ${String(expected)}`)
   for (const name of composition.desktopOnlyBundles) assert.ok(!bundles.includes(name), `${name} must not reach a member host`)
   // Order is the patch-chain order, so it is part of the contract.
   assert.deepEqual(bundles.slice(0, 2), ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'])
@@ -52,5 +62,11 @@ test('a built installation matches the composition it would serve', t => {
     return
   }
   const bundles = JSON.parse(readFileSync(manifest, 'utf8')).dsh?.profile?.bundles ?? []
-  assert.deepEqual(bundles, [...memberBundles(composition), ...composition.desktopOnlyBundles])
+  assert.deepEqual(
+    bundles,
+    [...memberBundles(composition), ...composition.desktopOnlyBundles],
+    'the installation root is stale: rebuild it with `pnpm run build:packages`, then '
+      + '`node apps/desktop/scripts/pack-workdsh-profile.mjs packages`, then '
+      + '`pnpm --filter dsh-plugin-desktop run prepare:workdsh-runtime`',
+  )
 })

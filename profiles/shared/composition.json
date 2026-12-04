@@ -9,7 +9,10 @@
     "of its own. Order is the patch-chain order, so it is part of the contract.",
     "`desktopOnlyBundles` are carried by Desktop and deliberately absent from Web:",
     "workdsh-enterprise-connection is the Desktop personal-mode entry to enterprise login,",
-    "and Web has its own front-door identity instead."
+    "and Web has its own front-door identity instead.",
+    "`catalogInstallSpecs` names the packages that do not install from the npm name and",
+    "version above — a GitHub pin whose npm namesake is a different plugin. It is not a",
+    "place to switch registries: the entry must keep the same package, only its source."
   ],
   "officialBundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"],
   "productBundles": [
@@ -35,7 +38,12 @@
     "dsh-playwright-browser": "0.1.3",
     "@bittersmilezzz/dsh-asr-voice": "0.4.7",
     "dsh-free-search": "0.9.31",
-    "dsh-context": "0.85.1"
+    "dsh-context": "0.85.1",
+    "dsh-connect-workbuddy": "5.36.1",
+    "dsh-session-cleaner": "0.7.9"
+  },
+  "catalogInstallSpecs": {
+    "dsh-session-cleaner": "github:jackxiao17/dsh-session-cleaner#v0.7.9"
   },
   "extraBundles": ["@deepseek-ai/dsh-experimental-auto-review"],
   "desktopOnlyBundles": ["workdsh-enterprise-connection"]

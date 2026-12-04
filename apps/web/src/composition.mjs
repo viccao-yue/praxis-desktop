@@ -33,7 +33,7 @@ const listOf = (value, field) => {
  * Read and validate the shared composition.
  *
  * @param root - repository root; defaults to this shell's own checkout.
- * @returns `{ dshVersion, officialBundles, productBundles, catalogPackages, extraBundles, desktopOnlyBundles }`.
+ * @returns `{ dshVersion, officialBundles, productBundles, catalogPackages, catalogInstallSpecs, extraBundles, desktopOnlyBundles }`.
  */
 export function readComposition(root = REPOSITORY_ROOT) {
   const file = join(root, 'profiles', 'shared', 'composition.json')
@@ -51,11 +51,21 @@ export function readComposition(root = REPOSITORY_ROOT) {
   for (const [name, version] of Object.entries(catalog)) {
     if (typeof version !== 'string' || version === '') fail(`catalog package ${name} needs an exact version`)
   }
+  // Install specs exist only for catalog entries that do not install from their
+  // npm name and version, and they must still name a catalog package: a spec for
+  // something outside the composition would be a package nobody boots.
+  const specs = document.catalogInstallSpecs ?? {}
+  if (specs === null || typeof specs !== 'object' || Array.isArray(specs)) fail('catalogInstallSpecs must be an object')
+  for (const [name, spec] of Object.entries(specs)) {
+    if (typeof spec !== 'string' || spec === '') fail(`catalog install spec ${name} must be a non-empty string`)
+    if (!(name in catalog)) fail(`catalog install spec ${name} names a package outside catalogPackages`)
+  }
   return {
     dshVersion: document.dshVersion,
     officialBundles: listOf(document.officialBundles, 'officialBundles'),
     productBundles: listOf(document.productBundles, 'productBundles'),
     catalogPackages: { ...catalog },
+    catalogInstallSpecs: { ...specs },
     extraBundles: listOf(document.extraBundles, 'extraBundles'),
     desktopOnlyBundles: listOf(document.desktopOnlyBundles, 'desktopOnlyBundles'),
   }

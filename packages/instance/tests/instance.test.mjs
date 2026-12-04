@@ -18,6 +18,7 @@ import {
   readCredentials,
   readModelPolicy,
   readProfileManifest,
+  seedProfileDefaults,
   setCredentialRef,
   unsetCredentialRef,
   writeCredentials,
@@ -230,6 +231,73 @@ test('a missing input is a stable revision, not a crash', () => {
     const revision = instanceRevision({ profileDirectory: join(root, 'absent'), files: [join(root, 'nope.yaml')] })
     assert.equal(typeof revision, 'string')
     assert.equal(revision.length, 16)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a product default is seeded into a pristine patch chain and keeps its comments', () => {
+  const root = workspace()
+  try {
+    const directory = profileDirectoryOf(root, 'kaiwu')
+    materializeProfile(directory, { name: 'p', bundles: ['a'], patch: '# the layer this module created\n[]\n' })
+    const rows = '- id: mnemon\n  config:\n    writeEnabled: true\n- id: mnemon-source-skills\n  disabled: true\n'
+    assert.equal(seedProfileDefaults(directory, rows), true)
+    const written = readFileSync(join(directory, 'cordis.patch.yml'), 'utf8')
+    assert.ok(written.startsWith('# the layer this module created\n'), 'the layer keeps the comment it was created with')
+    assert.ok(written.includes('- id: mnemon\n  config:\n    writeEnabled: true\n'))
+    // Seeded once: the file now carries rows, so it is no longer pristine.
+    assert.equal(seedProfileDefaults(directory, rows), false)
+    assert.equal(readFileSync(join(directory, 'cordis.patch.yml'), 'utf8'), written)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a seed appends to a layer somebody else wrote, and removes nothing', () => {
+  const root = workspace()
+  try {
+    const directory = profileDirectoryOf(root, 'kaiwu')
+    const written = '- id: dsh-context\n  config:\n    defaultPlacement: tab\n'
+    materializeProfile(directory, { name: 'p', bundles: ['a'], patch: written })
+    assert.equal(seedProfileDefaults(directory, '- id: mnemon\n  config: {}\n'), true)
+    const after = readFileSync(join(directory, 'cordis.patch.yml'), 'utf8')
+    assert.ok(after.startsWith(written), 'the row somebody else wrote is still there, byte for byte')
+    assert.ok(after.includes('- id: mnemon\n  config: {}\n'), 'the default arrives on an existing layer too')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a default whose ids are already present is left alone', () => {
+  const root = workspace()
+  try {
+    const directory = profileDirectoryOf(root, 'kaiwu')
+    materializeProfile(directory, { name: 'p', bundles: ['a'], patch: '- id: mnemon\n  config:\n    writeEnabled: false\n' })
+    const before = readFileSync(join(directory, 'cordis.patch.yml'), 'utf8')
+    assert.equal(seedProfileDefaults(directory, '- id: mnemon\n  config:\n    writeEnabled: true\n'), false)
+    assert.equal(readFileSync(join(directory, 'cordis.patch.yml'), 'utf8'), before, 'a member edit wins over the default')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a profile with no patch file yet is seeded once, and only once', () => {
+  const root = workspace()
+  try {
+    const directory = join(root, 'fresh-profile')
+    assert.equal(seedProfileDefaults(directory, '- id: mnemon\n  config: {}\n'), true)
+    assert.equal(readFileSync(join(directory, 'cordis.patch.yml'), 'utf8'), '- id: mnemon\n  config: {}\n')
+    assert.equal(seedProfileDefaults(directory, '- id: mnemon\n  config: {}\n'), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a seed with no rows is refused instead of writing an empty layer', () => {
+  const root = workspace()
+  try {
+    assert.throws(() => seedProfileDefaults(join(root, 'p'), '   '), /default rows must be YAML text/)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

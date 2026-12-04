@@ -82,7 +82,7 @@ test('the shared profile keeps what members installed and follows the organizati
   }
 })
 
-test('the front door never rewrites the shared patch layer', () => {
+test('the front door never erases what a member wrote into the shared patch layer', () => {
   const root = workspace()
   try {
     const layout = instanceLayout(root)
@@ -92,7 +92,34 @@ test('the front door never rewrites the shared patch layer', () => {
     writeFileSync(join(directory, 'cordis.patch.yml'), saved)
     prepareMemberInstance(layout, 'alice')
     prepareMemberInstance(layout, 'bob')
-    assert.equal(readFileSync(join(directory, 'cordis.patch.yml'), 'utf8'), saved)
+    const after = readFileSync(join(directory, 'cordis.patch.yml'), 'utf8')
+    assert.ok(after.startsWith(saved), 'every row a member saved is still there, byte for byte')
+    // The only thing the front door adds is the product default it has not seen yet.
+    assert.ok(after.includes('- id: mnemon\n'), 'an existing instance still picks up the Memory System default')
+    prepareMemberInstance(layout, 'alice')
+    assert.equal(readFileSync(join(directory, 'cordis.patch.yml'), 'utf8'), after, 'and it is added exactly once')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('the Memory System default is seeded once into the shared profile, then members own it', () => {
+  const root = workspace()
+  try {
+    const layout = instanceLayout(root)
+    const directory = ensureSharedProfile(layout)
+    const seeded = readFileSync(join(directory, 'cordis.patch.yml'), 'utf8')
+    assert.match(seeded, /^- id: mnemon$/m, 'the Memory System starts configured, not at factory state')
+    assert.match(seeded, /^- id: mnemon-strategy-auto-capture$/m)
+
+    // A member tunes it in Settings. The next boot must not put the default back:
+    // these rows are theirs, which is also why they are not in the door layer.
+    const edited = seeded.replace('writeEnabled: true', 'writeEnabled: false')
+    assert.notEqual(edited, seeded)
+    writeFileSync(join(directory, 'cordis.patch.yml'), edited)
+    prepareMemberInstance(layout, 'alice')
+    assert.equal(readFileSync(join(directory, 'cordis.patch.yml'), 'utf8'), edited)
+    assert.equal(doorComposition(layout, 'alice').includes('mnemon'), false, 'an org-enforced door row would override the member')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

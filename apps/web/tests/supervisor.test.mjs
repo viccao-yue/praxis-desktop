@@ -10,7 +10,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createSupervisor } from '../src/supervisor.mjs'
@@ -58,9 +58,11 @@ test('a settings write into the shared profile is not a deployment change either
     const { layout, supervisor } = supervisorFor(root)
     const beforeAlice = supervisor.revision('alice')
     const beforeBob = supervisor.revision('bob')
-    // Exactly what a theme choice, a plugin toggle or an MCP server leaves behind:
-    // the shared patch layer changes, `package.json` and the lockfile do not.
-    writeFileSync(join(sharedProfileOf(layout), 'cordis.patch.yml'), '# whatever a host would write\n')
+    // Exactly what a theme choice, an MCP server or a config form leaves behind: the
+    // shared patch layer *gains* a row (a form edits its own entry, it never rewrites
+    // the whole file), while `package.json` and the lockfile stay as they were.
+    const patch = join(sharedProfileOf(layout), 'cordis.patch.yml')
+    writeFileSync(patch, `${readFileSync(patch, 'utf8')}- id: ui-theme\n  config:\n    preference: dark\n`)
     assert.equal(supervisor.revision('alice'), beforeAlice, 'a theme must not restart everybody')
     assert.equal(supervisor.revision('bob'), beforeBob)
   } finally {
@@ -155,8 +157,11 @@ test('turning a plugin on or off does retire every host, a theme does not', () =
     const profile = sharedProfileOf(layout)
     const before = supervisor.revision('alice')
 
-    // A settings form write: the patch file changes, nothing about what runs does.
-    writeFileSync(join(profile, 'cordis.patch.yml'), '- id: ui-theme\n  config:\n    preference: dark\n')
+    // A settings form write: the patch file gains a config row, nothing about what
+    // runs does. A form edits its own entry — it never rewrites the whole file, and
+    // erasing the product's `disabled:` rows would be a composition change.
+    const patch = join(profile, 'cordis.patch.yml')
+    writeFileSync(patch, `${readFileSync(patch, 'utf8')}- id: ui-theme\n  config:\n    preference: dark\n`)
     assert.equal(supervisor.revision('alice'), before, 'a theme must not retire anybody')
 
     // The plugin page flipping a switch: same file, different meaning.

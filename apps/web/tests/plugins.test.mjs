@@ -216,8 +216,10 @@ test('a toggle is a composition change and a setting is not', () => {
   const { root, layout, profile } = instance()
   try {
     const before = toggleSignatureOf(layout)
-    // Exactly what a settings form writes: an entry's config, no `disabled`.
-    writeFileSync(join(profile, 'cordis.patch.yml'), '- id: ui-theme\n  config:\n    preference: dark\n')
+    // Exactly what a settings form writes: an entry's config is added, no `disabled`.
+    // The file is appended to, not rewritten: erasing the rows that carry `disabled:`
+    // would be a composition change, because it changes what runs.
+    writeFileSync(join(profile, 'cordis.patch.yml'), `${readFileSync(join(profile, 'cordis.patch.yml'), 'utf8')}- id: ui-theme\n  config:\n    preference: dark\n`)
     assert.equal(toggleSignatureOf(layout), before, 'a theme must not retire anybody')
 
     // Exactly what the plugin page writes when somebody flips a switch.

@@ -40,6 +40,7 @@ import {
   modelPatchRows,
   readModelPolicy,
   readProfileManifest,
+  seedProfileDefaults,
   writeProfileEntryFile,
   writeProfileManifest,
   writeProfilePatch,
@@ -95,6 +96,20 @@ export const SHARED_DEFAULT_FILES = Object.freeze([
   'praxis-default-sidebar.patch.yml',
   'praxis-default-preset.patch.yml',
   'praxis-default-context.patch.yml',
+])
+
+/**
+ * Product defaults seeded once into the shared profile instead of forced by the door.
+ *
+ * The files above are re-applied on every boot, which is the right shape for rows the
+ * organization owns and no member may change. The Memory System is not one of those: a
+ * member is expected to tune it in Settings. So its rows are written into the shared
+ * profile's own patch — the same thing Desktop does to a Home — and from then on the
+ * file belongs to the members who edit it: once a row of the default is present, the
+ * seed leaves the layer alone.
+ */
+export const SEEDED_DEFAULT_FILES = Object.freeze([
+  'praxis-default-mnemon.patch.yml',
 ])
 
 /** Read one shared default patch, refusing a missing file rather than silently dropping it. */
@@ -328,6 +343,11 @@ export function doorComposition(layout, memberId) {
  * every plugin config form and every MCP server a member ever saved — which is
  * exactly what the per-member materializer used to do on every boot.
  *
+ * The one addition is `SEEDED_DEFAULT_FILES`: rows a member is meant to own are added
+ * to that patch once (an existing instance picks them up too), and never again once the
+ * layer names them. That is how the Memory System starts configured instead of at the
+ * plugin's factory state without also being something a member cannot change.
+ *
  * @param layout - from `instanceLayout`.
  * @returns the shared profile directory.
  */
@@ -340,18 +360,22 @@ export function ensureSharedProfile(layout) {
     writeProfileEntryFile(directory)
     writeProfileManifest(directory, { name: `dsh-profile-${PROFILE_NAME}`, bundles: base })
     writeProfilePatch(directory, SHARED_PROFILE_PATCH)
-    return directory
+  } else {
+    // Keep what members installed: a bundle the organization's composition does not
+    // name is theirs, not a typo to be pruned on the next boot.
+    const installed = (existing.dsh?.profile?.bundles ?? []).filter(name => !MEMBER_BUNDLES.includes(name))
+    const next = [...base, ...installed]
+    const current = existing.dsh?.profile?.bundles ?? []
+    if (current.length !== next.length || current.some((name, index) => name !== next[index])) {
+      writeProfileManifest(directory, { bundles: next })
+    }
+    if (!existsSync(join(directory, ENTRY_FILE))) writeProfileEntryFile(directory)
+    if (!existsSync(join(directory, PATCH_FILE))) writeProfilePatch(directory, SHARED_PROFILE_PATCH)
   }
-  // Keep what members installed: a bundle the organization's composition does not
-  // name is theirs, not a typo to be pruned on the next boot.
-  const installed = (existing.dsh?.profile?.bundles ?? []).filter(name => !MEMBER_BUNDLES.includes(name))
-  const next = [...base, ...installed]
-  const current = existing.dsh?.profile?.bundles ?? []
-  if (current.length !== next.length || current.some((name, index) => name !== next[index])) {
-    writeProfileManifest(directory, { bundles: next })
-  }
-  if (!existsSync(join(directory, ENTRY_FILE))) writeProfileEntryFile(directory)
-  if (!existsSync(join(directory, PATCH_FILE))) writeProfilePatch(directory, SHARED_PROFILE_PATCH)
+  // The one write this function makes into the patch file: product defaults a member is
+  // supposed to own afterwards. `seedProfileDefaults` appends only when the layer does
+  // not name them yet, so a member's own copy always wins.
+  for (const file of SEEDED_DEFAULT_FILES) seedProfileDefaults(directory, sharedDefault(file))
   return directory
 }
 
