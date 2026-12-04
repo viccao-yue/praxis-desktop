@@ -29,7 +29,8 @@
     "locale/*.json"
   ],
   "scripts": {
-    "build": "node ../../../apps/web/node_modules/pnpm/bin/pnpm.cjs --dir ../../../apps/web --filter workdsh-contracts build && tsc -p tsconfig.json && node ../../../apps/web/scripts/build-activity.mjs",
+    "test": "pnpm run build && node --test tests/*.test.mjs",
+    "build": "pnpm --filter workdsh-contracts build && tsc -p tsconfig.json && node ../../../packages/tooling/scripts/build-activity.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "peerDependencies": {

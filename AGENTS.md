@@ -1,57 +1,51 @@
-# DSH Desktop repository rules
+# kaiwu 仓库规则
 
-This repository owns kaiwu Web and Desktop. Desktop and Web consume the same exact official DSH published package version. Desktop binary dependencies and command-management helpers are extracted from checksum-locked official release installers.
+本仓库是 kaiwu Web 与 Desktop。**同一套**官方 DSH 发布包、**同一份**组合、**同一批** kaiwu 功能包，被两个外壳承载：Desktop 跑 1 份进程，Web 跑 N 份成员进程 + 一个前台门。分叉的只有「份数」和「谁证明身份」。
 
-## Git branch and release policy
+开工前看 `docs/`：[README](docs/README.md) 文档规则 · [ARCHITECTURE](docs/ARCHITECTURE.md) 现在系统长什么样 · [adr/batch1](docs/adr/batch1) 为什么这么做 · [ROADMAP](docs/proj/ROADMAP.md) 现在做到哪了。
 
-- Keep exactly one long-lived product branch: the GitHub default branch, currently `main`. Do not maintain `main` and `master` as parallel product or release lines.
-- Development and migration branches are temporary. Bring every accepted change back to the default branch through a reviewed pull request; verify required checks and that the intended commits are present there before treating the work as delivered.
-- Create Desktop release tags and publish product artifacts only from commits reachable from the default branch. A successful build on a temporary branch is validation, not a release.
-- After a temporary branch has been merged and its changes verified on the default branch, delete that temporary branch. Retain an unmerged branch only while its work is still under review; do not delete unique history.
-- If the default branch is renamed, update GitHub settings, CI, website deployment, release triggers, and documentation together before removing the old branch.
+## 红线
 
-## Prerequisites and setup
+1. **一个载体里不得有第二个 DSH 安装实例**：官方源码不得被克隆、引入或编译进产品构建。版本以 `upstream.json` 为唯一真值；改它必须跑 `check:desktop-dsh-alignment` 与 `check:web-dsh-alignment`。macOS Intel 归档沿用 `0.2.1-rc.1`，只提供运行时依赖与命令辅助工具，不得改标记为当前版本，也不得实现自动回退。
+2. **共享包只以打包产物（tarball）被外壳消费**，绝不跨边界引兄弟包源码；不建嵌套工作区、不建第二个 lockfile。
+3. **成员 home 内不出现 `node_modules`**；额外装的包只落在共享 profile。
+4. **不得往官方页面文档里写任何内容**。身份信息、管理入口、退出确认都是 `packages/bundle` 的客户端插件槽位，两个外壳共用同一份实现。
+5. **客户端 UI 只走稳定 `data-slot` / `data-*` 属性 + CSS**：不新增组件、不复制官方 markup、故障开放（属性被改名就退回官方外观，不许坏掉）。
+6. **补丁只允许官方 `native-workbench-frame-patch` 的两处外框接缝**，按精确版本与校验和锁定；`scripts/praxis/patch-*.mjs` 遇到未知字节 fail closed，保留精确回滚。未授权修改任何其他官方文件。
+7. **不得宣称操作系统级隔离**：所有成员 Host 跑在同一 OS 账户下，成员在自己 Host 里起 shell 就能读别人的 home。同理不得宣称「可审计的他人会话」——没有任何界面、API 或代理会替一个成员读别人目录。
+8. **组织只是「提供」插件集与模型策略，不实施强制管控**。成员拥有带 shell 的进程，可以给 profile 装东西。措辞一律用「组织提供」。
+9. **模型与凭据只在 `/admin`**：组织一份 `models.yml` + `credentials.yaml`，经门层投影；DSH 侧的模型配置面对所有角色关闭。
+10. **一个成员一个工作区**：前台拒 `workspace/create`。门只绑 loopback，不要为「方便访问」把 `--bind` 改成对外地址。
+11. **直接调 `pnpm`，永不使用 `corepack`**：`COREPACK_ROOT` 残留会让被它启动的生命周期脚本重入版本校验并失败。
+12. **组合是单一真源**：`profiles/shared/composition.json` 的列表顺序即 patch 链顺序；改它要过 `check:composition`。组织只能在社区目录包上取舍。
+13. **验收必须是真的**：界面改动用真实浏览器确认；打包改动用真正的打包运行时跑一遍；构建通过、断言通过、`curl 200` 都不算验收。有未完成的验收项要明说，不得把候选版本宣称已完成。
+14. **文档的事实源顺序**：当前代码 > `ARCHITECTURE.md` > 最新有效批次 ADR > `proj/`。计划无权覆盖事实；发现不一致就修平其中之一，不许两边都留着。
 
-- Use Node.js `>=24.9.0` and the root Yarn `4.18.0` release through Corepack.
-- Install root dependencies with `corepack yarn install --immutable`.
+## 环境与命令
 
-## Build, run, and verify
+- Node.js `>=24.9.0`、pnpm `11.28.5`（根 `packageManager`）；`pnpm install --frozen-lockfile`。
+- `pnpm dev`（桌面开发）· `pnpm build` · `pnpm test` · `pnpm typecheck` · `pnpm check`（完整无头门禁）· `pnpm run build:packages` / `typecheck:packages`。
+- 图形化应用启动必须显式触发；构建、类型检查、单测与 Loader 冒烟必须保持无头安全（headless-safe）。
 
-- Start the desktop development workflow with `corepack yarn dev`.
-- Build the desktop package with `corepack yarn build`.
-- Run unit tests with `corepack yarn test`.
-- Run type checking with `corepack yarn typecheck`.
-- Run the complete headless gate with `corepack yarn check`.
-- `apps/desktop/` is the only Desktop source and release workspace. Do not reintroduce a copied Beta package; optional release channels must build from this same source and pinned DSH version.
-- The official release version locked in `upstream.json` is the single DSH version for the packaged kaiwu Profile. Desktop source is an Electron carrier without direct DSH dependencies. A DSH upgrade is incomplete until `corepack yarn check:desktop-dsh-alignment`, the Desktop checks, and a packaged-runtime check pass. Default to the newest official stable DSH release after compatibility validation; use a pre-release only by explicit product decision. Do not tag a Desktop release while the version gate fails. The carrier must contain no second DSH installation.
-- `apps/web/` owns Web launch, deployment and verification. Root `packages/` owns shared kaiwu feature packages, and root `profiles/` owns composition. Its package manifests must declare the same exact DSH version as `upstream.json`; run `corepack yarn check:web-dsh-alignment` when either side changes. The Web workspace remains self-contained and does not import or modify the official source tree.
+## Web 快速启动
 
-- `apps/desktop/` owns the Electron carrier, packaging, and release tests. DSH Host and Client code comes from the published official runtime Profile; kaiwu features belong to the kaiwu Profile packages.
-- The Desktop workspace uses the root Yarn release with `nodeLinker: node-modules`. The nested `apps/web/` workspace retains its own pinned pnpm lockfile and package manager; run its commands from that directory. Do not install it into the root Yarn workspace.
-- Keep presentation and kaiwu feature changes in the Profile rather than adding a second Desktop Host or Client implementation.
-- Keep graphical application launch explicit. Builds, typechecks, unit tests, and Loader smokes must remain headless-safe.
+- 一键：根目录 `start-web.bat`（Windows）/ `start-web.sh`（macOS/Linux）。四档：无参起门并开浏览器、`check` 只查环境、`build` 先重建 bundle、`desktop` 走 `pnpm dev`。**脚本必须纯 ASCII**——非 UTF-8 控制台下 cmd 会错位重解析自己的批处理并死循环。`start-web.sh` 只写过、未在 macOS 实机验证。
+- 手动等价：`pnpm install --frozen-lockfile` → `pnpm --filter workdsh-web run start --port 39077 --bind 127.0.0.1`（`pnpm web` 是别名）。给脚本传参**不要**加 `--`。
+- 门只认一个安装根：`apps/desktop/build/workdsh-runtime/profiles/kaiwu`。缺它时按 `pnpm run build:packages` → `node apps/desktop/scripts/pack-workdsh-profile.mjs packages` → `pnpm --filter dsh-plugin-desktop run prepare:workdsh-runtime` 生成一次，且 `pack` 的输出目录必须是全新的。
+- 实例目录默认 `.praxis-web`（已 gitignore）：首次启动由进程播种 `owner` 并把一次性口令打到控制台、写进 `<instance>/bootstrap.txt`（没有 `/setup`，页面不发所有权）；用它登录后必须先设自己的密码。之后成员用「账号 + 口令」登录，新账号由 owner/admin 在 `/admin` 签发一次性口令。
+- 判断门活着：`GET http://127.0.0.1:39077/health` 返回 200 且带 `dshVersion` / `bundles`；`/admin/self` 的 200 与 403 是「我能否管理」的权威探针。
+- 前端快回路（改 `packages/bundle`、`packages/ui`、`packages/plugins/workbench` 的客户端代码）：`pnpm --filter workdsh-bundle build` → 重启门。成员 Host 冷启动要几十秒，热着时改完立刻可见；门重启会连带结束所有成员 Host。
+- 清理残留：`Stop-Process -Force` 关掉门会把成员 `host.mjs` 留在 39400 起的端口上，用 `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'praxis-host\\host\.mjs' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }` 收掉。
 
-## Current authorized npm migration
+## 分支与发布
 
-- The user explicitly requires the latest published DSH release, currently `0.2.2-rc.5` (2026-11-23 product decision). Every actual DSH Host, Client and SDK npm package must use this same exact version. Web preview and Desktop preserve the complete native Conversation, using public Workspace/Layout APIs and only the narrowly authorized shared outer-frame patch below, without embedded custom conversation controls. Matching artifact hashes do not prove Desktop packaged-runtime acceptance; do not release Desktop until its runtime and UI checks pass.
-- `upstream.json` separately locks each official binary archive's own version, URL, size and SHA-512. The explicitly locked macOS Intel archive remains the official `0.2.1-rc.1` archive solely for Node, pnpm, Python, Office assets and prebuilt command helpers, because no Intel `0.2.2-rc.5` archive is published. It must not supply DSH Host, Client or SDK packages. Preserve its original `runtime.json` and record the source accurately; do not relabel it as `0.2.2-rc.5` or implement an automatic fallback. Intel publication requires checks against its actual packaged x64 Resources, in addition to the common npm version gate.
+- 只保留**一条**长期产品分支：GitHub 默认分支（当前 `main`）。不维护 `main`/`master` 并行线。
+- 开发与迁移分支都是临时的。每一项被接受的变更都要经评审的 Pull Request 合回默认分支；检查全绿且提交已合入之前，不得视为已交付。
+- 发布 tag 只能从默认分支可达的提交创建；每个 tag 必须有非空的 `.github/release-notes/desktop-v<TAG>.md`。
+- 临时分支在合并且于默认分支上验证通过后删除；仅在工作仍在评审时保留，切勿删除独有的提交历史。
+- 需要重命名默认分支时，先同步 GitHub 设置、CI、网站部署、发布触发与文档，再删旧分支。
 
-## Personal and enterprise product boundary
+## 提交内容
 
-- Personal Desktop, enterprise Desktop use one validated official DSH version and the same owned feature implementations. Preserve the complete official interface; never copy its settings, sidebar or right panel.
-- Enterprise execution is Desktop-only: the official Host, Agent and tools run on the employee computer. Do not restore ECS member processes, a member gateway or remote session storage. Identity, storage, permissions and synchronization are explicit adaptations.
-- There is one base Desktop installer. The installer embeds the Enterprise Connection component so entry-level enterprise login needs no separate archive install; enterprise identity and collaboration still activate only after authenticated enterprise login. Personal mode does not activate them. Projects are included in Desktop and Web. The server owns administration, authorization, collaboration data and model forwarding; collaboration activates only for authenticated enterprise members; personal mode must not activate it. Notifications and business applications remain optional external plugins. The standalone Enterprise Connection archive is for emergency repair or isolated upgrades only.
-- The administrator presets only the public backend origin in packaged `workdsh-config.json` via `WORKDSH_DEPLOYMENT_CONFIG`. Login credentials and model keys do not belong in this file.
-- kaiwu Admin owns accounts, organizations, authorization, audited member-visible conversation access and Spring AI internal model APIs. Members manually configure company API, internal Key, protocol and model catalog through official Custom Model API settings; personal providers can coexist. Do not restore enterprise model injection or synchronization.
-- Preserve user-facing README content and organize new material in the corresponding sections. Development logs, raw acceptance evidence, credentials and generated packages are not submission content.
-
-- Never clone, import or compile official DSH source as part of product builds. `upstream.json` locks published package versions and Desktop archive URLs, sizes and SHA-512 hashes. Extract only runtime dependencies, Office assets and prebuilt command helpers; do not carry a second official Electron application or DSH installation.
-
-- Explicit user-authorized exception (Web preview 2026-10-17; Desktop packaging and release 2026-10-18; DSH upgrade 2026-11-23): the user's latest-version and compatibility-adaptation authorization extends this same two-seam exception to official `0.2.2-rc.5`; both may apply the exact-version/checksum-locked `native-workbench-frame-patch` to restore the rightmost complete native Conversation. Only the two outer-frame seams may change; preserve original headers, views, Composer and right-sidebar owners. Fail closed on unknown bytes, verify the packaged result and keep exact rollback. Desktop release still requires actual packaged-runtime and UI acceptance; no other official file changes are authorized.
-
-## Delivery regression gate
-
-- Directory migrations must update scripts, CI working directories, test globs and deployment contexts together. Source-only moves are incomplete.
-- Required plugin delivery must pass composition, archive dependency closure, installed runtime and actual UI checks. Builds alone are not acceptance.
-- Shared feature changes must trigger Desktop and Web CI. Enterprise plugin installation never grants membership; authorization and inactive personal mode remain mandatory.
-- Candidate handover requires actual packaged Desktop and backend operation results. Report missing acceptance explicitly; never call a candidate complete while required plugins or entries are missing.
+- `apps/desktop/` 是唯一的 Desktop 源码与发布工作区；`apps/web/` 是唯一的 Web 外壳。不要重新引入复制版包或第二个应用。
+- 保留面向用户的 README 内容，新增内容整理进对应章节。开发日志、原始验收证据、凭据与生成的安装包不属于提交内容。

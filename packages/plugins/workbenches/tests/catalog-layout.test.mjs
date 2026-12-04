@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url));
 const featureRequire=createRequire(new URL('../package.json',import.meta.url));
 const {build}=require('esbuild'),React=featureRequire('react');
 const {renderToStaticMarkup}=createRequire(featureRequire.resolve('@deepseek-ai/dsh-client-ui-renderer/client'))('react-dom/server');

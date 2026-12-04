@@ -1,13 +1,14 @@
 import { test } from 'node:test'
 import { strict as assert } from 'node:assert'
-import { requiredRuntimeDependencies, composeProfilePatches, verifyBuiltPackageExports, verifyContextComposition, verifyDefaultComposition, verifyDefaultProfile, verifyInstalledDshVersions, verifyPackageDshReferences, verifyProfileRelease, verifyReleaseArchives } from './verify-profile-release.mjs'
+import { requiredRuntimeDependencies, composeProfilePatches, verifyBuiltPackageExports, verifyContextComposition, verifyDefaultComposition, verifyDefaultProfile, verifyInstalledDshVersions, verifyPackageDshReferences, verifyProfileRelease, verifyReleaseArchives, verifyRuntimeOverrides } from './verify-profile-release.mjs'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, delimiter, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DSH_VERSION } from './runtime-version.mjs'
+import { pnpmEntryPoint } from '../../../scripts/pnpm-entry.mjs'
 import { CATALOG_PACKAGES, catalogDependencies, catalogDependencySpec, ENTERPRISE_PACKAGES, PACKAGE_DIRECTORIES, PERSONAL_DEFAULT_EXTRA_BUNDLES, PRODUCT_PACKAGES, RELEASE_PACKAGES } from './workdsh-package-boundary.mjs'
 
 test('release bootstrap installs dependencies before loading package validators', () => {
@@ -16,6 +17,7 @@ test('release bootstrap installs dependencies before loading package validators'
   try {
     for (const relative of [
       'scripts/package-desktop-release.mjs',
+      'scripts/pnpm-entry.mjs',
       'apps/desktop/scripts/runtime-version.mjs',
       'apps/desktop/scripts/workdsh-package-boundary.mjs',
       'apps/desktop/scripts/verify-profile-release.mjs',
@@ -25,16 +27,12 @@ test('release bootstrap installs dependencies before loading package validators'
       mkdirSync(dirname(destination), { recursive: true })
       cpSync(join(root, relative), destination)
     }
-    const shimDirectory = join(directory, 'bin')
-    mkdirSync(shimDirectory)
     const marker = join(directory, 'install-args.json')
-    const worker = join(directory, 'corepack-worker.mjs')
+    // The release bootstrap drives the workspace pnpm directly (never corepack), so
+    // the seam is the pnpm entry point itself: this fake CLI records its arguments
+    // and fails, which must abort the run before the validators are imported.
+    const worker = join(directory, 'pnpm-cli.mjs')
     writeFileSync(worker, "import { writeFileSync } from 'node:fs'; writeFileSync(process.env.WORKDSH_TEST_MARKER, JSON.stringify(process.argv.slice(2))); process.exit(42)\n")
-    const shim = join(shimDirectory, process.platform === 'win32' ? 'corepack.cmd' : 'corepack')
-    writeFileSync(shim, process.platform === 'win32'
-      ? '@"%WORKDSH_TEST_NODE%" "%WORKDSH_TEST_COREPACK%" %*\r\n'
-      : '#!/bin/sh\nexec "$WORKDSH_TEST_NODE" "$WORKDSH_TEST_COREPACK" "$@"\n')
-    if (process.platform !== 'win32') chmodSync(shim, 0o755)
     const preload = join(directory, 'test-platform.mjs')
     writeFileSync(preload, "if (process.platform === 'linux') Object.defineProperty(process, 'platform', { value: 'darwin' })\n")
     const result = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, join(directory, 'scripts/package-desktop-release.mjs'), '--source=local'], {
@@ -43,16 +41,42 @@ test('release bootstrap installs dependencies before loading package validators'
       timeout: 10_000,
       env: {
         ...process.env,
-        PATH: `${shimDirectory}${delimiter}${process.env.PATH ?? ''}`,
-        WORKDSH_TEST_NODE: process.execPath,
-        WORKDSH_TEST_COREPACK: worker,
+        WORKDSH_PNPM_CLI: worker,
         WORKDSH_TEST_MARKER: marker,
       },
     })
     assert.ifError(result.error)
-    assert.match(result.stderr, /Install Desktop dependencies failed with exit code 42/)
-    assert.deepEqual(JSON.parse(readFileSync(marker, 'utf8')), ['yarn', 'install', '--immutable'])
+    assert.match(result.stderr, /Install workspace dependencies failed with exit code 42/)
+    assert.deepEqual(JSON.parse(readFileSync(marker, 'utf8')), ['install', '--frozen-lockfile'])
   } finally { rmSync(directory, { recursive: true, force: true }) }
+})
+
+test('release bootstrap drives a machine-provided pnpm when the workspace is not installed yet', () => {
+  // A clean CI checkout has no node_modules, so the workspace-locked pnpm cannot be
+  // resolved before the first install. CI provisions the `packageManager` version on
+  // PATH; the bootstrap must reach it instead of failing to resolve `pnpm`. The
+  // resolver is exercised directly: spawning a fake pnpm through PATH would test the
+  // host shell, and the assertion has to hold on every runner.
+  const root = fileURLToPath(new URL('../../..', import.meta.url))
+  const unresolvable = () => { throw Object.assign(new Error("Cannot find module 'pnpm'"), { code: 'MODULE_NOT_FOUND' }) }
+  assert.deepEqual(
+    pnpmEntryPoint({ root, platform: 'linux', env: {}, resolveModule: unresolvable }),
+    { command: 'pnpm', args: [], shell: false },
+  )
+  assert.deepEqual(
+    pnpmEntryPoint({ root, platform: 'win32', env: {}, resolveModule: unresolvable }),
+    { command: 'pnpm.cmd', args: [], shell: true },
+  )
+  // Once the workspace is installed, every later step runs the locked entry point.
+  const installed = pnpmEntryPoint({ root, platform: process.platform, env: {} })
+  assert.equal(installed.command, process.execPath)
+  assert.match(installed.args[0], /pnpm[\\/]bin[\\/]pnpm\.(?:c?js|mjs)$/u)
+  assert.equal(installed.shell, false)
+  // The explicit seam still wins over both.
+  assert.deepEqual(
+    pnpmEntryPoint({ root, platform: 'linux', env: { WORKDSH_PNPM_CLI: 'seam/pnpm-cli.mjs' }, resolveModule: unresolvable }),
+    { command: process.execPath, args: [join(process.cwd(), 'seam/pnpm-cli.mjs')], shell: false },
+  )
 })
 
 test('accepts a kaiwu release aligned with the pinned DSH runtime', () => {
@@ -62,11 +86,21 @@ test('accepts a kaiwu release aligned with the pinned DSH runtime', () => {
   }, DSH_VERSION))
 })
 
+test('rejects a release that carries no product-owned official-version pins', () => {
+  assert.throws(() => verifyProfileRelease({ harness: DSH_VERSION }, DSH_VERSION), /no product-owned runtime overrides/)
+  assert.throws(() => verifyProfileRelease({ harness: DSH_VERSION, runtimeOverrides: {} }, DSH_VERSION), /no product-owned runtime overrides/)
+  assert.throws(() => verifyRuntimeOverrides(undefined, DSH_VERSION), /no product-owned runtime overrides/)
+  assert.throws(() => verifyRuntimeOverrides({ 'other-package': '1.0.0' }, DSH_VERSION), /does not pin @deepseek-ai\/dsh to/)
+  assert.throws(() => verifyRuntimeOverrides({ '@deepseek-ai/dsh': DSH_VERSION }, DSH_VERSION, ['@deepseek-ai/dsh-agent']), /does not pin installed official package @deepseek-ai\/dsh-agent/)
+  // Platform and helper packages outside the dsh family keep their own versions.
+  assert.doesNotThrow(() => verifyRuntimeOverrides({ '@deepseek-ai/dsh': DSH_VERSION }, DSH_VERSION, ['@deepseek-ai/cosmokit', '@deepseek-ai/libreoffice-kit-win32-x64']))
+})
+
 test('rejects an older kaiwu release instead of relabeling its compatibility', () => {
   assert.throws(() => verifyProfileRelease({ harness: 'obsolete-dsh-version' }, DSH_VERSION), /targets DSH/)
   assert.throws(() => verifyProfileRelease({
     harness: DSH_VERSION,
-    runtimeOverrides: { '@deepseek-ai/dsh-agent': 'obsolete-dsh-version' },
+    runtimeOverrides: { '@deepseek-ai/dsh': DSH_VERSION, '@deepseek-ai/dsh-agent': 'obsolete-dsh-version' },
   }, DSH_VERSION), /overrides @deepseek-ai\/dsh-agent/)
 })
 
@@ -84,10 +118,12 @@ test('rejects a kaiwu package built against another DSH version', () => {
 test('requires release package changes to be reviewed before Desktop bundles them', () => {
   assert.doesNotThrow(() => verifyProfileRelease({
     harness: DSH_VERSION,
+    runtimeOverrides: { '@deepseek-ai/dsh': DSH_VERSION },
     packages: [{ name: 'workdsh-plugin-experts' }],
   }, DSH_VERSION, ['workdsh-plugin-experts']))
   assert.throws(() => verifyProfileRelease({
     harness: DSH_VERSION,
+    runtimeOverrides: { '@deepseek-ai/dsh': DSH_VERSION },
     packages: [{ name: 'workdsh-plugin-experts' }, { name: 'new-plugin' }],
   }, DSH_VERSION, ['workdsh-plugin-experts']), /package set changed/)
 })
@@ -124,7 +160,9 @@ test('Desktop ships the workbench platform with its default features and keeps b
 })
 
 test('Desktop archives close every declared owned runtime dependency and include workbench delivery entry points', () => {
-  const desktop = fileURLToPath(new URL('..', import.meta.url))
+  // PACKAGE_DIRECTORIES are relative to the shared packages workspace, which is
+  // where both carriers build the owned sources from.
+  const desktop = fileURLToPath(new URL('../../../packages', import.meta.url))
   for (const name of RELEASE_PACKAGES) {
     const manifest = JSON.parse(readFileSync(join(desktop, PACKAGE_DIRECTORIES[name], 'package.json'), 'utf8'))
     assert.equal(manifest.name, name)
@@ -239,7 +277,7 @@ test('preserves official executable-expression tags without executing them while
 })
 
 test('verifies the resolved Desktop context plugin settings and rejects duplicates or a changed value', () => {
-  const defaults = readFileSync(new URL('./praxis-default-context.patch.yml', import.meta.url), 'utf8')
+  const defaults = readFileSync(new URL('../../../profiles/shared/praxis-defaults/praxis-default-context.patch.yml', import.meta.url), 'utf8')
   const resolved = defaults.replace('  config:', '  name: dsh-context\n  config:')
   const official = '- id: test\n  disabled: !!js "false"\n'
   assert.doesNotThrow(() => verifyContextComposition(official + resolved, defaults))

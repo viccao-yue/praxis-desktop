@@ -17,6 +17,7 @@ interface DefaultProfile extends PackageReferences {
 
 export function verifyDefaultProfile(manifest: DefaultProfile): void
 export function verifyDefaultComposition(config: string): void
+export function verifyRuntimeOverrides(overrides: Record<string, string> | undefined, expectedDshVersion: string, installedOfficialNames?: readonly string[]): void
 export function verifyProfileRelease(manifest: ReleaseManifest, expectedDshVersion: string, expectedPackages?: readonly string[]): void
 export function verifyPackageDshReferences(manifest: PackageReferences, expectedDshVersion: string): void
 export function verifyReleaseArchives(manifest: { packages?: ReadonlyArray<{ name: string; filename: string; sha256: string }> }, directory: string): void

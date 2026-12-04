@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url));
 const runtime=createRequire(new URL('../../projects/package.json',import.meta.url));
 const {build}=require('esbuild');
 const built=await build({stdin:{contents:"export * from './record-client';export * from './report-document-view';",resolveDir:fileURLToPath(new URL('../src/client/',import.meta.url))},bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'zod',setup(b){b.onResolve({filter:/^zod$/},()=>({path:pathToFileURL(runtime.resolve('zod')).href,external:true}));}}]});

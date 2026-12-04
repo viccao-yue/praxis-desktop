@@ -6,7 +6,7 @@ import {mkdtemp,realpath,rm,mkdir,symlink,rename} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url));
 const runtime=createRequire(new URL('../../projects/package.json',import.meta.url));
 const workspaceRuntime=createRequire(runtime.resolve('@deepseek-ai/dsh-api-workspace-controller'));
 const load=name=>import(pathToFileURL(runtime.resolve(name)).href);

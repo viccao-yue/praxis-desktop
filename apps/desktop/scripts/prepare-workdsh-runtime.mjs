@@ -6,6 +6,10 @@ import { dirname, join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { materializeMissingRootPackages } from './materialize-profile-modules.mjs'
+// The shared instance layout is imported by path, not as a dependency: this is a
+// build script of the Electron carrier, and the carrier's manifest must stay free
+// of runtime workspace packages.
+import { materializeProfile, writeProfileManifest } from '../../../packages/instance/src/index.mjs'
 import { DSH_VERSION, OFFICIAL_PNPM_VERSION } from './runtime-version.mjs'
 import { CATALOG_PACKAGE_INSTALL_SPECS, CATALOG_PACKAGES, catalogDependencies, catalogDependencySpec, ENTERPRISE_PACKAGES, PERSONAL_DEFAULT_EXTRA_BUNDLES, PRODUCT_PACKAGES, RELEASE_PACKAGES } from './workdsh-package-boundary.mjs'
 import { composeProfilePatches, verifyContextComposition, verifyDefaultComposition, verifyDefaultProfile, verifyInstalledDshVersions, verifyOfficialWebPackages, verifyPackageDshReferences, verifyProfileRelease, verifyReleaseArchives } from './verify-profile-release.mjs'
@@ -31,9 +35,14 @@ import { patchWorkspaceSessionResizeAt } from '../../../scripts/praxis/patch-wor
 const architecture = runtimeArchitecture()
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const contextDefaultsFile = 'praxis-default-context.patch.yml'
-const contextDefaults = readFileSync(join(desktopRoot, 'scripts', contextDefaultsFile), 'utf8')
+// The product defaults are shared with the Web shell, which projects the same rows
+// into every member profile; `profiles/` is where composition lives for both.
+const sharedDefaults = resolve(desktopRoot, '..', '..', 'profiles', 'shared', 'praxis-defaults')
+const contextDefaults = readFileSync(join(sharedDefaults, contextDefaultsFile), 'utf8')
+// Memory System defaults travel with the same contract files: the packaged profile
+// ships them, and the Home seeds them once. Web seeds the identical rows.
 const mnemonDefaultsFile = 'praxis-default-mnemon.patch.yml'
-const mnemonDefaults = readFileSync(join(desktopRoot, 'scripts', mnemonDefaultsFile), 'utf8')
+const mnemonDefaults = readFileSync(join(sharedDefaults, mnemonDefaultsFile), 'utf8')
 const output = join(desktopRoot, 'build/workdsh-runtime')
 const profile = join(output, 'profiles/kaiwu')
 const legacyProfile = join(output, 'profiles/workdsh')
@@ -254,12 +263,17 @@ if (!prepared) {
     if (!existsSync(enterpriseManifest)) throw new Error('Desktop release is missing enterprise-plugins/enterprise-plugin-manifest.json')
     const pkg = { name: 'workdsh-desktop-profile', private: true, type: 'module', packageManager: `pnpm@${OFFICIAL_PNPM_VERSION}`, dependencies, optionalDependencies,
       dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', ...PRODUCT_PACKAGES, ...Object.keys(CATALOG_PACKAGES), ...PERSONAL_DEFAULT_EXTRA_BUNDLES, 'workdsh-enterprise-connection'] } } }
-    writeFileSync(join(profile, 'package.json'), JSON.stringify(pkg, null, 2) + '\n')
+    writeProfileManifest(profile, { name: pkg.name, bundles: pkg.dsh.profile.bundles, manifest: pkg })
     // Prefer a flat node_modules for the packaged Profile. Isolated pnpm links
     // break after Windows NSIS copies, producing ERR_MODULE_NOT_FOUND for
     // packages such as js-yaml, cosmokit, resolve.exports, commander and dsh-cmdline.
     writeFileSync(join(profile, '.npmrc'), 'node-linker=hoisted\n')
-    const overrides = Object.entries(manifest.runtimeOverrides ?? {}).map(([name, version]) => `  ${JSON.stringify(name)}: ${JSON.stringify(version)}`).join('\n')
+    // An empty table here used to ship as a bare `overrides:` key, which YAML reads
+    // as null. Fail closed instead: a Profile without its official-version pins is
+    // not a releasable installation.
+    const overrideTable = Object.entries(manifest.runtimeOverrides ?? {})
+    if (overrideTable.length === 0) throw new Error('kaiwu release carries no product-owned runtime overrides; repack the Profile with scripts/pack-workdsh-profile.mjs')
+    const overrides = overrideTable.map(([name, version]) => `  ${JSON.stringify(name)}: ${JSON.stringify(version)}`).join('\n')
     writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'autoInstallPeers: true\nstrictPeerDependencies: false\n' + runtimeArchitectureYaml(architecture) + 'overrides:\n' + overrides + '\n')
     run(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['--yes', `pnpm@${OFFICIAL_PNPM_VERSION}`, '--dir', profile, 'install', '--prod', '--ignore-scripts'], { shell: process.platform === 'win32' })
     // Promote mandatory official peers into this installation's single root
@@ -313,22 +327,34 @@ if (!prepared) {
       .map(name => join(profile, 'node_modules', name, 'cordis.patch.yml')).filter(existsSync)
       .map(path => readFileSync(path, 'utf8').trim())
     // Praxis: Git / Diff start off, and new tasks start in 标准模式.
-    patches.push(readFileSync(join(desktopRoot, 'scripts/praxis-default-sidebar.patch.yml'), 'utf8').trim())
-    patches.push(readFileSync(join(desktopRoot, 'scripts/praxis-default-preset.patch.yml'), 'utf8').trim())
-    writeFileSync(join(profile, 'cordis.yml'), '[]\n')
-    writeFileSync(join(profile, 'cordis.patch.yml'), composeProfilePatches(patches))
-    writeFileSync(join(profile, contextDefaultsFile), contextDefaults)
-    writeFileSync(join(profile, mnemonDefaultsFile), mnemonDefaults)
+    patches.push(readFileSync(join(sharedDefaults, 'praxis-default-sidebar.patch.yml'), 'utf8').trim())
+    patches.push(readFileSync(join(sharedDefaults, 'praxis-default-preset.patch.yml'), 'utf8').trim())
+    // The profile contract files come from the shared instance layout, the same
+    // one the Web shell materializes per member; Desktop only differs in how many
+    // instances it runs, not in how one is written.
+    materializeProfile(profile, {
+      patch: composeProfilePatches(patches),
+      extraFiles: { [contextDefaultsFile]: contextDefaults, [mnemonDefaultsFile]: mnemonDefaults },
+      overwrite: true,
+    })
     verifyInstalled()
     // Root junctions survive NSIS. Packages that exist only as .pnpm siblings do not.
     materializeMissingRootPackages(join(profile, 'node_modules'))
     writeFileSync(markerPath, marker + '\n')
-    rmSync(backup, { recursive: true, force: true })
   } catch (error) {
-    rmSync(output, { recursive: true, force: true })
-    if (existsSync(backup)) renameSync(backup, output)
+    // Keep the original failure. A rollback that cannot finish must report where
+    // the previous runtime is instead of replacing the cause with its own error.
+    try {
+      rmSync(output, { recursive: true, force: true })
+      if (existsSync(backup)) renameSync(backup, output)
+    } catch (rollback) {
+      console.error(`kaiwu runtime rollback failed (${String(rollback)}); the previous runtime is still at ${backup}`)
+    }
     throw error
   }
+  // A leftover that could not be removed is not a build failure: the runtime is complete and marked.
+  try { rmSync(backup, { recursive: true, force: true }) }
+  catch { console.error(`kept the previous runtime at ${backup}; remove it after the next successful start`) }
 }
 // dsh-mineru drag-drop reads sessions.list.current; ship the mainView-compatible lookup.
 {

@@ -8,7 +8,7 @@ import {readdir} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 import {checkWorkbenchStartup} from '../scripts/check-startup.mjs';
-const modules=fileURLToPath(new URL('../../../../apps/web/node_modules',import.meta.url));
+const modules=fileURLToPath(new URL('../../../../node_modules',import.meta.url));
 async function candidate(body,change={}){
  const directory=await mkdtemp(join(tmpdir(),'workdsh-startup-test-'));
  await mkdir(join(directory,'dist'));await symlink(modules,join(directory,'node_modules'),'dir');

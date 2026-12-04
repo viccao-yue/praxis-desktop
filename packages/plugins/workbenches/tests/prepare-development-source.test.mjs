@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-const { build } = createRequire(new URL('../../../../apps/web/package.json', import.meta.url))('esbuild');
+const { build } = createRequire(new URL('../../../../package.json', import.meta.url))('esbuild');
 const built = await build({ entryPoints: [fileURLToPath(new URL('../src/runtime/prepare-development-source.ts', import.meta.url))], bundle: true, platform: 'node', format: 'esm', write: false, alias: { 'workdsh-contracts': fileURLToPath(new URL('../../../contracts/src/index.ts', import.meta.url)) } });
 const { prepareWorkbenchDevelopmentSource: prepare } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 const development = { id: 'dev-1', packageName: 'quality-workbench', workbenchId: 'techflag.quality-analysis', owner: { organizationId: 'personal', ownerPrincipalId: 'user-1' }, target: { hostId: 'host-1' } };

@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';import {realpathSync} from 'node:fs';
 import {mkdtemp,mkdir,writeFile,symlink,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {fileURLToPath,pathToFileURL} from 'node:url';
-const web=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));const runtime=createRequire(realpathSync(fileURLToPath(new URL('../../../../apps/web/node_modules/@deepseek-ai/dsh/package.json',import.meta.url))));
+const web=createRequire(new URL('../../../../package.json',import.meta.url));const runtime=createRequire(realpathSync(fileURLToPath(new URL('../../../../node_modules/@deepseek-ai/dsh/package.json',import.meta.url))));
 const {build}=web('esbuild');const r=await build({entryPoints:[fileURLToPath(new URL('../src/runtime/source-directory.ts',import.meta.url))],bundle:true,platform:'node',format:'esm',write:false});
 const {verifyWorkbenchSourceDirectory}=await import(`data:text/javascript;base64,${Buffer.from(r.outputFiles[0].text).toString('base64')}`);
 const {Context}=await import(pathToFileURL(runtime.resolve('@deepseek-ai/cordis')).href);const {LocalFileSystem}=await import(pathToFileURL(runtime.resolve('@deepseek-ai/dsh-fs-local')).href);

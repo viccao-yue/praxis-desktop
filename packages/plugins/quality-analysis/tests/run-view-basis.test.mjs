@@ -7,7 +7,7 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
-const webRequire=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const webRequire=createRequire(new URL('../../../../package.json',import.meta.url));
 const runtimeRequire=createRequire(new URL('../../projects/package.json',import.meta.url));
 const {build}=webRequire('esbuild');
 const built=await build({stdin:{contents:"export * from '../client/run-view';export * from './analysis-run';export * from './run-service';",resolveDir:fileURLToPath(new URL('../src/runtime/',import.meta.url)),loader:'ts'},bundle:true,platform:'node',format:'esm',write:false,

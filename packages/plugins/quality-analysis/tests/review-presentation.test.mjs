@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {createRequire} from 'node:module';import {fileURLToPath,pathToFileURL} from 'node:url';
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url)),feature=createRequire(new URL('../package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url)),feature=createRequire(new URL('../package.json',import.meta.url));
 const React=feature('react'),layout=createRequire(feature.resolve('@deepseek-ai/dsh-client-ui-layout/client')),renderer=createRequire(layout.resolve('@deepseek-ai/dsh-client-ui-renderer/client'));
 const {renderToStaticMarkup}=renderer('react-dom/server');
 const built=await require('esbuild').build({stdin:{contents:"export * from './review-presentation';export * from './QualityReviewTable';export * from './QualityTrendChart';",resolveDir:fileURLToPath(new URL('../src/client/',import.meta.url)),loader:'tsx'},bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'one-react-owner',setup(b){b.onResolve({filter:/^react(?:\/jsx-runtime)?$/},args=>({path:pathToFileURL(feature.resolve(args.path)).href,external:true}));}}]});

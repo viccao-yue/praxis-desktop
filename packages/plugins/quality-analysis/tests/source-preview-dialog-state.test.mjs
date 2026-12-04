@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url));
 // Exercise the production button and asynchronous lifecycle. Native panel
 // rendering belongs to its official owner and is not certified by this harness.
 const built=await require('esbuild').build({entryPoints:[fileURLToPath(new URL('../src/client/QualitySourcePreview.tsx',import.meta.url))],bundle:true,platform:'node',format:'esm',write:false,jsx:'transform',tsconfigRaw:{compilerOptions:{jsx:'react',jsxFactory:'React.createElement',jsxFragmentFactory:'React.Fragment'}},plugins:[{name:'source-preview-hooks',setup(builder){

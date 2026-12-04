@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {mkdtemp,realpath,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-const web=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const web=createRequire(new URL('../../../../package.json',import.meta.url));
 const built=await web('esbuild').build({entryPoints:[fileURLToPath(new URL('../src/runtime/resume-creation-session.ts',import.meta.url))],bundle:true,platform:'node',format:'esm',write:false});
 const {resumeWorkbenchCreationSession:resume}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 const actor={principalId:'member',organizationId:'personal',resolvedBy:'fixture'};

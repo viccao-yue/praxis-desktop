@@ -1,0 +1,988 @@
+/**
+ * The administration console page.
+ *
+ * This is a *client* of the control plane, and it is served by the front door
+ * rather than composed into anyone's DSH profile. That choice is deliberate: a
+ * member's process is theirs, so anything injected there is at best a convenience
+ * for them. A page only the front door serves is unreachable for a member by
+ * construction — there is no plugin to remove and no button to disable.
+ *
+ * The page carries no authority of its own: every action is one request to
+ * `/admin/*`, and the answer is decided by the caller's role in the roster.
+ */
+
+import { escapeHtml } from './http.mjs'
+
+const STYLE = `
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.6 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:#0f1115;color:#e9edf5}
+header{display:flex;gap:1rem;align-items:baseline;padding:1rem 1.4rem;border-bottom:1px solid #222839;position:sticky;top:0;background:#0f1115f2;backdrop-filter:blur(6px);z-index:2}
+header h1{font-size:1rem;margin:0}
+header .who{color:#93a0b8;font-size:.85rem}
+header .spacer{flex:1}
+nav{display:flex;gap:.4rem;padding:.8rem 1.4rem 0}
+nav button{background:none;border:1px solid transparent;border-bottom:none;border-radius:8px 8px 0 0;padding:.45rem .9rem;color:#93a0b8;cursor:pointer;font:inherit}
+nav button[aria-selected=true]{color:#e9edf5;border-color:#2a3040;background:#151924}
+main{padding:1.2rem 1.4rem 4rem;max-width:64rem}
+section{display:none}
+#capabilityRows{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:.3rem .9rem;margin:.6rem 0}
+.capability{display:flex;gap:.5rem;align-items:center;font-size:.88rem;color:#c7d0e0}
+section[data-active=true]{display:block}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+th,td{text-align:left;padding:.5rem .6rem;border-bottom:1px solid #1d2230;vertical-align:middle}
+th{color:#93a0b8;font-weight:600;font-size:.8rem;text-transform:uppercase;letter-spacing:.04em}
+tr.self td{background:#141a26}
+.pill{display:inline-block;padding:.05rem .5rem;border-radius:999px;font-size:.75rem;border:1px solid #2a3040;color:#93a0b8}
+.pill.owner{color:#ffd479;border-color:#4a3a12;background:#241c07}
+.pill.admin{color:#8fb6ff;border-color:#20304f;background:#0d1626}
+.pill.suspended{color:#ff9b9b;border-color:#4a2020;background:#260d0d}
+.pill.active{color:#8fe0b0;border-color:#1d4a33;background:#0a2018}
+button.act{background:#1b2231;border:1px solid #2a3040;color:#cfd8ea;border-radius:7px;padding:.25rem .6rem;font:inherit;font-size:.82rem;cursor:pointer;margin:0 .3rem .3rem 0}
+button.act:hover{border-color:#3c73e0}
+button.act.primary{background:#2f6fed;border-color:#2f6fed;color:#fff}
+button.act.danger{color:#ffb4b4;border-color:#4a2020}
+button.act:disabled{opacity:.4;cursor:not-allowed}
+form.inline{display:flex;gap:.5rem;flex-wrap:wrap;align-items:flex-end;margin:1rem 0 1.6rem;padding:1rem;border:1px solid #222839;border-radius:12px;background:#121722}
+label{display:flex;flex-direction:column;gap:.25rem;font-size:.8rem;color:#93a0b8}
+input,select{background:#0f1115;border:1px solid #2a3040;color:#e9edf5;border-radius:8px;padding:.42rem .55rem;font:inherit;min-width:9rem}
+h2{font-size:.95rem;margin:1.6rem 0 .2rem}
+p.hint{color:#7d8798;font-size:.82rem;margin:.2rem 0 .8rem}
+#error{margin:0 0 1rem;color:#ff8a8a;font-size:.85rem;min-height:1.2rem;white-space:pre-wrap}
+#toast{position:fixed;right:1.2rem;bottom:1.2rem;background:#16281c;border:1px solid #1d4a33;color:#a9f0c4;padding:.6rem .9rem;border-radius:10px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast[data-show=true]{opacity:1}
+.card{border:1px solid #222839;border-radius:12px;padding:.9rem 1rem;margin:.7rem 0;background:#121722}
+.card h3{margin:0 0 .2rem;font-size:.92rem}
+.card dl{display:grid;grid-template-columns:auto 1fr;gap:.15rem .8rem;margin:.5rem 0 0;font-size:.83rem}
+.card dt{color:#7d8798}
+.card dd{margin:0;word-break:break-all}
+.card .row{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.7rem}
+dialog.otp{border:1px solid #2a3040;border-radius:14px;background:#151924;color:#e9edf5;padding:1.2rem 1.3rem;min-width:min(88vw,22rem);max-width:32rem}
+dialog.otp::backdrop{background:#0009}
+.otp-title{margin:0 0 .6rem;font-weight:600}
+.otp-line{margin:.2rem 0;font-size:.85rem;color:#93a0b8}
+code.otp-code{display:block;margin:.7rem 0;padding:.6rem .8rem;border:1px solid #2a3040;border-radius:9px;background:#0f1115;font:600 1.05rem/1.4 ui-monospace,Consolas,monospace;letter-spacing:.06em;user-select:all}
+/* Route mode: two seat-shaped buttons, one form underneath. */
+.segmented{display:inline-flex;gap:.2rem;padding:.2rem;margin:.4rem 0 .2rem;border:1px solid #222839;border-radius:10px;background:#0f1115}
+button.seg{background:transparent;border:0;color:#93a0b8;padding:.35rem .85rem;border-radius:8px;font:inherit;font-size:.82rem;cursor:pointer}
+button.seg[aria-pressed=true]{background:#1b2231;color:#e9edf5;box-shadow:inset 0 0 0 1px #2a3040}
+button.seg:disabled{opacity:.45;cursor:not-allowed}
+form[data-mode=preset] [data-mode-only=custom],form[data-mode=custom] [data-mode-only=preset]{display:none}
+span.readonly{display:inline-block;padding:.42rem .55rem;border:1px dashed #2a3040;border-radius:8px;color:#93a0b8;font-size:.82rem;min-width:9rem}
+.modelRows{display:flex;flex-direction:column;gap:.35rem;flex-basis:100%}
+.modelRow{display:flex;gap:.35rem;align-items:center}
+.modelRow input{min-width:14rem}
+#baseUrlInput{min-width:22rem}
+#secretInput{min-width:18rem}
+.modelRow button.act{margin:0}
+.chip{display:inline-block;margin-left:.45rem;padding:.05rem .45rem;border-radius:999px;border:1px solid #2a3040;color:#93a0b8;font-size:.72rem;vertical-align:middle}
+.chip.override{color:#ffd479;border-color:#4a3d1d}
+/* The error belongs beside the button that produced it, not at the top of the page. */
+p.formError{flex-basis:100%;margin:.2rem 0 0;color:#ff8a8a;font-size:.85rem;white-space:pre-wrap}
+p.formError:empty{display:none}
+input.invalid{outline:1px solid #8a3a3a;outline-offset:1px}
+span.keyState{margin-left:.4rem;color:#7d8798;font-size:.75rem}
+`
+
+const SCRIPT = String.raw`
+const ROLE_RANK = { member: 1, admin: 2, owner: 3 }
+const state = { self: null, owner: null, members: [], models: { providers: [], defaultModel: null }, catalog: { generatedFrom: null, providers: {} } }
+
+const byId = id => document.getElementById(id)
+const errorBox = byId('error')
+
+async function api(path, init) {
+  const options = Object.assign({ credentials: 'same-origin' }, init)
+  options.headers = Object.assign({ 'content-type': 'application/json' }, init && init.headers)
+  const response = await fetch(path, options)
+  let body = {}
+  try { body = await response.json() } catch { body = {} }
+  if (!response.ok) {
+    const code = body.error || 'failed'
+    const detail = body.message ? '：' + body.message : ''
+    throw new Error(code + detail)
+  }
+  return body
+}
+
+let toastTimer
+function toast(text) {
+  const node = byId('toast')
+  node.textContent = text
+  node.dataset.show = 'true'
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { node.dataset.show = 'false' }, 2400)
+}
+
+function el(tag, attrs) {
+  const node = document.createElement(tag)
+  const extra = Array.prototype.slice.call(arguments, 2)
+  const attributes = attrs || {}
+  Object.keys(attributes).forEach(function (key) {
+    const value = attributes[key]
+    if (value === undefined || value === null) return
+    if (key === 'onClick') node.addEventListener('click', value)
+    else if (key === 'className') node.className = value
+    else node.setAttribute(key, String(value))
+  })
+  // A child list is flattened: passing an array must append its nodes, never
+  // stringify it. That is how a button ends up rendered as [object
+  // HTMLButtonElement] in a table cell.
+  const children = []
+  extra.forEach(function (child) { children.push.apply(children, Array.isArray(child) ? child : [child]) })
+  children.forEach(function (child) {
+    if (child === undefined || child === null) return
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)))
+  })
+  return node
+}
+
+const pill = (text, kind) => el('span', { className: 'pill ' + kind }, text)
+
+function canManage(target) {
+  if (!state.self || target.id === state.self.id) return false
+  if (target.role === 'owner') return false
+  return ROLE_RANK[state.self.role] > ROLE_RANK[target.role]
+}
+
+function memberButtons(member) {
+  const buttons = []
+  if (!canManage(member)) return buttons
+  const base = '/admin/members/' + encodeURIComponent(member.id)
+  const send = (path, method, body, message) => act(function () {
+    return api(path, { method: method, body: JSON.stringify(body) })
+  }, message)
+  if (member.state === 'active') {
+    const flipped = member.role === 'admin' ? 'member' : 'admin'
+    buttons.push(el('button', {
+      className: 'act',
+      onClick: () => send(base, 'PATCH', { role: flipped }, '角色已更新'),
+    }, flipped === 'admin' ? '升为 admin' : '降为 member'))
+  }
+  const nextState = member.state === 'active' ? 'suspended' : 'active'
+  buttons.push(el('button', {
+    className: 'act',
+    onClick: () => send(base, 'PATCH', { state: nextState }, nextState === 'suspended' ? '已停用（Host 已停止）' : '已启用'),
+  }, nextState === 'suspended' ? '停用' : '启用'))
+  buttons.push(el('button', { className: 'act', onClick: () => reissuePassword(member) }, '重签口令'))
+  if (member.state !== 'active') {
+    buttons.push(el('button', {
+      className: 'act danger',
+      onClick: () => removeMember(member),
+    }, '删除'))
+  }
+  return buttons
+}
+
+/** The account cell: the name is the identity, and a pending one says so. */
+function memberCell(member) {
+  const children = [el('strong', {}, member.id)]
+  if (member.pendingActivation) {
+    children.push(el('div', { style: 'color:#ffd479;font-size:.8rem' },
+      '待激活 · 口令至 ' + (member.otpExpiresAt ? new Date(member.otpExpiresAt).toLocaleString('zh-CN') : '未知')))
+  }
+  return el('td', {}, children)
+}
+
+function renderMembers() {
+  const rows = byId('memberRows')
+  rows.replaceChildren()
+  state.members.forEach(function (member) {
+    const isSelf = Boolean(state.self && state.self.id === member.id)
+    const when = member.createdAt ? new Date(member.createdAt).toLocaleString('zh-CN') : '—'
+    rows.append(el('tr', { className: isSelf ? 'self' : '' },
+      memberCell(member),
+      el('td', {}, pill(member.role, member.role)),
+      el('td', {}, pill(member.state, member.state)),
+      el('td', { style: 'color:#7d8798;font-size:.8rem' }, when),
+      el('td', {}, memberButtons(member))))
+  })
+
+  const select = byId('transferTarget')
+  const targets = state.members.filter(member => !state.self || member.id !== state.self.id)
+  const activeTargets = targets.filter(member => member.state === 'active' && !member.pendingActivation)
+  select.replaceChildren.apply(select, activeTargets.map(function (member) {
+    return el('option', { value: member.id }, member.id)
+  }))
+  const submit = byId('transferOwner').querySelector('button')
+  submit.disabled = !(state.self && state.self.role === 'owner') || activeTargets.length === 0
+}
+
+function providerMap() {
+  const map = {}
+  state.models.providers.forEach(function (provider) {
+    const entry = { apiKeyEnv: provider.credentialRef }
+    if (provider.displayName && provider.displayName !== provider.route) entry.displayName = provider.displayName
+    if (provider.api) entry.api = provider.api
+    if (provider.baseURL) entry.baseURL = provider.baseURL
+    if (provider.models) entry.models = provider.models
+    map[provider.route] = entry
+  })
+  return map
+}
+
+/** The built-in catalog, as the server validated it; the console only renders it. */
+const catalogEntry = route => (state.catalog && state.catalog.providers ? state.catalog.providers[route] : undefined)
+const catalogRoutes = () => Object.keys((state.catalog && state.catalog.providers) || {}).sort()
+
+/** A route's credential reference: the same derivation the server uses. */
+const credentialRefFor = route => 'LLM_' + String(route).toUpperCase().replace(/[^A-Z0-9]+/g, '_') + '_API_KEY'
+
+/** How this route came to exist: built in, built in with overrides, or hand declared. */
+function routeChip(provider) {
+  if (provider.catalog === null) return el('span', { className: 'chip' }, '自定义')
+  if (provider.api || provider.baseURL || provider.models) return el('span', { className: 'chip override' }, '覆写内置')
+  return el('span', { className: 'chip' }, '预设')
+}
+
+function apiText(provider) {
+  if (provider.api) return provider.api
+  const apis = provider.catalog ? provider.catalog.apis : []
+  return apis.length > 0 ? '跟随目录：' + apis.join(' / ') : '跟随目录'
+}
+
+function baseText(provider) {
+  if (provider.baseURL) return provider.baseURL
+  const urls = provider.catalog ? provider.catalog.baseURLs : []
+  if (urls.length === 0) return '目录没给默认 endpoint'
+  if (urls.length === 1) return '目录默认：' + urls[0]
+  return '按模型不同：' + urls[0] + ' 等 ' + urls.length + ' 个'
+}
+
+function modelsText(provider) {
+  if (provider.models) return provider.models.length > 0 ? provider.models.map(model => model.id).join('、') : '（空）'
+  const count = provider.catalog ? provider.catalog.modelCount : 0
+  return count > 0 ? '目录全部 ' + count + ' 个' : '（该提供商没有模型）'
+}
+
+function providerCard(provider) {
+  const row = el('div', { className: 'row' })
+  const keyed = provider.credentialSet
+  row.append(el('button', { className: 'act', onClick: () => loadRoute(provider.route) }, '编辑'))
+  row.append(el('button', { className: 'act primary', onClick: () => setKey(provider) }, keyed ? '轮换密钥' : '设置密钥'))
+  if (keyed) {
+    row.append(el('button', {
+      className: 'act danger',
+      onClick: () => act(function () {
+        return api('/admin/models/credential?route=' + encodeURIComponent(provider.route), { method: 'DELETE' })
+      }, '密钥已清除'),
+    }, '清除密钥'))
+  }
+  row.append(el('button', { className: 'act', onClick: () => removeProvider(provider) }, '移除提供商'))
+
+  const facts = el('dl', {},
+    el('dt', {}, '提供商'), el('dd', {}, provider.route),
+    el('dt', {}, 'API 类型'), el('dd', {}, apiText(provider)),
+    el('dt', {}, 'baseURL'), el('dd', {}, baseText(provider)),
+    el('dt', {}, '模型'), el('dd', {}, modelsText(provider)),
+    el('dt', {}, '密钥引用'), el('dd', {}, provider.credentialRef),
+    el('dt', {}, '密钥'), el('dd', {}, pill(keyed ? '已配置' : '未配置', keyed ? 'active' : 'suspended')))
+
+  return el('div', { className: 'card' }, el('h3', {}, provider.displayName, routeChip(provider)), facts, row)
+}
+
+function renderModels() {
+  const host = byId('modelCards')
+  host.replaceChildren()
+  if (state.models.providers.length === 0) {
+    host.append(el('p', { className: 'hint' }, '还没有配置任何模型。成员登录后看不到可用模型，也就无法发起会话。'))
+  }
+  state.models.providers.forEach(provider => host.append(providerCard(provider)))
+
+  const select = byId('defaultProvider')
+  const previous = select.value
+  select.replaceChildren.apply(select, state.models.providers.map(function (provider) {
+    return el('option', { value: provider.route }, provider.displayName + '（' + provider.route + '）')
+  }))
+  if (state.models.providers.some(provider => provider.route === previous)) select.value = previous
+
+  const modelsOf = route => {
+    const found = state.models.providers.find(provider => provider.route === route)
+    return found && found.models ? found.models.map(model => model.id) : []
+  }
+  byId('defaultModel').value = (state.models.defaultModel && state.models.defaultModel.model) || modelsOf(select.value)[0] || ''
+  select.onchange = () => {
+    byId('defaultModel').value = modelsOf(select.value)[0] || ''
+  }
+  fillPresetOptions()
+  syncForm()
+}
+
+// ---- the provider form: one form, two modes, one explicit edit state -------
+
+let formMode = 'preset'
+/**
+ * The provider being edited, or null when the form adds a new one.
+ *
+ * This is state, not something re-derived from the model list on every render: the
+ * form used to infer "editing" from whether the current id existed, so any refresh
+ * that happened to look at a different id silently turned 保存修改 back into 添加.
+ * While it is set, the id is the identity of what is being edited and cannot change.
+ */
+let editing = null
+
+function setMode(mode) {
+  if (editing !== null) return
+  formMode = mode
+  byId('addProvider').dataset.mode = mode
+  document.querySelectorAll('#routeMode button.seg').forEach(function (button) {
+    button.setAttribute('aria-pressed', String(button.dataset.mode === mode))
+  })
+  syncForm()
+}
+
+/** The provider id the form currently points at. */
+function formRoute() {
+  if (editing !== null) return editing
+  return formMode === 'preset' ? byId('presetRoute').value : byId('routeInput').value.trim()
+}
+
+function fillPresetOptions() {
+  const select = byId('presetRoute')
+  const previous = select.value
+  const routes = catalogRoutes()
+  select.replaceChildren.apply(select, routes.map(function (route) {
+    const entry = catalogEntry(route)
+    return el('option', { value: route }, route + '（' + entry.modelCount + ' 个模型）')
+  }))
+  if (routes.indexOf(previous) >= 0) select.value = previous
+  else if (routes.length > 0) select.value = routes.indexOf('deepseek') >= 0 ? 'deepseek' : routes[0]
+}
+
+/** Put a message under the submit button, and point at the field it is about. */
+function showFormError(message, fieldId) {
+  byId('formError').textContent = message
+  document.querySelectorAll('#addProvider .invalid').forEach(node => node.classList.remove('invalid'))
+  if (fieldId !== undefined) byId(fieldId).classList.add('invalid')
+  byId('formError').scrollIntoView({ block: 'nearest' })
+  if (fieldId !== undefined) byId(fieldId).focus()
+}
+
+function clearFormError() {
+  byId('formError').textContent = ''
+  document.querySelectorAll('#addProvider .invalid').forEach(node => node.classList.remove('invalid'))
+}
+
+/** Leave edit mode and empty the form — used by 取消编辑 and after a successful save. */
+function resetForm() {
+  editing = null
+  byId('baseUrlInput').value = ''
+  byId('secretInput').value = ''
+  byId('modelRows').replaceChildren()
+  clearFormError()
+  syncForm()
+}
+
+/** Keep the read-only fields and the placeholders honest for this mode and provider. */
+function syncForm() {
+  if (byId('addProvider') === null) return
+  const route = formRoute()
+  const existing = route === '' ? undefined : state.models.providers.find(provider => provider.route === route)
+  const entry = catalogEntry(route)
+  const base = byId('baseUrlInput')
+  const secret = byId('secretInput')
+  const isEdit = editing !== null
+
+  if (formMode === 'preset') {
+    const apis = entry ? entry.apis : []
+    byId('presetApi').textContent = apis.length > 0 ? '跟随目录：' + apis.join(' / ') : '跟随目录'
+    const urls = entry ? entry.baseURLs : []
+    base.placeholder = urls.length === 0
+      ? '留空 = 由账号/目录决定'
+      : urls.length === 1
+        ? '留空 = ' + urls[0]
+        : '留空 = ' + urls[0] + '（按模型不同，共 ' + urls.length + ' 个）'
+    byId('routeHint').textContent = entry
+      ? '协议与模型由内置目录决定；0 个模型 = 用目录里的全部 ' + entry.modelCount + ' 个。'
+      : '内置目录里没有这个提供商。'
+  } else {
+    base.placeholder = '必填：https://…'
+    byId('routeHint').textContent = entry === undefined
+      ? '自定义提供商：协议必须四选一、baseURL 必填——内置目录里没有它，没有默认值可依靠。'
+      : '这个 ID 与内置提供商重名：保存后即为「覆写内置提供商」，你填的协议与 endpoint 生效，没填的仍来自目录。'
+  }
+
+  const keyed = existing !== undefined && existing.credentialSet === true
+  // A key is only ever required for a provider that does not exist yet.
+  secret.placeholder = isEdit || keyed ? '留空 = 保持现有密钥不变' : '必填：写入组织凭据库，不回显'
+  byId('keyState').textContent = existing === undefined
+    ? ''
+    : keyed ? '已配置' : '未配置（可留空先保存，之后在卡片上补）'
+  byId('saveRoute').textContent = isEdit ? '保存修改' : '添加提供商'
+  byId('cancelEdit').hidden = !isEdit
+  byId('formTitle').textContent = isEdit ? '正在编辑提供商：' + editing : '添加 / 更新提供商'
+  // The id is the key of the policy document: changing it mid-edit would silently
+  // create a second provider instead of updating this one.
+  byId('presetRoute').disabled = isEdit
+  byId('routeInput').disabled = isEdit
+  document.querySelectorAll('#routeMode button.seg').forEach(function (button) {
+    button.disabled = isEdit
+  })
+}
+
+function addModelRow(id) {
+  const row = el('div', { className: 'modelRow' })
+  const input = el('input', { placeholder: '模型 id，如 deepseek-flash', autocapitalize: 'none', spellcheck: 'false' })
+  input.value = id || ''
+  row.append(input, el('button', { className: 'act danger', type: 'button', onClick: () => row.remove() }, '移除'))
+  byId('modelRows').append(row)
+  if (!id) input.focus()
+}
+
+function collectModels() {
+  const ids = []
+  byId('modelRows').querySelectorAll('input').forEach(function (input) {
+    const id = input.value.trim()
+    if (id && ids.indexOf(id) < 0) ids.push(id)
+  })
+  return ids
+}
+
+/** Load an existing provider into the form, and stay in edit mode until it is saved. */
+function loadRoute(route) {
+  const provider = state.models.providers.find(candidate => candidate.route === route)
+  if (provider === undefined) return
+  editing = route
+  formMode = provider.catalog !== null ? 'preset' : 'custom'
+  byId('addProvider').dataset.mode = formMode
+  clearFormError()
+  if (formMode === 'preset') byId('presetRoute').value = route
+  else byId('routeInput').value = route
+  byId('baseUrlInput').value = provider.baseURL || ''
+  byId('secretInput').value = ''
+  byId('modelRows').replaceChildren()
+  ;(provider.models || []).forEach(model => addModelRow(model.id))
+  syncForm()
+  byId('addProvider').scrollIntoView({ block: 'center' })
+}
+
+function renderAudit(entries) {
+  const rows = byId('auditRows')
+  rows.replaceChildren()
+  entries.forEach(function (entry) {
+    if (entry.unreadable) return
+    const ignore = ['at', 'actor', 'action', 'target']
+    const detail = Object.keys(entry)
+      .filter(key => ignore.indexOf(key) < 0)
+      .map(key => key + '=' + JSON.stringify(entry[key]))
+      .join(' ')
+    const when = entry.at ? new Date(entry.at).toLocaleString('zh-CN') : '—'
+    rows.append(el('tr', {},
+      el('td', { style: 'color:#7d8798;font-size:.8rem' }, when),
+      el('td', {}, entry.actor || '—'),
+      el('td', {}, entry.action || '—'),
+      el('td', { style: 'color:#7d8798;font-size:.8rem' }, (entry.target || '') + (detail ? ' · ' + detail : ''))))
+  })
+}
+
+function renderCapabilities() {
+  const capabilities = state.capabilities
+  const running = capabilities.effective.bundles
+  byId('capabilitySummary').textContent = '运行中 ' + running.length + ' 个插件包 · DSH ' + capabilities.effective.dshVersion
+    + (capabilities.drift.length > 0 ? ' · 与创建时记录不一致：' + capabilities.drift.join('、') : ' · 与创建时记录一致')
+  const host = byId('capabilityRows')
+  host.replaceChildren()
+  const off = capabilities.switchable.filter(name => running.indexOf(name) < 0)
+  if (capabilities.switchable.length === 0) {
+    host.append(el('p', { className: 'hint' }, '这套部署没有可关闭的社区插件。'))
+    return
+  }
+  capabilities.switchable.forEach(function (name) {
+    const box = el('input', { type: 'checkbox' })
+    box.checked = running.indexOf(name) >= 0
+    box.onchange = function () { return toggleBundle(name, box.checked) }
+    host.append(el('label', { className: 'capability' }, box, el('span', {}, name)))
+  })
+  if (off.length > 0) host.append(el('p', { className: 'hint' }, '已关闭：' + off.join('、')))
+}
+
+async function toggleBundle(name, enabled) {
+  const disabled = state.capabilities.switchable.filter(function (candidate) {
+    return candidate === name ? !enabled : state.capabilities.effective.bundles.indexOf(candidate) < 0
+  })
+  await act(function () {
+    return api('/admin/capabilities', { method: 'PUT', body: JSON.stringify({ disabledBundles: disabled }) })
+  }, enabled ? '已启用 ' + name : '已关闭 ' + name + '，成员 Host 将重启')
+}
+
+async function refresh() {
+  const results = await Promise.all([
+    api('/admin/self'), api('/admin/members'), api('/admin/models'),
+    api('/admin/capabilities'), api('/admin/plugins'), api('/admin/model-catalog'),
+  ])
+  const self = results[0]
+  const members = results[1]
+  const models = results[2]
+  state.self = self.member
+  state.owner = members.owner
+  state.members = members.members
+  state.models = models
+  state.capabilities = results[3]
+  state.plugins = results[4]
+  state.catalog = results[5]
+  const rolePill = byId('rolePill')
+  rolePill.textContent = self.member.role
+  rolePill.className = 'pill ' + self.member.role
+  renderMembers()
+  renderModels()
+  renderCapabilities()
+  renderPlugins()
+  renderAudit((await api('/admin/audit?limit=50')).entries)
+}
+
+/**
+ * The plugin ops page: what boots, what each member mounted, and the history a
+ * rollback can use. Read-only apart from the three recovery actions.
+ */
+function renderPlugins() {
+  const plugins = state.plugins
+  byId('pluginDigest').textContent = '组合摘要 ' + plugins.digest
+    + ' · 启动 ' + plugins.bundles.length + ' 个包'
+    + (plugins.installed.length > 0 ? ' · 额外安装 ' + plugins.installed.join('、') : ' · 没有额外安装的包')
+    + (plugins.latestSnapshot ? ' · 最近快照 ' + plugins.latestSnapshot.id : ' · 还没有快照')
+
+  const breaker = byId('pluginBreaker')
+  breaker.replaceChildren()
+  if (plugins.breaker) {
+    breaker.append(el('p', { className: 'hint', style: 'color:#ff8a8a' },
+      '熔断记录：组合 ' + plugins.breaker.digest + ' 启动失败（' + plugins.breaker.member + '），已自动回滚到 '
+      + plugins.breaker.restoredFrom + '。原因：' + plugins.breaker.reason))
+  }
+
+  const memberRows = byId('pluginMemberRows')
+  memberRows.replaceChildren()
+  plugins.members.forEach(function (row) {
+    const skipped = row.skipped || []
+    memberRows.append(el('tr', {},
+      el('td', {}, row.member),
+      el('td', {}, row.booted ? '已启动' : '未启动'),
+      el('td', {}, row.booted ? String(row.mounted) : '—'),
+      el('td', { style: 'color:' + (skipped.length > 0 ? '#ff8a8a' : '#7d8798') },
+        skipped.length > 0
+          ? skipped.map(entry => entry.packageName + ': ' + entry.reason).join('; ')
+          : row.booted ? '无' : '还没有启动过')))
+  })
+
+  const snapshotRows = byId('pluginSnapshotRows')
+  snapshotRows.replaceChildren()
+  if (plugins.snapshots.length === 0) {
+    snapshotRows.append(el('tr', {}, el('td', { colspan: '4', className: 'hint' }, '还没有快照：任何成员 Host 成功启动后会自动留一份，也可以现在手动保存。')))
+  }
+  plugins.snapshots.forEach(function (entry) {
+    snapshotRows.append(el('tr', {},
+      el('td', {}, entry.id),
+      el('td', {}, entry.reason || ''),
+      el('td', {}, entry.actor || ''),
+      el('td', {}, el('button', { className: 'act', type: 'button', onclick: function () { return rollbackToSnapshot(entry.id) } }, '回滚到这一份'))))
+  })
+}
+
+async function rollbackToSnapshot(id) {
+  if (!window.confirm('把全组织组合回滚到 ' + id + '？所有成员 Host 会被替换。')) return
+  await act(function () {
+    return api('/admin/plugins/rollback', { method: 'POST', body: JSON.stringify({ id: id }) })
+  }, '已回滚到 ' + id)
+}
+
+async function act(operation, message) {
+  errorBox.textContent = ''
+  try {
+    await operation()
+    if (message) toast(message)
+    await refresh()
+  } catch (error) {
+    errorBox.textContent = error && error.message ? error.message : String(error)
+  }
+}
+
+/**
+ * Show a one-time password, once.
+ *
+ * This is the only moment it exists in plaintext: the roster keeps a hash, the
+ * console never asks for it back, and closing this dialog is the end of it. That
+ * is why closing asks first, and why the text is selectable in one click.
+ */
+function showOtp(payload) {
+  const dialog = document.createElement('dialog')
+  dialog.className = 'otp'
+  const title = document.createElement('p')
+  title.className = 'otp-title'
+  title.textContent = '一次性口令（只显示这一次）'
+  const account = document.createElement('p')
+  account.className = 'otp-line'
+  account.textContent = '账号：' + payload.member
+  const code = document.createElement('code')
+  code.className = 'otp-code'
+  code.textContent = payload.oneTimePassword
+  const expiry = document.createElement('p')
+  expiry.className = 'otp-line'
+  expiry.textContent = '有效期至 ' + (payload.expiresAt ? new Date(payload.expiresAt).toLocaleString('zh-CN') : '未知')
+  const hint = document.createElement('p')
+  hint.className = 'hint'
+  hint.textContent = '当面或经可靠渠道转达给本人：对方用它登录后必须先设定自己的密码，设定成功时这枚口令立即作废。'
+  const actions = el('div', { className: 'row' })
+  actions.append(
+    el('button', { className: 'act primary', type: 'button', onClick: () => copyOtp(payload) }, '复制口令'),
+    el('button', { className: 'act', type: 'button', onClick: () => dialog.close() }, '我已转达'),
+  )
+  dialog.append(title, account, code, expiry, hint, actions)
+  document.body.append(dialog)
+  dialog.addEventListener('close', () => dialog.remove())
+  dialog.addEventListener('cancel', function (event) {
+    event.preventDefault()
+    if (window.confirm('关掉之后这枚口令就再也看不到了。确定？')) dialog.close()
+  })
+  dialog.showModal()
+}
+
+function copyOtp(payload) {
+  const text = payload.member + ' 的一次性口令：' + payload.oneTimePassword + '（有效期至 ' + payload.expiresAt + '）'
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => toast('口令已复制'), () => toast('复制失败，请手动选取'))
+  } else {
+    toast('请手动选取上面的口令')
+  }
+}
+
+async function reissuePassword(member) {
+  if (!window.confirm('为 ' + member.id + ' 重新签发一次性口令？旧密码和该成员的全部会话会立即失效。')) return
+  errorBox.textContent = ''
+  try {
+    const result = await api('/admin/members/' + encodeURIComponent(member.id) + '/otp', { method: 'POST' })
+    await refresh()
+    showOtp({ member: member.id, oneTimePassword: result.oneTimePassword, expiresAt: result.expiresAt })
+  } catch (error) {
+    errorBox.textContent = error && error.message ? error.message : String(error)
+  }
+}
+
+async function removeMember(member) {
+  if (!window.confirm('删除成员 ' + member.id + '？其 home 目录默认保留。')) return
+  await act(function () {
+    return api('/admin/members/' + encodeURIComponent(member.id), { method: 'DELETE' })
+  }, '已删除')
+}
+
+async function setKey(provider) {
+  const secret = window.prompt('输入 ' + provider.route + ' 的 API Key（写入组织凭据库，不会回显）')
+  if (secret === null || secret === '') return
+  await act(function () {
+    return api('/admin/models/credential', { method: 'PUT', body: JSON.stringify({ route: provider.route, secret: secret }) })
+  }, '密钥已保存')
+}
+
+async function removeProvider(provider) {
+  const providers = providerMap()
+  delete providers[provider.route]
+  const current = state.models.defaultModel
+  const nextDefault = current && current.provider === provider.route ? null : current
+  // Removing the provider the form is editing would leave it editing something that
+  // no longer exists; drop back to the add form in that case.
+  if (editing === provider.route) resetForm()
+  await act(function () {
+    return api('/admin/models', { method: 'PUT', body: JSON.stringify({ providers: providers, defaultModel: nextDefault }) })
+  }, '提供商已移除')
+}
+
+const TABS = document.querySelectorAll('nav button')
+TABS.forEach(function (button) {
+  button.addEventListener('click', function () {
+    TABS.forEach(other => other.setAttribute('aria-selected', String(other === button)))
+    document.querySelectorAll('section').forEach(function (section) {
+      section.dataset.active = String(section.dataset.tab === button.dataset.tab)
+    })
+  })
+})
+
+byId('createMember').addEventListener('submit', function (event) {
+  event.preventDefault()
+  // Capture the element: currentTarget is only valid during dispatch, and this
+  // handler awaits before it resets.
+  const formElement = event.currentTarget
+  const form = new FormData(formElement)
+  const payload = { id: form.get('id'), role: form.get('role') }
+  errorBox.textContent = ''
+  api('/admin/members', { method: 'POST', body: JSON.stringify(payload) })
+    .then(function (created) {
+      formElement.reset()
+      showOtp({ member: created.member.id, oneTimePassword: created.oneTimePassword, expiresAt: created.expiresAt })
+      return refresh()
+    })
+    .catch(function (error) { errorBox.textContent = error && error.message ? error.message : String(error) })
+})
+
+byId('transferOwner').addEventListener('submit', function (event) {
+  event.preventDefault()
+  const form = new FormData(event.currentTarget)
+  const target = form.get('memberId')
+  if (!window.confirm('把所有权转让给 ' + target + '？你会降为 admin。')) return
+  act(function () {
+    return api('/admin/ownership', { method: 'POST', body: JSON.stringify({ memberId: target }) })
+  }, '所有权已转让')
+})
+
+byId('routeMode').addEventListener('click', function (event) {
+  const button = event.target.closest('button.seg')
+  if (button !== null) setMode(button.dataset.mode)
+})
+byId('presetRoute').addEventListener('change', syncForm)
+byId('routeInput').addEventListener('input', syncForm)
+byId('addModel').addEventListener('click', function () { addModelRow('') })
+byId('cancelEdit').addEventListener('click', function () { resetForm() })
+
+/**
+ * Save one provider, and its key in the same gesture.
+ *
+ * Two requests because the credential store is not part of the policy document, and
+ * the spec keeps it that way (a rotation must not need a host restart). If the key
+ * write fails, the provider is already saved: say so instead of pretending nothing
+ * happened, and let the card's own button retry it.
+ */
+byId('addProvider').addEventListener('submit', async function (event) {
+  event.preventDefault()
+  clearFormError()
+  const isEdit = editing !== null
+  const route = formRoute()
+  if (!route) {
+    showFormError(formMode === 'preset' ? '请选择一个内置提供商' : '提供商 ID 不能为空', formMode === 'preset' ? 'presetRoute' : 'routeInput')
+    return
+  }
+  const baseURL = byId('baseUrlInput').value.trim()
+  if (formMode === 'custom' && !baseURL) {
+    showFormError('自定义提供商必须填写 baseURL', 'baseUrlInput')
+    return
+  }
+  const secret = byId('secretInput').value
+  const existing = state.models.providers.find(provider => provider.route === route)
+  // Editing never demands the key again: empty means "keep whatever is stored".
+  if (!isEdit && secret === '') {
+    showFormError('新增提供商必须填写 API Key', 'secretInput')
+    return
+  }
+
+  const providers = providerMap()
+  const entry = Object.assign({}, providers[route] || { apiKeyEnv: credentialRefFor(route) })
+  if (formMode === 'preset') {
+    // The catalog decides the protocol; overriding it is custom mode's job.
+    delete entry.api
+    if (baseURL) entry.baseURL = baseURL
+    else delete entry.baseURL
+  } else {
+    entry.api = byId('apiSelect').value
+    entry.baseURL = baseURL
+  }
+  const models = collectModels()
+  if (models.length > 0) entry.models = models.map(id => ({ id }))
+  else delete entry.models
+  providers[route] = entry
+  byId('saveRoute').disabled = true
+  try {
+    await api('/admin/models', {
+      method: 'PUT',
+      body: JSON.stringify({ providers: providers, defaultModel: state.models.defaultModel }),
+    })
+    if (secret !== '') {
+      try {
+        await api('/admin/models/credential', { method: 'PUT', body: JSON.stringify({ route: route, secret: secret }) })
+      } catch (error) {
+        // The provider is saved; only the key did not land. Keep the edit state so
+        // the admin can simply press 保存修改 again after the cause is fixed.
+        showFormError('提供商已保存，但密钥写入失败：' + (error && error.message ? error.message : String(error)), 'secretInput')
+        await refresh()
+        return
+      }
+    }
+    const saved = route
+    const keptKey = secret === ''
+    resetForm()
+    await refresh()
+    toast(keptKey ? '提供商 ' + saved + ' 已保存（密钥未改动），成员 Host 正在轮换' : '提供商 ' + saved + ' 与密钥已保存，成员 Host 正在轮换')
+  } catch (error) {
+    showFormError(error && error.message ? error.message : String(error))
+  } finally {
+    byId('saveRoute').disabled = false
+  }
+})
+
+byId('setDefault').addEventListener('submit', function (event) {
+  event.preventDefault()
+  const form = new FormData(event.currentTarget)
+  // Re-read the policy first: this PUT replaces the whole document, and sending the
+  // provider map from whatever this tab last rendered would silently undo a route
+  // saved a moment ago (for example the baseURL typed into the form above).
+  void (async function () {
+    try {
+      const current = await api('/admin/models')
+      state.models = current
+      await act(function () {
+        return api('/admin/models', {
+          method: 'PUT',
+          body: JSON.stringify({
+            providers: providerMap(),
+            defaultModel: { provider: form.get('provider'), model: form.get('model') },
+          }),
+        })
+      }, '默认模型已保存')
+    } catch (error) {
+      errorBox.textContent = error && error.message ? error.message : String(error)
+    }
+  })()
+})
+
+byId('pluginSnapshot').addEventListener('click', function () {
+  act(function () {
+    return api('/admin/plugins/snapshot', { method: 'POST', body: '{}' })
+  }, '已保存一份组合快照')
+})
+
+byId('pluginRollback').addEventListener('click', function () {
+  if (!window.confirm('把全组织组合回滚到上一份快照？所有成员 Host 会被替换。')) return
+  act(function () {
+    return api('/admin/plugins/rollback', { method: 'POST', body: '{}' })
+  }, '已回滚到上一份快照')
+})
+
+byId('pluginRotate').addEventListener('click', function () {
+  act(function () {
+    return api('/admin/plugins/rotate', { method: 'POST', body: '{}' })
+  }, '已标记轮换：成员 Host 会在空闲时被替换')
+})
+
+byId('pluginClearBreaker').addEventListener('click', function () {
+  act(function () {
+    return api('/admin/plugins/breaker', { method: 'DELETE' })
+  }, '熔断记录已清除，下一次启动失败会再自动回滚一次')
+})
+
+byId('signOut').addEventListener('click', async function () {
+  await fetch('/logout', { method: 'POST' })
+  location.replace('/login')
+})
+
+refresh().catch(function (error) {
+  errorBox.textContent = error && error.message ? error.message : String(error)
+})
+`
+
+const SHELL = (member, organization) => `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escapeHtml(organization)} — 组织管理</title><style>${STYLE}</style></head><body>
+<header>
+  <h1>${escapeHtml(organization)}</h1>
+  <span class="who">${escapeHtml(member.id)} · <span id="rolePill" class="pill">${escapeHtml(member.role)}</span></span>
+  <span class="spacer"></span>
+  <button class="act" id="signOut">退出</button>
+</header>
+<nav role="tablist">
+  <button role="tab" aria-selected="true" data-tab="members">成员</button>
+  <button role="tab" aria-selected="false" data-tab="models">模型</button>
+  <button role="tab" aria-selected="false" data-tab="capabilities">能力</button>
+  <button role="tab" aria-selected="false" data-tab="plugins">插件</button>
+  <button role="tab" aria-selected="false" data-tab="audit">审计</button>
+</nav>
+<main>
+  <div id="error" role="alert"></div>
+
+  <section data-tab="members" data-active="true">
+    <h2>成员</h2>
+    <p class="hint">账号就是身份：只有一个字段（拼音、小写，如 xiaochen），登录名、主目录与审计记录都用它，所以不能改成中文，也不做改名。
+      角色层级 owner &gt; admin &gt; member。同级不能互管，任何人都不能对自己执行成员动作；所有权只能转让。</p>
+    <table><thead><tr><th>账号</th><th>角色</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody id="memberRows"></tbody></table>
+    <form class="inline" id="createMember">
+      <label>账号<input name="id" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*" placeholder="如 xiaochen" autocapitalize="none" spellcheck="false"></label>
+      <label>角色<select name="role"><option value="member">member</option><option value="admin">admin</option></select></label>
+      <button class="act primary" type="submit">添加</button>
+    </form>
+    <p class="hint">添加后系统给出一枚一次性口令，只显示一次；对方用它登录后必须先设定自己的密码。管理员从不知道任何人的密码。
+      大小写不影响：输入 XiaoChen 会存成 xiaochen（名册里 tolower 后不许重复）。</p>
+    <h2>所有权</h2>
+    <p class="hint">组织有且只有一个 owner。转让后，原 owner 降为 admin。</p>
+    <form class="inline" id="transferOwner">
+      <label>新 owner<select name="memberId" id="transferTarget"></select></label>
+      <button class="act danger" type="submit">转让所有权</button>
+    </form>
+  </section>
+
+  <section data-tab="models">
+    <h2>模型</h2>
+    <p class="hint">组织级配置：写进每个成员 Host 的补丁链，密钥写入组织唯一凭据库，成员的 home 里只会出现密钥引用名。
+      保存后成员 Host <strong>立即</strong>轮换（正在生成的回答会中断一次，页面自己重连）；只换密钥不需要轮换。</p>
+    <div id="modelCards"></div>
+
+    <h2 id="formTitle">添加 / 更新提供商</h2>
+    <div class="segmented" id="routeMode" role="group" aria-label="提供商类型">
+      <button type="button" class="seg" data-mode="preset" aria-pressed="true">用预设提供商</button>
+      <button type="button" class="seg" data-mode="custom" aria-pressed="false">自定义提供商</button>
+    </div>
+    <form class="inline" id="addProvider" data-mode="preset">
+      <label data-mode-only="preset">内置提供商<select name="preset" id="presetRoute"></select></label>
+      <label data-mode-only="custom">提供商 ID<input name="route" id="routeInput" pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" placeholder="my-gateway" autocapitalize="none" spellcheck="false"></label>
+      <label data-mode-only="preset">API 类型<span class="readonly" id="presetApi">跟随内置目录</span></label>
+      <label data-mode-only="custom">API 类型<select name="api" id="apiSelect">
+        <option value="openai-completions">openai-completions</option>
+        <option value="openai-responses">openai-responses</option>
+        <option value="anthropic-messages">anthropic-messages</option>
+        <option value="google-generative-ai">google-generative-ai</option>
+      </select></label>
+      <label>baseURL<input name="baseURL" id="baseUrlInput" placeholder=""></label>
+      <label>API Key<span class="keyState" id="keyState"></span><input name="secret" id="secretInput" type="password" autocomplete="new-password" placeholder=""></label>
+      <div class="modelRows" id="modelRows"></div>
+      <button class="act" type="button" id="addModel">＋ 加一个模型</button>
+      <button class="act primary" type="submit" id="saveRoute">添加提供商</button>
+      <button class="act" type="button" id="cancelEdit" hidden>取消编辑</button>
+      <p class="formError" id="formError" role="alert"></p>
+    </form>
+    <p class="hint" id="routeHint"></p>
+
+    <h2>默认模型</h2>
+    <p class="hint">新会话的起点，用「提供商 + 模型 id」表示。切换它同样是一次策略变更，成员 Host 会立即轮换。</p>
+    <form class="inline" id="setDefault">
+      <label>提供商<select name="provider" id="defaultProvider"></select></label>
+      <label>模型 id<input name="model" id="defaultModel" placeholder="deepseek-flash"></label>
+      <button class="act primary" type="submit">保存默认模型</button>
+    </form>
+  </section>
+
+  <section data-tab="capabilities">
+    <h2>插件能力</h2>
+    <p class="hint">这套能力由部署提供，组织只能关掉其中占资源较重的社区插件；官方组件与开物功能不在此列，它们属于产品本身。关闭或启用后，成员 Host 会在空闲时被替换。</p>
+    <p class="hint" id="capabilitySummary"></p>
+    <div id="capabilityRows"></div>
+  </section>
+
+  <section data-tab="plugins">
+    <h2>组织插件</h2>
+    <p class="hint">全组织共用一份组合：装、卸、启停都在 DSH 自己的「插件」页与「插件广场」里做，任何成员都可以。
+      这里只看和救：组合摘要、每个成员 Host 上一次真正挂载了什么、快照历史，以及三个急救动作。</p>
+    <p class="hint" id="pluginDigest"></p>
+    <div id="pluginBreaker"></div>
+    <div class="row" id="pluginActions">
+      <button class="act" type="button" id="pluginSnapshot">保存快照</button>
+      <button class="act" type="button" id="pluginRollback">回滚到上一份快照</button>
+      <button class="act" type="button" id="pluginRotate">立即轮换全部 Host</button>
+      <button class="act danger" type="button" id="pluginClearBreaker">解除熔断</button>
+    </div>
+    <h2>成员 Host 健康</h2>
+    <table><thead><tr><th>成员</th><th>上次启动</th><th>挂载</th><th>跳过（原因）</th></tr></thead><tbody id="pluginMemberRows"></tbody></table>
+    <h2>快照</h2>
+    <p class="hint">每次有成员 Host 成功启动都会留一份；回滚只恢复组合与锁文件，不删已下载的包。</p>
+    <table><thead><tr><th>快照</th><th>来源</th><th>记录者</th><th>操作</th></tr></thead><tbody id="pluginSnapshotRows"></tbody></table>
+  </section>
+
+  <section data-tab="audit">
+    <h2>管理动作审计</h2>
+    <p class="hint">只含管理动作与对象，不含密钥、口令或对话内容。</p>
+    <table><thead><tr><th>时间</th><th>操作者</th><th>动作</th><th>对象</th></tr></thead><tbody id="auditRows"></tbody></table>
+  </section>
+</main>
+<div id="toast"></div>
+<script>${SCRIPT}</script></body></html>`
+
+/**
+ * Render the console.
+ * @param options - `{ member, organization }`, used for the header only.
+ */
+export const adminConsolePage = options => SHELL(options.member, options.organization)
+
+/** The inline client script, so a test can prove it parses. */
+export const adminConsoleScript = () => SCRIPT

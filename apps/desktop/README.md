@@ -25,35 +25,39 @@ The enterprise administrator copies `config/enterprise.example.json`, sets the b
 ```
 
 ```sh
-WORKDSH_DEPLOYMENT_CONFIG=/absolute/path/company.json corepack yarn workspace dsh-plugin-desktop package:dir
+WORKDSH_DEPLOYMENT_CONFIG=/absolute/path/company.json pnpm run package:dir
 ```
 
-Packaging writes the validated configuration to `workdsh-config.json` in application Resources. Employees see the fixed address and cannot override it. Only `enterprise.backendUrl` is accepted; passwords and Keys are rejected. Personal builds without this environment variable generate empty configuration and cannot inherit a previous company's address. Development uses `corepack yarn dev` with manual setup or `WORKDSH_ENTERPRISE_PORTAL` prefill; this is not the managed deployment configuration.
+Packaging writes the validated configuration to `workdsh-config.json` in application Resources. Employees see the fixed address and cannot override it. Only `enterprise.backendUrl` is accepted; passwords and Keys are rejected. Personal builds without this environment variable generate empty configuration and cannot inherit a previous company's address. Development uses `pnpm dev` with manual setup or `WORKDSH_ENTERPRISE_PORTAL` prefill; this is not the managed deployment configuration.
 
 ## Development and validation
 
-Use Node.js `>=24.9.0` and Corepack Yarn 4.18.0. At the repository root:
+Use Node.js `>=24.9.0` and pnpm `11.28.5`. At the repository root:
 
 ```sh
-corepack yarn install --immutable
-corepack pnpm --dir apps/web install --frozen-lockfile
-corepack pnpm --dir apps/web build
-node apps/desktop/scripts/pack-workdsh-profile.mjs apps/web
-corepack yarn dev
+pnpm install --frozen-lockfile
+pnpm run build:packages
+node apps/desktop/scripts/pack-workdsh-profile.mjs packages
+pnpm dev
 ```
+
+The middle two lines are one-time: they pack the shared packages into
+`apps/desktop/build/workdsh-profile-release`, which `dev` re-prepares on every run. On
+Windows, `start-web.bat desktop` at the repository root runs this whole chain from one
+double-click; `start-web.sh desktop` is the macOS/Linux equivalent, written but not yet
+exercised on a Mac.
 
 `dev` builds the carrier, prepares its pinned Profile and primary runtime, then launches Electron. Keep graphical launch explicit. Headless verification uses:
 
 ```sh
-corepack yarn test
-corepack yarn typecheck
-corepack yarn check:bilingual-docs
-corepack yarn check:desktop-dsh-alignment
+pnpm test
+pnpm typecheck
+pnpm check:desktop-dsh-alignment
 ```
 
-`corepack yarn check` is the full headless gate. `corepack yarn workspace dsh-plugin-desktop package:dir` creates an unpacked application and checks for duplicate DSH trees. Unit tests use a mocked Electron lifecycle; they do not establish real window, packaged-runtime or server acceptance.
+`pnpm check` is the full headless gate. `pnpm run package:dir` creates an unpacked application and checks for duplicate DSH trees. Unit tests use a mocked Electron lifecycle; they do not establish real window, packaged-runtime or server acceptance.
 
-`corepack yarn release:pack` builds and packages the same commit's Web sources and the reviewed Desktop composition, preserving the clean-source release gate. The Web release directory also receives `desktop-release-manifest.json` and its hash-named archives for published Desktop packaging.
+`pnpm release:pack` builds and packages the same commit's Web sources and the reviewed Desktop composition, preserving the clean-source release gate. The Web release directory also receives `desktop-release-manifest.json` and its hash-named archives for published Desktop packaging.
 
 Build the shared features and their required support packages first. `pack-workdsh-profile.mjs` creates immutable archives and a version/hash manifest in `build/workdsh-profile-release`; select another candidate with `WORKDSH_RELEASE_DIRECTORY`. Runtime preparation installs the official version with a portable lockfile and carries pnpm's JavaScript CLI for explicit plugin operations. The package inventory in `scripts/workdsh-package-boundary.mjs` defines the reviewed default bundles and required support packages; enterprise plugins are excluded from the base installer. The same Profile preserves the pinned SkillHub 0.2.16 and dshmarket 1.66.8 catalog integrations. Their catalog entries are not all installed or reviewed by kaiwu. It does not package a live user's configuration or credentials.
 

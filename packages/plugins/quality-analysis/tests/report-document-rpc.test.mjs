@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {createRequire} from 'node:module';import {fileURLToPath,pathToFileURL} from 'node:url';
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url)),runtime=createRequire(new URL('../../projects/package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url)),runtime=createRequire(new URL('../../projects/package.json',import.meta.url));
 const {build}=require('esbuild');const built=await build({entryPoints:[fileURLToPath(new URL('../src/runtime/record-rpc.ts',import.meta.url))],bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'zod',setup(b){b.onResolve({filter:/^zod$/},()=>({path:pathToFileURL(runtime.resolve('zod')).href,external:true}));}}]});
 const {handleQualityRecordsRequest:handle}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 const source={recordId:'record',runId:'run',contentHash:'a'.repeat(64)},fields={title:'报告',analysis:'文字',conclusion:'',recommendations:''};

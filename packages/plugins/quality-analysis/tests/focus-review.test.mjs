@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 
 // Execute actual focus-review hooks and handlers. Authorized evidence decoding
 // and native Composer ownership have separate runtime tests; no DOM is used.
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url));
 const built=await require('esbuild').build({
  stdin:{contents:"export {QualityFocusReview} from './QualityFocusReview';export {QualityHistoryResult} from './QualityHistoryResult';",resolveDir:fileURLToPath(new URL('../src/client/',import.meta.url)),loader:'tsx'},bundle:true,platform:'node',format:'esm',write:false,
  tsconfigRaw:{compilerOptions:{jsx:'react',jsxFactory:'React.createElement',jsxFragmentFactory:'React.Fragment'}},

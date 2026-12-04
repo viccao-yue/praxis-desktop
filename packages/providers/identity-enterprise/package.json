@@ -40,7 +40,7 @@
     }
   },
   "scripts": {
-    "build": "node ../../../apps/web/scripts/clean-enterprise-build.mjs && tsc -p tsconfig.json && node ../../../apps/web/scripts/build-enterprise-identity.mjs",
+    "build": "node ../../../packages/tooling/scripts/clean-enterprise-build.mjs && tsc -p tsconfig.json && node ../../../packages/tooling/scripts/build-enterprise-identity.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test tests/*.test.mjs"
   },

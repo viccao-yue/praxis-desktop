@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DSH_VERSION } from '../apps/desktop/scripts/runtime-version.mjs'
 import { RELEASE_PACKAGES } from '../apps/desktop/scripts/workdsh-package-boundary.mjs'
+import { pnpmEntryPoint } from './pnpm-entry.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const webRoot = join(root, 'apps/web')
+const packagesRoot = join(root, 'packages')
 const args = process.argv.slice(2)
 const sourceArg = args.find(arg => arg.startsWith('--source='))
 if (args.length !== 1 || !sourceArg || !['local', 'published'].includes(sourceArg.slice('--source='.length))) {
@@ -19,51 +20,48 @@ const platform = process.platform
 if (platform !== 'darwin' && platform !== 'win32') {
   throw new Error(`Desktop installer packaging requires macOS or Windows; found ${platform}`)
 }
-const corepack = platform === 'win32' ? 'corepack.cmd' : 'corepack'
 
-function run(label, command, commandArgs, { cwd = root, env = process.env } = {}) {
+/**
+ * The pnpm entry point this script drives.
+ *
+ * `WORKDSH_PNPM_CLI` remains a test seam: the release-bootstrap test proves
+ * "install first, then load the validators" without running an install.
+ * Resolution itself lives in `pnpm-entry.mjs` so it can be unit tested without a
+ * host-dependent `node_modules` layout.
+ */
+const run = (label, command, commandArgs, { cwd = root, env = process.env, shell = false } = {}) => {
   console.log(`\n==> ${label}`)
-  const result = spawnSync(command, commandArgs, {
-    cwd,
-    env,
-    stdio: 'inherit',
-    shell: platform === 'win32' && command === corepack,
-  })
-  if (result.error) throw result.error
+  const result = spawnSync(command, commandArgs, { cwd, env, shell, stdio: 'inherit' })
+  if (result.error) throw new Error(`${label} could not start ${command}: ${result.error.message}`)
   if (result.status !== 0) throw new Error(`${label} failed with exit code ${result.status}`)
 }
 
-run('Install Desktop dependencies', corepack, ['yarn', 'install', '--immutable'])
+const runPnpm = (label, pnpmArgs, options) => {
+  const pnpm = pnpmEntryPoint({ root, platform })
+  return run(label, pnpm.command, [...pnpm.args, ...pnpmArgs], { ...options, shell: pnpm.shell ?? false })
+}
+
+// One workspace, one lockfile: the same install serves the shared packages and
+// the Desktop carrier.
+runPnpm('Install workspace dependencies', ['install', '--frozen-lockfile'])
 // Profile validators depend on packages installed by this bootstrap step.
 const { verifyProfileRelease, verifyReleaseArchives } = await import('../apps/desktop/scripts/verify-profile-release.mjs')
-run('Check Desktop packaging', corepack, ['yarn', 'workspace', 'dsh-plugin-desktop', platform === 'win32' ? 'check:win-package' : 'check:mac-package'])
+runPnpm('Check Desktop packaging', ['--filter', 'dsh-plugin-desktop', platform === 'win32' ? 'check:win-package' : 'check:mac-package'])
 
-const version = JSON.parse(readFileSync(join(webRoot, 'package.json'), 'utf8')).version
+const version = JSON.parse(readFileSync(join(root, 'apps/desktop/package.json'), 'utf8')).version
 const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
 const releaseDirectory = join(root, 'apps/desktop', 'build', `workdsh-profile-release-${source}-${commit.slice(0, 12)}-${Date.now()}`)
+
 if (source === 'local') {
-  run('Install Web dependencies', corepack, ['pnpm', 'install', '--frozen-lockfile'], { cwd: webRoot })
-  run('Check platform-independent official package resolution', process.execPath, ['--test', join(webRoot, 'tests/planning/official-package-resolution.test.mjs')])
-  run('Build kaiwu Web and plugins', corepack, ['pnpm', 'build'], { cwd: webRoot })
-  run('Build the bundled enterprise account plugin', corepack, ['pnpm', '--filter', 'workdsh-provider-identity-enterprise', 'build'], { cwd: webRoot })
-  run('Pack this commit\'s kaiwu Profile', corepack, ['pnpm', 'release:project:pack'], { cwd: webRoot })
-  const webReleaseDirectory = join(webRoot, '.artifacts', `project-v${version}`)
-  const manifest = JSON.parse(readFileSync(join(webReleaseDirectory, 'release-manifest.json'), 'utf8'))
-  if (manifest.version !== version || manifest.sourceCommit !== commit || manifest.sourceDirty) {
-    const changed = execFileSync('git', ['diff', '--name-only', '--ignore-submodules=dirty', 'HEAD', '--', 'apps/web', 'packages', 'profiles', 'upstream.json'], { cwd: root, encoding: 'utf8' }).trim()
-    throw new Error(`The local Web release candidate is not a clean package of this commit: version=${manifest.version}/${version}, commit=${manifest.sourceCommit}/${commit}, sourceDirty=${manifest.sourceDirty}, changed=${changed || '(none)'}`)
-  }
-  run('Pack this commit\'s Desktop feature composition', process.execPath, [join(root, 'apps/desktop', 'scripts', 'pack-workdsh-profile.mjs'), webRoot, releaseDirectory])
-  run('Pack enterprise connection delivery archive', process.execPath, [join(webRoot, 'scripts/pack-enterprise-connection.mjs'), join(releaseDirectory, 'enterprise-plugins')])
+  runPnpm('Build the shared kaiwu packages', ['-r', '--filter', './packages/**', 'run', 'build'])
+  run('Pack this commit\'s Desktop feature composition', process.execPath, [join(root, 'apps/desktop', 'scripts', 'pack-workdsh-profile.mjs'), packagesRoot, releaseDirectory])
+  run('Pack enterprise connection delivery archive', process.execPath, [join(packagesRoot, 'tooling', 'scripts', 'pack-enterprise-connection.mjs'), join(releaseDirectory, 'enterprise-plugins')])
   const desktopManifestPath = join(releaseDirectory, 'release-manifest.json')
   const desktopManifest = JSON.parse(readFileSync(desktopManifestPath, 'utf8'))
   if (desktopManifest.sourceCommit !== commit || desktopManifest.sourceDirty) {
-    throw new Error('The Desktop Profile archives are not a clean package of this commit')
+    const changed = execFileSync('git', ['diff', '--name-only', '--ignore-submodules=dirty', 'HEAD', '--', 'packages', 'profiles', 'upstream.json'], { cwd: root, encoding: 'utf8' }).trim()
+    throw new Error(`The Desktop Profile archives are not a clean package of this commit: commit=${desktopManifest.sourceCommit}/${commit}, sourceDirty=${desktopManifest.sourceDirty}, changed=${changed || '(none)'}`)
   }
-  // A Web release can supply its full composition and this reviewed Desktop
-  // composition without shipping external features in the default Desktop.
-  cpSync(desktopManifestPath, join(webReleaseDirectory, 'desktop-release-manifest.json'))
-  for (const item of desktopManifest.packages) cpSync(join(releaseDirectory, item.filename), join(webReleaseDirectory, item.filename))
 } else {
   const base = `https://github.com/techflag/workdsh/releases/download/v${version}`
   const download = async (name, destination) => {
@@ -89,11 +87,11 @@ if (source === 'local') {
 }
 
 const runtimeEnv = { ...process.env, WORKDSH_RELEASE_DIRECTORY: releaseDirectory }
-run('Prepare the single kaiwu DSH Profile', corepack, ['yarn', 'workspace', 'dsh-plugin-desktop', 'prepare:workdsh-runtime'], { env: runtimeEnv })
-run('Prepare bundled Python and Node.js', corepack, ['yarn', 'workspace', 'dsh-plugin-desktop', 'prepare:workdsh-primary-runtime'], { env: runtimeEnv })
-run('Prepare official command management adapters', corepack, ['yarn', 'workspace', 'dsh-plugin-desktop', 'prepare:workdsh-command'], { env: runtimeEnv })
+runPnpm('Prepare the single kaiwu DSH Profile', ['--filter', 'dsh-plugin-desktop', 'prepare:workdsh-runtime'], { env: runtimeEnv })
+runPnpm('Prepare bundled Python and Node.js', ['--filter', 'dsh-plugin-desktop', 'prepare:workdsh-primary-runtime'], { env: runtimeEnv })
+runPnpm('Prepare official command management adapters', ['--filter', 'dsh-plugin-desktop', 'prepare:workdsh-command'], { env: runtimeEnv })
 run('Build the Desktop installer', process.execPath, [join(root, 'apps/desktop', 'scripts', platform === 'win32' ? 'package-win.ts' : 'package-mac.ts')], {
   env: { ...runtimeEnv, DSH_PACKAGE_CHECK_ALREADY_RAN: '1' },
 })
 
-console.log(`\nDesktop package completed using ${source === 'local' ? 'this commit\'s Web Profile' : 'the published Web Profile'}.`)
+console.log(`\nDesktop package completed using ${source === 'local' ? 'this commit\'s kaiwu packages' : 'the published kaiwu Profile'}.`)
