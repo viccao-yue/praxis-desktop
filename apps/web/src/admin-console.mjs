@@ -66,6 +66,7 @@ code.otp-code{display:block;margin:.7rem 0;padding:.6rem .8rem;border:1px solid 
 .segmented{display:inline-flex;gap:.2rem;padding:.2rem;margin:.4rem 0 .2rem;border:1px solid #222839;border-radius:10px;background:#0f1115}
 button.seg{background:transparent;border:0;color:#93a0b8;padding:.35rem .85rem;border-radius:8px;font:inherit;font-size:.82rem;cursor:pointer}
 button.seg[aria-pressed=true]{background:#1b2231;color:#e9edf5;box-shadow:inset 0 0 0 1px #2a3040}
+button.seg:disabled{opacity:.45;cursor:not-allowed}
 form[data-mode=preset] [data-mode-only=custom],form[data-mode=custom] [data-mode-only=preset]{display:none}
 span.readonly{display:inline-block;padding:.42rem .55rem;border:1px dashed #2a3040;border-radius:8px;color:#93a0b8;font-size:.82rem;min-width:9rem}
 .modelRows{display:flex;flex-direction:column;gap:.35rem;flex-basis:100%}
@@ -76,6 +77,11 @@ span.readonly{display:inline-block;padding:.42rem .55rem;border:1px dashed #2a30
 .modelRow button.act{margin:0}
 .chip{display:inline-block;margin-left:.45rem;padding:.05rem .45rem;border-radius:999px;border:1px solid #2a3040;color:#93a0b8;font-size:.72rem;vertical-align:middle}
 .chip.override{color:#ffd479;border-color:#4a3d1d}
+/* The error belongs beside the button that produced it, not at the top of the page. */
+p.formError{flex-basis:100%;margin:.2rem 0 0;color:#ff8a8a;font-size:.85rem;white-space:pre-wrap}
+p.formError:empty{display:none}
+input.invalid{outline:1px solid #8a3a3a;outline-offset:1px}
+span.keyState{margin-left:.4rem;color:#7d8798;font-size:.75rem}
 `
 
 const SCRIPT = String.raw`
@@ -246,7 +252,7 @@ function baseText(provider) {
 function modelsText(provider) {
   if (provider.models) return provider.models.length > 0 ? provider.models.map(model => model.id).join('、') : '（空）'
   const count = provider.catalog ? provider.catalog.modelCount : 0
-  return count > 0 ? '目录全部 ' + count + ' 个' : '（该路由没有模型）'
+  return count > 0 ? '目录全部 ' + count + ' 个' : '（该提供商没有模型）'
 }
 
 function providerCard(provider) {
@@ -262,10 +268,10 @@ function providerCard(provider) {
       }, '密钥已清除'),
     }, '清除密钥'))
   }
-  row.append(el('button', { className: 'act', onClick: () => removeProvider(provider) }, '移除路由'))
+  row.append(el('button', { className: 'act', onClick: () => removeProvider(provider) }, '移除提供商'))
 
   const facts = el('dl', {},
-    el('dt', {}, 'Provider ID'), el('dd', {}, provider.route),
+    el('dt', {}, '提供商'), el('dd', {}, provider.route),
     el('dt', {}, 'API 类型'), el('dd', {}, apiText(provider)),
     el('dt', {}, 'baseURL'), el('dd', {}, baseText(provider)),
     el('dt', {}, '模型'), el('dd', {}, modelsText(provider)),
@@ -302,11 +308,21 @@ function renderModels() {
   syncForm()
 }
 
-// ---- the route form: one form, two modes -----------------------------------
+// ---- the provider form: one form, two modes, one explicit edit state -------
 
 let formMode = 'preset'
+/**
+ * The provider being edited, or null when the form adds a new one.
+ *
+ * This is state, not something re-derived from the model list on every render: the
+ * form used to infer "editing" from whether the current id existed, so any refresh
+ * that happened to look at a different id silently turned 保存修改 back into 添加.
+ * While it is set, the id is the identity of what is being edited and cannot change.
+ */
+let editing = null
 
 function setMode(mode) {
+  if (editing !== null) return
   formMode = mode
   byId('addProvider').dataset.mode = mode
   document.querySelectorAll('#routeMode button.seg').forEach(function (button) {
@@ -315,8 +331,9 @@ function setMode(mode) {
   syncForm()
 }
 
-/** The route the form currently points at. */
+/** The provider id the form currently points at. */
 function formRoute() {
+  if (editing !== null) return editing
   return formMode === 'preset' ? byId('presetRoute').value : byId('routeInput').value.trim()
 }
 
@@ -332,14 +349,39 @@ function fillPresetOptions() {
   else if (routes.length > 0) select.value = routes.indexOf('deepseek') >= 0 ? 'deepseek' : routes[0]
 }
 
-/** Keep the read-only fields and the placeholders honest for this mode and route. */
+/** Put a message under the submit button, and point at the field it is about. */
+function showFormError(message, fieldId) {
+  byId('formError').textContent = message
+  document.querySelectorAll('#addProvider .invalid').forEach(node => node.classList.remove('invalid'))
+  if (fieldId !== undefined) byId(fieldId).classList.add('invalid')
+  byId('formError').scrollIntoView({ block: 'nearest' })
+  if (fieldId !== undefined) byId(fieldId).focus()
+}
+
+function clearFormError() {
+  byId('formError').textContent = ''
+  document.querySelectorAll('#addProvider .invalid').forEach(node => node.classList.remove('invalid'))
+}
+
+/** Leave edit mode and empty the form — used by 取消编辑 and after a successful save. */
+function resetForm() {
+  editing = null
+  byId('baseUrlInput').value = ''
+  byId('secretInput').value = ''
+  byId('modelRows').replaceChildren()
+  clearFormError()
+  syncForm()
+}
+
+/** Keep the read-only fields and the placeholders honest for this mode and provider. */
 function syncForm() {
   if (byId('addProvider') === null) return
   const route = formRoute()
-  const existing = state.models.providers.find(provider => provider.route === route)
+  const existing = route === '' ? undefined : state.models.providers.find(provider => provider.route === route)
   const entry = catalogEntry(route)
   const base = byId('baseUrlInput')
   const secret = byId('secretInput')
+  const isEdit = editing !== null
 
   if (formMode === 'preset') {
     const apis = entry ? entry.apis : []
@@ -352,17 +394,30 @@ function syncForm() {
         : '留空 = ' + urls[0] + '（按模型不同，共 ' + urls.length + ' 个）'
     byId('routeHint').textContent = entry
       ? '协议与模型由内置目录决定；0 个模型 = 用目录里的全部 ' + entry.modelCount + ' 个。'
-      : '内置目录里没有这个路由。'
+      : '内置目录里没有这个提供商。'
   } else {
     base.placeholder = '必填：https://…'
     byId('routeHint').textContent = entry === undefined
-      ? '自定义路由：协议必须四选一、baseURL 必填——内置目录里没有它，没有默认值可依靠。'
-      : '这个 ID 与内置路由重名：保存后即为「覆写内置路由」，你填的协议与 endpoint 生效，没填的仍来自目录。'
+      ? '自定义提供商：协议必须四选一、baseURL 必填——内置目录里没有它，没有默认值可依靠。'
+      : '这个 ID 与内置提供商重名：保存后即为「覆写内置提供商」，你填的协议与 endpoint 生效，没填的仍来自目录。'
   }
 
-  const keyed = existing !== undefined && existing.credentialSet
-  secret.placeholder = keyed ? '留空 = 保持现有密钥不变' : '必填：写入组织凭据库，不回显'
-  byId('saveRoute').textContent = existing === undefined ? '添加路由' : '保存修改'
+  const keyed = existing !== undefined && existing.credentialSet === true
+  // A key is only ever required for a provider that does not exist yet.
+  secret.placeholder = isEdit || keyed ? '留空 = 保持现有密钥不变' : '必填：写入组织凭据库，不回显'
+  byId('keyState').textContent = existing === undefined
+    ? ''
+    : keyed ? '已配置' : '未配置（可留空先保存，之后在卡片上补）'
+  byId('saveRoute').textContent = isEdit ? '保存修改' : '添加提供商'
+  byId('cancelEdit').hidden = !isEdit
+  byId('formTitle').textContent = isEdit ? '正在编辑提供商：' + editing : '添加 / 更新提供商'
+  // The id is the key of the policy document: changing it mid-edit would silently
+  // create a second provider instead of updating this one.
+  byId('presetRoute').disabled = isEdit
+  byId('routeInput').disabled = isEdit
+  document.querySelectorAll('#routeMode button.seg').forEach(function (button) {
+    button.disabled = isEdit
+  })
 }
 
 function addModelRow(id) {
@@ -383,19 +438,18 @@ function collectModels() {
   return ids
 }
 
-/** Load an existing route into the form — editing is the same form as adding. */
+/** Load an existing provider into the form, and stay in edit mode until it is saved. */
 function loadRoute(route) {
   const provider = state.models.providers.find(candidate => candidate.route === route)
   if (provider === undefined) return
-  const builtIn = provider.catalog !== null
-  formMode = builtIn ? 'preset' : 'custom'
+  editing = route
+  formMode = provider.catalog !== null ? 'preset' : 'custom'
   byId('addProvider').dataset.mode = formMode
-  document.querySelectorAll('#routeMode button.seg').forEach(function (button) {
-    button.setAttribute('aria-pressed', String(button.dataset.mode === formMode))
-  })
-  if (builtIn) byId('presetRoute').value = route
+  clearFormError()
+  if (formMode === 'preset') byId('presetRoute').value = route
   else byId('routeInput').value = route
   byId('baseUrlInput').value = provider.baseURL || ''
+  byId('secretInput').value = ''
   byId('modelRows').replaceChildren()
   ;(provider.models || []).forEach(model => addModelRow(model.id))
   syncForm()
@@ -622,9 +676,12 @@ async function removeProvider(provider) {
   delete providers[provider.route]
   const current = state.models.defaultModel
   const nextDefault = current && current.provider === provider.route ? null : current
+  // Removing the provider the form is editing would leave it editing something that
+  // no longer exists; drop back to the add form in that case.
+  if (editing === provider.route) resetForm()
   await act(function () {
     return api('/admin/models', { method: 'PUT', body: JSON.stringify({ providers: providers, defaultModel: nextDefault }) })
-  }, '路由已移除')
+  }, '提供商已移除')
 }
 
 const TABS = document.querySelectorAll('nav button')
@@ -671,32 +728,35 @@ byId('routeMode').addEventListener('click', function (event) {
 byId('presetRoute').addEventListener('change', syncForm)
 byId('routeInput').addEventListener('input', syncForm)
 byId('addModel').addEventListener('click', function () { addModelRow('') })
+byId('cancelEdit').addEventListener('click', function () { resetForm() })
 
 /**
- * Save one route, and its key in the same gesture.
+ * Save one provider, and its key in the same gesture.
  *
  * Two requests because the credential store is not part of the policy document, and
  * the spec keeps it that way (a rotation must not need a host restart). If the key
- * write fails, the route is already saved: say so instead of pretending nothing
+ * write fails, the provider is already saved: say so instead of pretending nothing
  * happened, and let the card's own button retry it.
  */
 byId('addProvider').addEventListener('submit', async function (event) {
   event.preventDefault()
-  errorBox.textContent = ''
+  clearFormError()
+  const isEdit = editing !== null
   const route = formRoute()
   if (!route) {
-    errorBox.textContent = formMode === 'preset' ? '请选择一个内置厂商' : 'Provider ID 不能为空'
+    showFormError(formMode === 'preset' ? '请选择一个内置提供商' : '提供商 ID 不能为空', formMode === 'preset' ? 'presetRoute' : 'routeInput')
     return
   }
   const baseURL = byId('baseUrlInput').value.trim()
   if (formMode === 'custom' && !baseURL) {
-    errorBox.textContent = '自定义路由必须填写 baseURL'
+    showFormError('自定义提供商必须填写 baseURL', 'baseUrlInput')
     return
   }
   const secret = byId('secretInput').value
   const existing = state.models.providers.find(provider => provider.route === route)
-  if ((existing === undefined || !existing.credentialSet) && secret === '') {
-    errorBox.textContent = '新增路由必须填写 API Key'
+  // Editing never demands the key again: empty means "keep whatever is stored".
+  if (!isEdit && secret === '') {
+    showFormError('新增提供商必须填写 API Key', 'secretInput')
     return
   }
 
@@ -725,18 +785,20 @@ byId('addProvider').addEventListener('submit', async function (event) {
       try {
         await api('/admin/models/credential', { method: 'PUT', body: JSON.stringify({ route: route, secret: secret }) })
       } catch (error) {
-        errorBox.textContent = '路由已保存，但密钥写入失败：' + (error && error.message ? error.message : String(error))
-        byId('secretInput').value = ''
+        // The provider is saved; only the key did not land. Keep the edit state so
+        // the admin can simply press 保存修改 again after the cause is fixed.
+        showFormError('提供商已保存，但密钥写入失败：' + (error && error.message ? error.message : String(error)), 'secretInput')
         await refresh()
         return
       }
     }
-    byId('modelRows').replaceChildren()
-    byId('secretInput').value = ''
+    const saved = route
+    const keptKey = secret === ''
+    resetForm()
     await refresh()
-    toast(secret === '' ? '路由已保存，成员 Host 正在轮换' : '路由与密钥已保存，成员 Host 正在轮换')
+    toast(keptKey ? '提供商 ' + saved + ' 已保存（密钥未改动），成员 Host 正在轮换' : '提供商 ' + saved + ' 与密钥已保存，成员 Host 正在轮换')
   } catch (error) {
-    errorBox.textContent = error && error.message ? error.message : String(error)
+    showFormError(error && error.message ? error.message : String(error))
   } finally {
     byId('saveRoute').disabled = false
   }
@@ -847,14 +909,14 @@ const SHELL = (member, organization) => `<!doctype html>
       保存后成员 Host <strong>立即</strong>轮换（正在生成的回答会中断一次，页面自己重连）；只换密钥不需要轮换。</p>
     <div id="modelCards"></div>
 
-    <h2>添加 / 更新路由</h2>
-    <div class="segmented" id="routeMode" role="group" aria-label="路由模式">
-      <button type="button" class="seg" data-mode="preset" aria-pressed="true">用预设路由</button>
-      <button type="button" class="seg" data-mode="custom" aria-pressed="false">自定义路由</button>
+    <h2 id="formTitle">添加 / 更新提供商</h2>
+    <div class="segmented" id="routeMode" role="group" aria-label="提供商类型">
+      <button type="button" class="seg" data-mode="preset" aria-pressed="true">用预设提供商</button>
+      <button type="button" class="seg" data-mode="custom" aria-pressed="false">自定义提供商</button>
     </div>
     <form class="inline" id="addProvider" data-mode="preset">
-      <label data-mode-only="preset">内置厂商<select name="preset" id="presetRoute"></select></label>
-      <label data-mode-only="custom">Provider ID<input name="route" id="routeInput" pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" placeholder="my-gateway" autocapitalize="none" spellcheck="false"></label>
+      <label data-mode-only="preset">内置提供商<select name="preset" id="presetRoute"></select></label>
+      <label data-mode-only="custom">提供商 ID<input name="route" id="routeInput" pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" placeholder="my-gateway" autocapitalize="none" spellcheck="false"></label>
       <label data-mode-only="preset">API 类型<span class="readonly" id="presetApi">跟随内置目录</span></label>
       <label data-mode-only="custom">API 类型<select name="api" id="apiSelect">
         <option value="openai-completions">openai-completions</option>
@@ -863,17 +925,19 @@ const SHELL = (member, organization) => `<!doctype html>
         <option value="google-generative-ai">google-generative-ai</option>
       </select></label>
       <label>baseURL<input name="baseURL" id="baseUrlInput" placeholder=""></label>
-      <label>API Key<input name="secret" id="secretInput" type="password" autocomplete="new-password" placeholder=""></label>
+      <label>API Key<span class="keyState" id="keyState"></span><input name="secret" id="secretInput" type="password" autocomplete="new-password" placeholder=""></label>
       <div class="modelRows" id="modelRows"></div>
       <button class="act" type="button" id="addModel">＋ 加一个模型</button>
-      <button class="act primary" type="submit" id="saveRoute">添加路由</button>
+      <button class="act primary" type="submit" id="saveRoute">添加提供商</button>
+      <button class="act" type="button" id="cancelEdit" hidden>取消编辑</button>
+      <p class="formError" id="formError" role="alert"></p>
     </form>
     <p class="hint" id="routeHint"></p>
 
     <h2>默认模型</h2>
-    <p class="hint">新会话的起点，用「Provider ID + 模型 id」表示。切换它同样是一次策略变更，成员 Host 会立即轮换。</p>
+    <p class="hint">新会话的起点，用「提供商 + 模型 id」表示。切换它同样是一次策略变更，成员 Host 会立即轮换。</p>
     <form class="inline" id="setDefault">
-      <label>Provider ID<select name="provider" id="defaultProvider"></select></label>
+      <label>提供商<select name="provider" id="defaultProvider"></select></label>
       <label>模型 id<input name="model" id="defaultModel" placeholder="deepseek-flash"></label>
       <button class="act primary" type="submit">保存默认模型</button>
     </form>

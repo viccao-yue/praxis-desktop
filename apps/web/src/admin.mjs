@@ -270,10 +270,10 @@ export function createAdminApi(options) {
     for (const [route, provider] of Object.entries(policy.providers)) {
       if (catalog.providers[route] !== undefined) continue
       if (provider.api === undefined) {
-        throw controlError('invalid-input', `自定义路由 ${route} 必须选择 API 类型（${PROVIDER_APIS.join(' / ')}）`)
+        throw controlError('invalid-input', `自定义提供商 ${route} 必须选择 API 类型（${PROVIDER_APIS.join(' / ')}）`)
       }
       if (provider.baseURL === undefined) {
-        throw controlError('invalid-input', `自定义路由 ${route} 必须填写 baseURL：内置目录里没有这个路由`)
+        throw controlError('invalid-input', `自定义提供商 ${route} 必须填写 baseURL：内置目录里没有这个提供商`)
       }
     }
   }
