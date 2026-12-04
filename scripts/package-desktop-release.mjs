@@ -2,11 +2,11 @@
 
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DSH_VERSION } from '../apps/desktop/scripts/runtime-version.mjs'
 import { RELEASE_PACKAGES } from '../apps/desktop/scripts/workdsh-package-boundary.mjs'
+import { pnpmEntryPoint } from './pnpm-entry.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const packagesRoot = join(root, 'packages')
@@ -24,29 +24,12 @@ if (platform !== 'darwin' && platform !== 'win32') {
 /**
  * The pnpm entry point this script drives.
  *
- * Never corepack: it leaves COREPACK_ROOT in the child environment, and a lifecycle
- * script that calls pnpm again re-enters corepack and trips the packageManager
- * version gate. `WORKDSH_PNPM_CLI` is a test seam — the release-bootstrap test needs
- * to prove "install first, then load the validators" without running an install.
- *
- * A clean checkout has no `node_modules`, so the workspace pnpm only becomes
- * resolvable once this script has installed it. Until then drive the pnpm the
- * machine already provides (CI provisions the version `packageManager` pins), and
- * resolve again per call so every later step runs the workspace-locked entry point.
+ * `WORKDSH_PNPM_CLI` remains a test seam: the release-bootstrap test proves
+ * "install first, then load the validators" without running an install.
+ * Resolution itself lives in `pnpm-entry.mjs` so it can be unit tested without a
+ * host-dependent `node_modules` layout.
  */
-function pnpmEntryPoint() {
-  const override = process.env.WORKDSH_PNPM_CLI
-  if (override !== undefined && override !== '') return { command: process.execPath, args: [resolve(override)] }
-  try {
-    const manifest = createRequire(join(root, 'package.json')).resolve('pnpm')
-    return { command: process.execPath, args: [join(dirname(manifest), JSON.parse(readFileSync(manifest, 'utf8')).bin.pnpm)] }
-  } catch {
-    // No workspace install yet. `pnpm` is a batch/sh wrapper here, so it needs a shell.
-    return { command: platform === 'win32' ? 'pnpm.cmd' : 'pnpm', args: [], shell: platform === 'win32' }
-  }
-}
-
-function run(label, command, commandArgs, { cwd = root, env = process.env, shell = false } = {}) {
+const run = (label, command, commandArgs, { cwd = root, env = process.env, shell = false } = {}) => {
   console.log(`\n==> ${label}`)
   const result = spawnSync(command, commandArgs, { cwd, env, shell, stdio: 'inherit' })
   if (result.error) throw new Error(`${label} could not start ${command}: ${result.error.message}`)
@@ -54,7 +37,7 @@ function run(label, command, commandArgs, { cwd = root, env = process.env, shell
 }
 
 const runPnpm = (label, pnpmArgs, options) => {
-  const pnpm = pnpmEntryPoint()
+  const pnpm = pnpmEntryPoint({ root, platform })
   return run(label, pnpm.command, [...pnpm.args, ...pnpmArgs], { ...options, shell: pnpm.shell ?? false })
 }
 
