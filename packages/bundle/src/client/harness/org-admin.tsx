@@ -227,6 +227,19 @@ function useCardStyles(): void {
     const style = document.createElement('style')
     style.dataset.workdsh = 'identity-card'
     style.textContent = `
+/* The shell hands this slot one row and gives every seat the full width, because it
+   expects exactly one seat here. The session recycle bin registers in the same slot,
+   so two full-width seats paint on top of each other. One seat per row instead: the
+   recycle bin first, the member card directly above 设置 — the seat the shell's own
+   account row takes. Keyed on the slot attribute (not on the shell's hashed class
+   names) so a rename degrades to the previous layout instead of breaking it. The
+   shell marks this wrapper \`style="display: contents"\` inline, so taking it over
+   needs the one \`!important\` here: without it the seats stay in the shell's row. */
+[data-slot="sidebar.footer.action"]{display:flex!important;flex-direction:column;align-items:stretch;gap:4px;
+  width:100%;min-width:0}
+[data-slot="sidebar.footer.action"]>*{min-width:0}
+[data-slot="sidebar.footer.action"]>.wd-idcard,
+[data-slot="sidebar.footer.action"]>.wd-idcard-railform{order:2}
 .wd-idcard{box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;height:44px;margin:0;
   padding:6px calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));
   border:0;border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;
