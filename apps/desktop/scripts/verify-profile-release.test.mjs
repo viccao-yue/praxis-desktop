@@ -70,12 +70,17 @@ test('release bootstrap drives a machine-provided pnpm when the workspace is not
     const marker = join(directory, 'install-args.json')
     const binaries = join(directory, 'bin')
     mkdirSync(binaries, { recursive: true })
-    writeFileSync(join(binaries, 'fake-pnpm.mjs'), "import { writeFileSync } from 'node:fs'; writeFileSync(process.env.WORKDSH_TEST_MARKER, JSON.stringify(process.argv.slice(2))); process.exit(42)\n")
-    const launch = `"${process.execPath}" "$(dirname "$0")/fake-pnpm.mjs" "$@"`
+    const fake = join(binaries, 'fake-pnpm.mjs')
+    const fakeBody = "import { writeFileSync } from 'node:fs'; writeFileSync(process.env.WORKDSH_TEST_MARKER, JSON.stringify(process.argv.slice(2))); process.exit(42)\n"
+    // POSIX runs the fake itself through its shebang: a PATH lookup execs the entry
+    // directly, so `$0` is the bare name and no wrapper can derive its own directory.
+    writeFileSync(fake, `#!/usr/bin/env node\n${fakeBody}`)
+    chmodSync(fake, 0o755)
     if (process.platform === 'win32') {
-      writeFileSync(join(binaries, 'pnpm.cmd'), `@"${process.execPath}" "%~dp0fake-pnpm.mjs" %*\r\n`)
+      writeFileSync(join(binaries, 'fake-pnpm-runner.mjs'), fakeBody)
+      writeFileSync(join(binaries, 'pnpm.cmd'), `@"${process.execPath}" "${join(binaries, 'fake-pnpm-runner.mjs')}" %*\r\n`)
     } else {
-      writeFileSync(join(binaries, 'pnpm'), `#!/bin/sh\nexec ${launch}\n`)
+      writeFileSync(join(binaries, 'pnpm'), `#!/bin/sh\nexec "${fake}" "$@"\n`)
       chmodSync(join(binaries, 'pnpm'), 0o755)
     }
     const preload = join(directory, 'test-platform.mjs')
