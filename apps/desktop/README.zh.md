@@ -42,8 +42,8 @@ pnpm dev
 ```
 
 中间两步是一次性的：把共享功能包打进 `apps/desktop/build/workdsh-profile-release`，
-`dev` 每次运行都会基于它重新准备 Profile。Windows 上仓库根目录的 `start.bat desktop`
-一次双击跑完这一串。
+`dev` 每次运行都会基于它重新准备 Profile。Windows 上仓库根目录的 `start-web.bat desktop`
+一次双击跑完这一串；`start-web.sh desktop` 是 macOS/Linux 的等价入口，已写好但未在 Mac 上跑过。
 
 `dev` 构建外壳、准备固定版本 Profile 和主运行时，再启动 Electron。图形启动保持显式。无界面验证使用：
 

@@ -2,6 +2,7 @@
 
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DSH_VERSION } from '../apps/desktop/scripts/runtime-version.mjs'
@@ -19,33 +20,45 @@ const platform = process.platform
 if (platform !== 'darwin' && platform !== 'win32') {
   throw new Error(`Desktop installer packaging requires macOS or Windows; found ${platform}`)
 }
-const corepack = platform === 'win32' ? 'corepack.cmd' : 'corepack'
+
+/**
+ * The pnpm entry point this script drives.
+ *
+ * Never corepack: it leaves COREPACK_ROOT in the child environment, and a lifecycle
+ * script that calls pnpm again re-enters corepack and trips the packageManager
+ * version gate. `WORKDSH_PNPM_CLI` is a test seam — the release-bootstrap test needs
+ * to prove "install first, then load the validators" without running an install.
+ */
+function pnpmEntryPoint() {
+  const override = process.env.WORKDSH_PNPM_CLI
+  if (override !== undefined && override !== '') return resolve(override)
+  const manifest = createRequire(join(root, 'package.json')).resolve('pnpm')
+  return join(dirname(manifest), JSON.parse(readFileSync(manifest, 'utf8')).bin.pnpm)
+}
+const pnpmCli = pnpmEntryPoint()
 
 function run(label, command, commandArgs, { cwd = root, env = process.env } = {}) {
   console.log(`\n==> ${label}`)
-  const result = spawnSync(command, commandArgs, {
-    cwd,
-    env,
-    stdio: 'inherit',
-    shell: platform === 'win32' && command === corepack,
-  })
+  const result = spawnSync(command, commandArgs, { cwd, env, stdio: 'inherit' })
   if (result.error) throw result.error
   if (result.status !== 0) throw new Error(`${label} failed with exit code ${result.status}`)
 }
 
+const runPnpm = (label, pnpmArgs, options) => run(label, process.execPath, [pnpmCli, ...pnpmArgs], options)
+
 // One workspace, one lockfile: the same install serves the shared packages and
 // the Desktop carrier.
-run('Install workspace dependencies', corepack, ['pnpm', 'install', '--frozen-lockfile'])
+runPnpm('Install workspace dependencies', ['install', '--frozen-lockfile'])
 // Profile validators depend on packages installed by this bootstrap step.
 const { verifyProfileRelease, verifyReleaseArchives } = await import('../apps/desktop/scripts/verify-profile-release.mjs')
-run('Check Desktop packaging', corepack, ['pnpm', '--filter', 'dsh-plugin-desktop', platform === 'win32' ? 'check:win-package' : 'check:mac-package'])
+runPnpm('Check Desktop packaging', ['--filter', 'dsh-plugin-desktop', platform === 'win32' ? 'check:win-package' : 'check:mac-package'])
 
 const version = JSON.parse(readFileSync(join(root, 'apps/desktop/package.json'), 'utf8')).version
 const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
 const releaseDirectory = join(root, 'apps/desktop', 'build', `workdsh-profile-release-${source}-${commit.slice(0, 12)}-${Date.now()}`)
 
 if (source === 'local') {
-  run('Build the shared kaiwu packages', corepack, ['pnpm', '-r', '--filter', './packages/**', 'run', 'build'])
+  runPnpm('Build the shared kaiwu packages', ['-r', '--filter', './packages/**', 'run', 'build'])
   run('Pack this commit\'s Desktop feature composition', process.execPath, [join(root, 'apps/desktop', 'scripts', 'pack-workdsh-profile.mjs'), packagesRoot, releaseDirectory])
   run('Pack enterprise connection delivery archive', process.execPath, [join(packagesRoot, 'tooling', 'scripts', 'pack-enterprise-connection.mjs'), join(releaseDirectory, 'enterprise-plugins')])
   const desktopManifestPath = join(releaseDirectory, 'release-manifest.json')
@@ -79,9 +92,9 @@ if (source === 'local') {
 }
 
 const runtimeEnv = { ...process.env, WORKDSH_RELEASE_DIRECTORY: releaseDirectory }
-run('Prepare the single kaiwu DSH Profile', corepack, ['pnpm', '--filter', 'dsh-plugin-desktop', 'prepare:workdsh-runtime'], { env: runtimeEnv })
-run('Prepare bundled Python and Node.js', corepack, ['pnpm', '--filter', 'dsh-plugin-desktop', 'prepare:workdsh-primary-runtime'], { env: runtimeEnv })
-run('Prepare official command management adapters', corepack, ['pnpm', '--filter', 'dsh-plugin-desktop', 'prepare:workdsh-command'], { env: runtimeEnv })
+runPnpm('Prepare the single kaiwu DSH Profile', ['--filter', 'dsh-plugin-desktop', 'prepare:workdsh-runtime'], { env: runtimeEnv })
+runPnpm('Prepare bundled Python and Node.js', ['--filter', 'dsh-plugin-desktop', 'prepare:workdsh-primary-runtime'], { env: runtimeEnv })
+runPnpm('Prepare official command management adapters', ['--filter', 'dsh-plugin-desktop', 'prepare:workdsh-command'], { env: runtimeEnv })
 run('Build the Desktop installer', process.execPath, [join(root, 'apps/desktop', 'scripts', platform === 'win32' ? 'package-win.ts' : 'package-mac.ts')], {
   env: { ...runtimeEnv, DSH_PACKAGE_CHECK_ALREADY_RAN: '1' },
 })

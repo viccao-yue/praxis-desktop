@@ -3,9 +3,9 @@ import { strict as assert } from 'node:assert'
 import { requiredRuntimeDependencies, composeProfilePatches, verifyBuiltPackageExports, verifyContextComposition, verifyDefaultComposition, verifyDefaultProfile, verifyInstalledDshVersions, verifyPackageDshReferences, verifyProfileRelease, verifyReleaseArchives, verifyRuntimeOverrides } from './verify-profile-release.mjs'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, delimiter, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DSH_VERSION } from './runtime-version.mjs'
 import { CATALOG_PACKAGES, catalogDependencies, catalogDependencySpec, ENTERPRISE_PACKAGES, PACKAGE_DIRECTORIES, PERSONAL_DEFAULT_EXTRA_BUNDLES, PRODUCT_PACKAGES, RELEASE_PACKAGES } from './workdsh-package-boundary.mjs'
@@ -25,16 +25,12 @@ test('release bootstrap installs dependencies before loading package validators'
       mkdirSync(dirname(destination), { recursive: true })
       cpSync(join(root, relative), destination)
     }
-    const shimDirectory = join(directory, 'bin')
-    mkdirSync(shimDirectory)
     const marker = join(directory, 'install-args.json')
-    const worker = join(directory, 'corepack-worker.mjs')
+    // The release bootstrap drives the workspace pnpm directly (never corepack), so
+    // the seam is the pnpm entry point itself: this fake CLI records its arguments
+    // and fails, which must abort the run before the validators are imported.
+    const worker = join(directory, 'pnpm-cli.mjs')
     writeFileSync(worker, "import { writeFileSync } from 'node:fs'; writeFileSync(process.env.WORKDSH_TEST_MARKER, JSON.stringify(process.argv.slice(2))); process.exit(42)\n")
-    const shim = join(shimDirectory, process.platform === 'win32' ? 'corepack.cmd' : 'corepack')
-    writeFileSync(shim, process.platform === 'win32'
-      ? '@"%WORKDSH_TEST_NODE%" "%WORKDSH_TEST_COREPACK%" %*\r\n'
-      : '#!/bin/sh\nexec "$WORKDSH_TEST_NODE" "$WORKDSH_TEST_COREPACK" "$@"\n')
-    if (process.platform !== 'win32') chmodSync(shim, 0o755)
     const preload = join(directory, 'test-platform.mjs')
     writeFileSync(preload, "if (process.platform === 'linux') Object.defineProperty(process, 'platform', { value: 'darwin' })\n")
     const result = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, join(directory, 'scripts/package-desktop-release.mjs'), '--source=local'], {
@@ -43,15 +39,13 @@ test('release bootstrap installs dependencies before loading package validators'
       timeout: 10_000,
       env: {
         ...process.env,
-        PATH: `${shimDirectory}${delimiter}${process.env.PATH ?? ''}`,
-        WORKDSH_TEST_NODE: process.execPath,
-        WORKDSH_TEST_COREPACK: worker,
+        WORKDSH_PNPM_CLI: worker,
         WORKDSH_TEST_MARKER: marker,
       },
     })
     assert.ifError(result.error)
     assert.match(result.stderr, /Install workspace dependencies failed with exit code 42/)
-    assert.deepEqual(JSON.parse(readFileSync(marker, 'utf8')), ['pnpm', 'install', '--frozen-lockfile'])
+    assert.deepEqual(JSON.parse(readFileSync(marker, 'utf8')), ['install', '--frozen-lockfile'])
   } finally { rmSync(directory, { recursive: true, force: true }) }
 })
 

@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join, relative, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DSH_VERSION } from './runtime-version.mjs'
 import { PRODUCT_PACKAGES, RELEASE_PACKAGES, PACKAGE_DIRECTORIES } from './workdsh-package-boundary.mjs'
@@ -36,7 +36,11 @@ const sourceRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: 
 const sourcePath = relative(sourceRoot, source) || '.'
 const sourceCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: source, encoding: 'utf8' }).trim()
 const sourceDirty = execFileSync('git', ['status', '--porcelain', '--untracked-files=all', '--', sourcePath, 'profiles', 'upstream.json'], { cwd: sourceRoot, encoding: 'utf8' }).trim().length > 0
-const corepack = process.platform === 'win32' ? 'corepack.cmd' : 'corepack'
+// Run the workspace's own pnpm, never through corepack: corepack leaves
+// COREPACK_ROOT in the child environment, and a lifecycle script that calls pnpm
+// again then re-enters corepack and trips the packageManager version gate.
+const pnpmManifest = createRequire(join(repositoryRoot, 'package.json')).resolve('pnpm')
+const pnpmCli = join(dirname(pnpmManifest), JSON.parse(readFileSync(pnpmManifest, 'utf8')).bin.pnpm)
 const packages = []
 const requiredPeers = {}
 mkdirSync(output, { recursive: true })
@@ -55,7 +59,7 @@ for (const name of RELEASE_PACKAGES) {
     if (requiredPeers[peer] && requiredPeers[peer] !== version) throw new Error('Conflicting runtime peer: ' + peer)
     requiredPeers[peer] = version
   }
-  execFileSync(corepack, ['pnpm', 'pack', '--pack-destination', output], { cwd: directory, stdio: 'pipe', shell: process.platform === 'win32' })
+  execFileSync(process.execPath, [pnpmCli, 'pack', '--pack-destination', output], { cwd: directory, stdio: 'pipe' })
   const packed = `${name}-${pkg.version}.tgz`
   const sha256 = createHash('sha256').update(readFileSync(join(output, packed))).digest('hex')
   const filename = `${name}-${pkg.version}-${sha256.slice(0, 16)}.tgz`

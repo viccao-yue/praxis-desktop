@@ -6,10 +6,10 @@ rem ============================================================
 rem  praxis neo launcher (ASCII only: a batch file with non-ASCII
 rem  text corrupts cmd's own file parsing on a non-UTF-8 console)
 rem
-rem    start.bat           ensure env (pnpm install) + start the Web front door
-rem    start.bat check     environment check only
-rem    start.bat build     rebuild workdsh-bundle first, then start
-rem    start.bat desktop   ensure env + build and launch the Electron shell
+rem    start-web.bat          ensure env (pnpm install) + start the Web front door
+rem    start-web.bat check    environment check only
+rem    start-web.bat build    rebuild workdsh-bundle first, then start
+rem    start-web.bat desktop  ensure env + build and launch the Electron shell
 rem
 rem  Requires Node.js >= 24.9.0, pnpm 11.28.5, and the member-host
 rem  installation at apps\desktop\build\workdsh-runtime\profiles\kaiwu.
@@ -92,7 +92,7 @@ exit /b 0
 
 :done_check
 echo.
-echo environment OK. run start.bat to launch the Web front door.
+echo environment OK. run start-web.bat to launch the Web front door.
 exit /b 0
 
 :run_desktop
@@ -158,6 +158,6 @@ exit /b 1
 :err_port_busy
 echo.
 echo [error] port %PORT% is taken by something that is not the praxis front door.
-echo         Change PORT at the top of start.bat, or stop that process first.
+echo         Change PORT at the top of start-web.bat, or stop that process first.
 pause
 exit /b 1

@@ -43,8 +43,9 @@ pnpm dev
 
 The middle two lines are one-time: they pack the shared packages into
 `apps/desktop/build/workdsh-profile-release`, which `dev` re-prepares on every run. On
-Windows, `start.bat desktop` at the repository root runs this whole chain from one
-double-click.
+Windows, `start-web.bat desktop` at the repository root runs this whole chain from one
+double-click; `start-web.sh desktop` is the macOS/Linux equivalent, written but not yet
+exercised on a Mac.
 
 `dev` builds the carrier, prepares its pinned Profile and primary runtime, then launches Electron. Keep graphical launch explicit. Headless verification uses:
 

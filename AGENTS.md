@@ -36,7 +36,7 @@
 
 ### 快速启动 Web（开发回路）
 
-- 一键：仓库根目录的 `start.bat`（纯 ASCII，别往里写中文——非 UTF-8 控制台下 cmd 会错位重解析自己的批处理并死循环）。它检查 Node/pnpm → `pnpm install --frozen-lockfile` → 确认安装根 → 起门并打开浏览器。`start.bat check` 只查环境，`start.bat build` 先重建 `workdsh-bundle`，`start.bat desktop` 走 `pnpm dev`。
+- 一键：仓库根目录的 `start-web.bat`（Windows）/ `start-web.sh`（macOS/Linux）（纯 ASCII，别往里写中文——非 UTF-8 控制台下 cmd 会错位重解析自己的批处理并死循环）。它检查 Node/pnpm → `pnpm install --frozen-lockfile` → 确认安装根 → 起门并打开浏览器。`start-web.bat check` 只查环境，`start-web.bat build` 先重建 `workdsh-bundle`，`start-web.bat desktop` 走 `pnpm dev`；`start-web.sh` 参数相同。`start-web.sh` 目前只写过、未在 macOS 实机验证，用之前先按 README 手动等价命令跑通一次。
 - 手动等价：`pnpm install --frozen-lockfile`，然后 `pnpm --filter workdsh-web run start --port 39077 --bind 127.0.0.1`（`pnpm web` 是同一件事的别名）。给该脚本传参**不要**加 `--`：pnpm 会原样透传，`start.mjs` 报 `unknown option --`。
 - 门只认一个安装根：默认 `apps/desktop/build/workdsh-runtime/profiles/kaiwu`（Desktop 构建产物，带 `profile-installation.json`）。成员 Host 从它装载整套 composition，因此成员 home 内**绝不**再出现 `node_modules`，也不要为 Web 单独打一套。缺它时按 `pnpm run build:packages` → `node apps/desktop/scripts/pack-workdsh-profile.mjs packages` → `pnpm --filter dsh-plugin-desktop run prepare:workdsh-runtime` 生成一次；`pack` 的输出目录必须是全新的（候选归档不可复用）。
 - 实例目录默认 `.praxis-web`（已 gitignore）：一个实例就是一个组织，`instance.json` 是名册，`/admin/*` 是控制面。首次启动由进程播种 `owner` 账号并把一次性口令打到控制台、写进 `<instance>/bootstrap.txt`（**没有** `/setup`，页面不发所有权）；用它登录后必须先设自己的密码，否则只能停在 `/password`。之后是 `/login`（账号 + 口令，不列名单），owner/admin 在 `/admin` 里只填账号与角色、由系统签发一次性口令（见 `docs/spec/20261204-web-account-provisioning.md`）。

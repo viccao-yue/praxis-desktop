@@ -113,7 +113,7 @@ function assertWindowsPackageHost(options: WindowsPackageOptions, artifact: stri
   const minor = Number(versionMatch?.[2])
   if (!((major === 22 && minor >= 19) || major === 24)) {
     throw new Error(
-      `Windows ${artifact} requires Node 22.19+ or Node 24.x with bundled Corepack; received ${options.nodeVersion}`,
+      `Windows ${artifact} requires Node 22.19+ or Node 24.x; received ${options.nodeVersion}`,
     )
   }
 }
