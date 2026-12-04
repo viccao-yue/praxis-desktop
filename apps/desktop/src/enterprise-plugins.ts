@@ -109,6 +109,14 @@ async function packIntoArchives(node:string,pnpm:string,directory:string,archive
   rmSync(stage,{recursive:true,force:true});
  }
 }
+function readCompatibleEnterprisePlugin(path:string,name:string,version:string):void{
+ if(!existsSync(path))throw Error('企业插件尚未完成安装：'+name);
+ const pkg=JSON.parse(readFileSync(path,'utf8')) as PackageManifest;
+ if(pkg.name!==name||!pkg.exports?.['./desktop']||pkg.peerDependencies?.['@deepseek-ai/dsh']!==version){
+  throw Error('企业插件与当前 DSH 不兼容：'+name);
+ }
+}
+
 export function installedEnterprisePlugins(profile:string,version:string):string[]{
  if(!existsSync(join(profile,'package.json')))return [];
  const manifest=JSON.parse(readFileSync(join(profile,'package.json'),'utf8')) as ProfileManifest;
@@ -118,10 +126,14 @@ export function installedEnterprisePlugins(profile:string,version:string):string
  const names:string[]=[];
  for(const name of enterprisePluginNames){
   if(!bundle&&![manifest.dependencies,manifest.optionalDependencies].some(section=>section?.[name]))continue;
-  const path=join(bundle?bundleRoot:profile,'node_modules',name,'package.json');
-  if(!existsSync(path))throw Error('企业插件尚未完成安装：'+name);
-  const pkg=JSON.parse(readFileSync(path,'utf8'));
-  if(pkg.name!==name||!pkg.exports?.['./desktop']||pkg.peerDependencies?.['@deepseek-ai/dsh']!==version)throw Error('企业插件与当前 DSH 不兼容：'+name);
+  // Nested media under 企业连接 is the pack source; Host may still load a prior
+  // top-level compose from enterprise-plugin-archives. Require both when present.
+  const nested=join(bundle?bundleRoot:profile,'node_modules',name,'package.json');
+  readCompatibleEnterprisePlugin(nested,name,version);
+  const composed=manifest.dependencies?.[name]??manifest.optionalDependencies?.[name];
+  if(typeof composed==='string'&&composed.includes('enterprise-plugin-archives')){
+   readCompatibleEnterprisePlugin(join(profile,'node_modules',name,'package.json'),name,version);
+  }
   names.push(name);
  }
  return names;
