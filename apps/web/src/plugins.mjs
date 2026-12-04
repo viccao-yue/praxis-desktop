@@ -3,7 +3,7 @@
  *
  * Two jobs live here, and both exist because the composition is now one shared
  * profile that any member may change through DSH's own surfaces
- * (`docs/spec/20261203-web-plugins.md`):
+ * (`docs/adr/batch1/B1-005：一份共享profile，每人一份门层.md`):
  *
  *   1. **A way back.** A composition is snapshotted every time it actually boots.
  *      "The last combination that worked" is the only recovery a hand-edited shared

@@ -81,7 +81,7 @@ forbidden-endpoint`, and the Host never sees the request:
 `pluginManager/*` and `pluginMarket/*` used to be refused for everyone. They are not
 any more: one shared profile means one composition, and installing, removing and
 configuring a plugin is everybody's work in DSH's own plugin page and plugin market
-(`docs/spec/20261203-web-plugins.md`).
+(`docs/adr/batch1/B1-005：一份共享profile，每人一份门层.md`).
 
 `credentials/describe` stays open: it answers "is a key configured", which cannot
 change anything and which the official interface asks while rendering. A settings
@@ -164,7 +164,7 @@ until it is, use the manual commands above there.
   answers with a one-time password shown exactly once.
 - **Lost or expired** — `node apps/web/scripts/start.mjs --rotate-owner-otp` re-issues the
   owner's; anybody else gets theirs re-issued from the console's member row.
-  See `docs/spec/20261204-web-account-provisioning.md`.
+  See `docs/adr/batch1/B1-008：一次性口令加进程播种owner.md`.
 
 Options: `--port`, `--bind`, `--instance <dir>`, `--installation <dir>` (the directory
 member hosts boot from — the one the Desktop build produces, holding

@@ -68,7 +68,7 @@ profile 里装东西。组织保证的是「一套经过验证的组合 + 一条
 | `dynamicCordisRunner/*` · `account/*` | `member` | 开发者检查器与桌面账号面 |
 
 `pluginManager/*` 与 `pluginMarket/*` **不再是禁止项**：一份共享 profile 意味着只有一套组合，装/卸/配插件
-是全员在 DSH 官方插件页与插件广场里的事（见 `docs/spec/20261203-web-plugins.md`）。
+是全员在 DSH 官方插件页与插件广场里的事（见 `docs/adr/batch1/B1-005：一份共享profile，每人一份门层.md`）。
 
 `credentials/describe` 保留：它只回答「某个路由配了密钥没有」，改不了任何东西，官方界面渲染时
 要问它。前台读不出命名空间的设置写也一并拒绝——fail closed 不会削掉任何人应得的东西。

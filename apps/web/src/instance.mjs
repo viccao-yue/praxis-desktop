@@ -173,7 +173,7 @@ export function capabilityReport(layout) {
  *
  * The plugin manager and the plugin settings page are deliberately **not** here:
  * installing, removing, enabling and configuring plugins is something every member
- * may do, through DSH's own surfaces (`docs/spec/20261203-web-plugins.md`).
+ * may do, through DSH's own surfaces (`docs/adr/batch1/B1-005：一份共享profile，每人一份门层.md`).
  *
  * `open-in-app` is closed for the same reason the workspace picker is: it hands a
  * path to the operating system's own applications, and this Host runs on a

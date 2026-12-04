@@ -146,7 +146,7 @@ export function createAdminApi(options) {
    *
    * The administrator never types a password — the response carries a one-time
    * password, which is the only time it exists in plaintext. See
-   * `docs/spec/20261204-web-account-provisioning.md`.
+   * `docs/adr/batch1/B1-008：一次性口令加进程播种owner.md`.
    */
   const addMember = async (actor, request) => {
     assertAdministrator(actor)

@@ -53,7 +53,7 @@ test('the instance control plane is closed to every role', () => {
 })
 
 test('plugins belong to everybody now: DSH owns the surface, not the door', () => {
-  // `docs/spec/20261203-web-plugins.md`: one shared profile, and every member may
+  // `docs/adr/batch1/B1-005：一份共享profile，每人一份门层.md`: one shared profile, and every member may
   // install, remove and configure through the official plugin page and the market.
   for (const endpoint of [
     'pluginManager/installBundle',

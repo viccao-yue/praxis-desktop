@@ -161,7 +161,7 @@ test('a member host has no surface this shell cannot honour, and keeps the plugi
     // provider set, and in a shared profile that set is the organization's.
     assert.match(patch, /- id: ui-settings-models\n {2}disabled: true$/m, 'the model settings page must be off')
     // The plugin surfaces are the opposite: they are how everybody installs and
-    // configures plugins (`docs/spec/20261203-web-plugins.md`).
+    // configures plugins (`docs/adr/batch1/B1-005：一份共享profile，每人一份门层.md`).
     for (const id of ['ui-plugin-manager', 'ui-settings-plugins']) {
       assert.equal(new RegExp(`- id: ${id}\\n {2}disabled: true$`, 'm').test(patch), false, `${id} must stay available`)
     }

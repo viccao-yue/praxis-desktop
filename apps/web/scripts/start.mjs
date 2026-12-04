@@ -16,7 +16,7 @@
  * First start has no accounts, so this process *seeds* one: the owner account is
  * `owner`, its credential is a one-time password printed here and written to
  * `<instance>/bootstrap.txt`, and it is spent the moment the owner sets a password.
- * There is no page that hands out ownership — see `docs/spec/20261204-web-account-provisioning.md`.
+ * There is no page that hands out ownership — see `docs/adr/batch1/B1-008：一次性口令加进程播种owner.md`.
  */
 
 import { existsSync, mkdirSync } from 'node:fs'

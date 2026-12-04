@@ -26,7 +26,7 @@
  *
  * Plugins used to be on the closed side. They are not any more: one shared profile
  * means one composition, and the answer to "who may install a plugin" is "everybody,
- * through DSH's own surfaces" (`docs/spec/20261203-web-plugins.md`). What a member
+ * through DSH's own surfaces" (`docs/adr/batch1/B1-005：一份共享profile，每人一份门层.md`). What a member
  * still cannot do is author their own identity, their own model policy or a
  * re-enabled organization panel into that profile — the door layer outranks it.
  */
@@ -39,7 +39,7 @@ import { ROLE_RANK } from './roster.mjs'
  * Plugins are deliberately **not** here any more: the organization runs one shared
  * profile, so installing, removing and configuring a plugin is a member's own work
  * in DSH's own surfaces — the plugin page, the plugin market, the settings forms.
- * See `docs/spec/20261203-web-plugins.md`.
+ * See `docs/adr/batch1/B1-005：一份共享profile，每人一份门层.md`.
  *
  * `credentials/describe` is deliberately *not* here: it answers "is a key
  * configured for this route", which the official interface asks while rendering,

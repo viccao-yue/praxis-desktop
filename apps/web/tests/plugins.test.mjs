@@ -2,7 +2,7 @@
  * The composition snapshot history and the circuit breaker, pinned without a Host.
  *
  * These two are the only recovery this shell can honestly offer for a shared
- * profile (`docs/spec/20261203-web-plugins.md`): the front door never sees who
+ * profile (`docs/adr/batch1/B1-005：一份共享profile，每人一份门层.md`): the front door never sees who
  * installed what, so the unit of recovery is the whole composition — "the last
  * combination that booted" — and a broken composition must roll back once, not
  * restart every member forever.

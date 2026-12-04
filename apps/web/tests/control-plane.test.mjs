@@ -394,7 +394,7 @@ test('a member may never reach the organization-owned model and credential surfa
 
     // Plugins are the exception on purpose: one shared profile means one composition,
     // and the official plugin page and market are how anybody changes it
-    // (`docs/spec/20261203-web-plugins.md`).
+    // (`docs/adr/batch1/B1-005：一份共享profile，每人一份门层.md`).
     for (const endpoint of ['pluginManager/installBundle', 'pluginMarket/search']) {
       const response = await instance.carol.rpc(endpoint, {})
       assert.equal(response.status, 200, endpoint)
@@ -878,7 +878,7 @@ test('a member can sign out and their cookie stops working', async () => {
 // ---- the plugin ops surface -------------------------------------------------
 // One shared composition means one place to look at it and three ways to recover.
 // Installing stays DSH's business; these routes only observe, snapshot, roll back
-// and rotate (`docs/spec/20261203-web-plugins.md`).
+// and rotate (`docs/adr/batch1/B1-005：一份共享profile，每人一份门层.md`).
 
 test('the plugin ops surface is an administrator surface', async () => {
   const instance = await bootstrapped()

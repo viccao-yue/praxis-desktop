@@ -333,7 +333,7 @@ test('one instance isolates members by process and shares only what it owns', { 
   // Only members who have signed in own a home: a roster entry is not a process.
   assert.deepEqual(homes, ['carol', 'dave'])
   // One profile for the whole organization, outside every member home
-  // (`docs/spec/20261203-web-plugins.md`): that is what makes a plugin one member
+  // (`docs/adr/batch1/B1-005：一份共享profile，每人一份门层.md`): that is what makes a plugin one member
   // installs visible to the others.
   const profile = resolve(instanceRoot, 'profile')
   assert.equal(existsSync(resolve(profile, 'package.json')), true, 'the shared profile exists')
@@ -360,7 +360,7 @@ test('one instance isolates members by process and shares only what it owns', { 
   // ---- plugins are the organization's, and anybody may change them ------
   // The door no longer refuses the plugin surfaces: one shared profile means one
   // composition, and DSH's own plugin page and plugin market are how it changes
-  // (`docs/spec/20261203-web-plugins.md`).
+  // (`docs/adr/batch1/B1-005：一份共享profile，每人一份门层.md`).
   const listed = await rpc(carol.cookie, 'pluginManager/listBundles', {})
   assert.notEqual(listed.http, 403, 'a member reaches the official plugin manager')
   assert.equal(listed.http, 200, `the Host answers listBundles: ${JSON.stringify(listed).slice(0, 200)}`)
