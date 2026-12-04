@@ -21,6 +21,34 @@ import { writeMemberHostLauncher } from './launcher.mjs'
 import { recoverFromFailedBoot, rememberWorkingComposition, toggleSignatureOf } from './plugins.mjs'
 
 const PROBE_TIMEOUT_MS = 2_000
+
+/**
+ * How long a stale host may keep serving after a policy change.
+ *
+ * Long enough for a pending unary request to finish, short enough that "I saved
+ * the model" means "it works now". A page's WebSocket does not extend it: the
+ * client reconnects on its own backoff and lands on the host with the new policy.
+ */
+const STALE_DRAIN_MS = 2_000
+
+/**
+ * Whether a stale host may be stopped right now.
+ *
+ * No pending unary request ⇒ stop at once. Otherwise wait out the drain window: a
+ * policy change has to land even while somebody keeps a conversation open, and the
+ * page reconnects on its own. Streams never block this — that is the whole point of
+ * counting them apart from `unary`.
+ *
+ * @param host - one host record.
+ * @param now - current time in ms, for the tests.
+ */
+export function staleReplaced(host, now = Date.now()) {
+  if (host?.stale !== true) return false
+  if ((host.unary ?? 0) === 0) return true
+  const since = typeof host.staleSince === 'number' && host.staleSince > 0 ? host.staleSince : now
+  return now - since >= STALE_DRAIN_MS
+}
+
 /**
  * How long a member host may take to answer its first request.
  *
@@ -61,7 +89,9 @@ export function createSupervisor(options) {
   const idleMs = Math.max(0, (options.idleMinutes ?? 15) * 60_000)
   /**
    * The supervisor's own state, per member:
-   * `{ child, port, cookie, revision, lastUsed, ready, inFlight, stale }`.
+   * `{ child, port, cookie, revision, lastUsed, ready, unary, streams, stale }`.
+   * `unary` counts requests that must finish; `streams` counts the long-lived
+   * carriers (the page's WebSocket) that a client re-establishes on its own.
    */
   const hosts = new Map()
   const starting = new Map()
@@ -212,7 +242,7 @@ export function createSupervisor(options) {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, DSH_HOME: home },
     })
-    const host = { child, port, cookie: undefined, revision: revisionOf(memberId), lastUsed: Date.now(), ready: false, inFlight: 0, stale: false }
+    const host = { child, port, cookie: undefined, revision: revisionOf(memberId), lastUsed: Date.now(), ready: false, unary: 0, streams: 0, stale: false, staleSince: 0 }
     hosts.set(memberId, host)
     transcripts.set(memberId, '')
     const collect = chunk => {
@@ -286,47 +316,59 @@ export function createSupervisor(options) {
    * done with it.
    *
    * A host whose deployment revision changed is marked `stale` rather than
-   * stopped here: stopping mid-flight is what turned a model save into a 502.
-   * The stale host keeps serving, and the sweep replaces it once nothing is
-   * in flight.
+   * stopped here: stopping mid-request is what turned a model save into a 502.
+   * The stale host keeps serving until the sweep replaces it — immediately when
+   * nothing is pending, and after {@link STALE_DRAIN_MS} at the latest, because a
+   * policy change must reach the product instead of waiting for an idle page.
    *
+   * @param memberId - the member.
+   * @param options - `{ stream }`: true for the long-lived carrier (a WebSocket),
+   *   false for a request that must finish before the host may be replaced.
    * @returns `{ port, cookie, release }`; call `release` when the exchange ends.
    */
-  const ensure = async memberId => {
+  const ensure = async (memberId, options = {}) => {
     if (closing) throw new Error('instance: supervisor is shutting down')
+    // A stream is the page's carrier, not work in progress: the client reconnects
+    // with its own backoff when the socket drops. Counting it as a pending request
+    // would mean a host can never be replaced while somebody has the page open —
+    // which is exactly how a model policy change used to need a service restart.
+    const stream = options.stream === true
+    const lease = host => {
+      if (stream) host.streams += 1
+      else host.unary += 1
+      return { port: host.port, cookie: host.cookie, release: () => releaseHost(memberId, stream) }
+    }
     const existing = hosts.get(memberId)
     if (existing !== undefined && existing.ready) {
       if (existing.revision !== revisionOf(memberId)) {
         if (!existing.stale) {
           log('revision-changed', { member: memberId, port: existing.port })
           existing.stale = true
+          existing.staleSince = Date.now()
         }
       }
       existing.lastUsed = Date.now()
-      existing.inFlight += 1
-      return { port: existing.port, cookie: existing.cookie, release: () => releaseHost(memberId) }
+      return lease(existing)
     }
     const pending = starting.get(memberId)
     if (pending === undefined) {
       const startingPromise = spawnWithBreaker(memberId)
-        .then(host => {
-          host.inFlight += 1
-          return { port: host.port, cookie: host.cookie, release: () => releaseHost(memberId) }
-        })
+        .then(host => lease(host))
         .finally(() => starting.delete(memberId))
       starting.set(memberId, startingPromise)
       return startingPromise
     }
     const settled = await pending
     const host = hosts.get(memberId)
-    if (host !== undefined) host.inFlight += 1
-    return { ...settled, release: () => releaseHost(memberId) }
+    if (host !== undefined) return lease(host)
+    return settled
   }
 
-  const releaseHost = memberId => {
+  const releaseHost = (memberId, stream) => {
     const host = hosts.get(memberId)
     if (host === undefined) return
-    host.inFlight = Math.max(0, host.inFlight - 1)
+    if (stream) host.streams = Math.max(0, host.streams - 1)
+    else host.unary = Math.max(0, host.unary - 1)
     host.lastUsed = Date.now()
   }
 
@@ -334,13 +376,18 @@ export function createSupervisor(options) {
     const now = Date.now()
     for (const [memberId, host] of hosts) {
       if (!host.ready) continue
-      // Replace a stale host only once nothing is being served by it.
-      if (host.stale && host.inFlight === 0) {
-        log('revision-restart', { member: memberId, port: host.port })
+      // A stale host is replaced as soon as no request is pending, and in any case
+      // once the drain window has passed: a policy change must not wait for a page
+      // to become idle. A page's WebSocket is cut here on purpose — the client
+      // reconnects on its own backoff and lands on the host that has the new policy.
+      if (staleReplaced(host, now)) {
+        log('revision-restart', { member: memberId, port: host.port, unary: host.unary, streams: host.streams, forced: host.unary > 0 })
         stop(memberId)
         continue
       }
-      if (idleMs === 0 || host.inFlight > 0) continue
+      // Idling is about resources, not policy: a page somebody still has open keeps
+      // its host, so its stream counts here even though it does not block rotation.
+      if (idleMs === 0 || host.unary > 0 || host.streams > 0) continue
       if (now - host.lastUsed < idleMs) continue
       log('idle-stop', { member: memberId })
       stop(memberId)
@@ -360,21 +407,25 @@ export function createSupervisor(options) {
    *
    * A model policy change is a deployment change for every member at once, and
    * waiting for each of them to be asked for a page before noticing would leave a
-   * running instance serving the previous providers. Nothing is stopped here: the
-   * sweep replaces a stale host only once it is answering nothing.
+   * running instance serving the previous providers. The sweep then replaces them
+   * right away when idle, and after {@link STALE_DRAIN_MS} otherwise, so the change
+   * always lands without a service restart.
    */
   const invalidate = () => {
     let marked = 0
+    const now = Date.now()
     for (const host of hosts.values()) {
       if (!host.ready) continue
+      if (!host.stale) host.staleSince = now
       host.stale = true
       marked += 1
     }
     if (marked > 0) {
       log('invalidate', { hosts: marked })
-      // Replace them promptly rather than at the next idle interval; a host that
-      // is mid-request is still safe because the sweep waits for `inFlight`.
-      setTimeout(sweep, 1_000).unref()
+      // One pass now (rotates everything idle) and one after the drain window
+      // (rotates what was busy). The interval sweep remains the backstop.
+      setTimeout(sweep, 0).unref()
+      setTimeout(sweep, STALE_DRAIN_MS + 250).unref()
     }
     return marked
   }
@@ -386,6 +437,6 @@ export function createSupervisor(options) {
     invalidate,
     idleMs,
     revision: revisionOf,
-    status: () => [...hosts].map(([memberId, host]) => ({ member: memberId, port: host.port, ready: host.ready, revision: host.revision, stale: host.stale === true, inFlight: host.inFlight })),
+    status: () => [...hosts].map(([memberId, host]) => ({ member: memberId, port: host.port, ready: host.ready, revision: host.revision, stale: host.stale === true, unary: host.unary, streams: host.streams })),
   }
 }

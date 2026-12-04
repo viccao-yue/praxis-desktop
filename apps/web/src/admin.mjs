@@ -11,8 +11,10 @@
  * they meet a namespace that is not there.
  */
 import {
+  PROVIDER_APIS,
   credentialRefConfigured,
   credentialRefOf,
+  normalizeModelPolicy,
   readModelPolicy,
   setCredentialRef,
   unsetCredentialRef,
@@ -38,8 +40,10 @@ import {
   updateMember,
   writeRoster,
 } from './roster.mjs'
-import { rmSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { capabilityReport, SWITCHABLE_BUNDLES } from './instance.mjs'
+import { REPOSITORY_ROOT } from './composition.mjs'
 import {
   clearBreaker,
   listSnapshots,
@@ -52,6 +56,28 @@ import {
 
 const MEMBER_PATH = /^\/admin\/members\/([^/]+)$/
 const MEMBER_OTP_PATH = /^\/admin\/members\/([^/]+)\/otp$/
+
+/**
+ * The checked-in pi-ai catalog snapshot.
+ *
+ * The front door must not import pi-ai (a Host-side library), so it describes a
+ * provider route from this file instead: which ids are built in, what endpoint and
+ * protocols they default to. `scripts/pi-ai-catalog.test.mjs` keeps it honest.
+ */
+const CATALOG_FILE = join(REPOSITORY_ROOT, 'profiles', 'shared', 'pi-ai-catalog.json')
+
+function readCatalog() {
+  try {
+    const document = JSON.parse(readFileSync(CATALOG_FILE, 'utf8'))
+    const providers = document?.providers
+    if (providers === null || typeof providers !== 'object' || Array.isArray(providers)) throw new Error('providers must be a mapping')
+    return { generatedFrom: document.generatedFrom ?? null, providers }
+  } catch {
+    // A deployment without the snapshot still serves hand-declared routes; it just
+    // cannot tell which ids are built in, so every route is treated as custom.
+    return { generatedFrom: null, providers: {} }
+  }
+}
 
 const decode = value => {
   try {
@@ -71,6 +97,8 @@ export function createAdminApi(options) {
   const log = options.log ?? (() => {})
   /** Re-read on every request: the document is the authority, not a cache. */
   const rosterNow = () => readRoster(layout)
+  /** The built-in catalog, read once: it is a checked-in file, not a runtime fact. */
+  const catalog = readCatalog()
 
   const modelView = () => {
     const policy = readModelPolicy(layout.modelsFile)
@@ -83,6 +111,7 @@ export function createAdminApi(options) {
           api: provider.api ?? null,
           baseURL: provider.baseURL ?? null,
           models: provider.models ?? null,
+          catalog: catalog.providers[route] ?? null,
           credentialRef,
           credentialSet: credentialRefConfigured(layout.credentialsFile, credentialRef),
         }
@@ -217,16 +246,58 @@ export function createAdminApi(options) {
     return modelView()
   }
 
+  /**
+   * The built-in provider catalog the console renders its preset picker from.
+   *
+   * Read-only and public to administrators: it is the same fixed list the server
+   * validates against, so the console never has to guess a default endpoint.
+   */
+  const readModelCatalog = actor => {
+    assertAdministrator(actor)
+    return catalog
+  }
+
+  /**
+   * A route the built-in catalog does not ship must describe itself completely.
+   *
+   * This is a product rule, not a data-shape rule, which is why it lives here: only
+   * this process knows which ids are built in. A catalog route may override just its
+   * endpoint (a gateway in front of `openai`); a hand-declared one that leaves the
+   * protocol or the endpoint out would fail at the first request with
+   * `needs a baseURL; the installed catalog does not describe this route`.
+   */
+  const assertRoutesComplete = policy => {
+    for (const [route, provider] of Object.entries(policy.providers)) {
+      if (catalog.providers[route] !== undefined) continue
+      if (provider.api === undefined) {
+        throw controlError('invalid-input', `自定义路由 ${route} 必须选择 API 类型（${PROVIDER_APIS.join(' / ')}）`)
+      }
+      if (provider.baseURL === undefined) {
+        throw controlError('invalid-input', `自定义路由 ${route} 必须填写 baseURL：内置目录里没有这个路由`)
+      }
+    }
+  }
+
   const writeModels = async (actor, request) => {
     assertAdministrator(actor)
     const body = await readJson(request)
     if (!body.ok) throw controlError('invalid-input', body.error)
+    let normalized
+    try {
+      normalized = normalizeModelPolicy(body.value)
+      assertRoutesComplete(normalized)
+    } catch (error) {
+      if (error instanceof ControlError) throw error
+      throw controlError('invalid-input', String(error?.message ?? error))
+    }
     let policy
     try {
-      policy = writeModelPolicy(layout.modelsFile, body.value)
+      policy = writeModelPolicy(layout.modelsFile, normalized)
     } catch (error) {
       throw controlError('invalid-input', String(error?.message ?? error))
     }
+    // Immediately, not at the next idle sweep: the member's page is already open, so
+    // waiting would mean "I saved a model and nothing happened".
     const replaced = supervisor.invalidate()
     audit.record(actor.id, 'model.policy', { routes: Object.keys(policy.providers), defaultModel: policy.defaultModel })
     log('model-policy', { routes: Object.keys(policy.providers), replaced })
@@ -386,6 +457,7 @@ export function createAdminApi(options) {
       else if (pathname === '/admin/ownership' && method === 'POST') result = await transfer(actor, request)
       else if (pathname === '/admin/models' && method === 'GET') result = { body: readModels(actor) }
       else if (pathname === '/admin/models' && method === 'PUT') result = await writeModels(actor, request)
+      else if (pathname === '/admin/model-catalog' && method === 'GET') result = { body: readModelCatalog(actor) }
       else if (pathname === '/admin/models/credential' && method === 'PUT') result = await setModelCredential(actor, request)
       else if (pathname === '/admin/models/credential' && method === 'DELETE') result = clearModelCredential(actor, url)
       else if (pathname === '/admin/audit' && method === 'GET') result = { body: listAudit(actor, url) }

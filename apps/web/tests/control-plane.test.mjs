@@ -617,6 +617,65 @@ test('the model policy is an organization decision, and the key never echoes bac
   }
 })
 
+test('a built-in route may override only its endpoint, and a custom route must describe itself', async () => {
+  const instance = await bootstrapped()
+  try {
+    // 预设 + 覆写 baseURL + 列出模型：协议由目录给，管理员只换地址。
+    // 这条以前被「有 baseURL 就必须给 api」的规则拒掉。
+    const preset = await instance.owner.put('/admin/models', {
+      providers: { deepseek: { apiKeyEnv: 'DEEPSEEK_API_KEY', baseURL: 'https://gw.internal/v1', models: [{ id: 'deepseek-flash' }] } },
+    })
+    assert.equal(preset.status, 200)
+    const deepseek = preset.body.providers.find(provider => provider.route === 'deepseek')
+    assert.ok(deepseek.catalog.modelCount > 0, 'the console needs the catalog facts to describe a preset route')
+
+    // 自定义路由：缺协议、缺 baseURL 都是 400，两个都给了才 200。
+    const noApi = await instance.owner.put('/admin/models', {
+      providers: { 'my-gw': { apiKeyEnv: 'LLM_MY_GW_API_KEY', baseURL: 'https://gw.internal/v1' } },
+    })
+    assert.equal(noApi.status, 400)
+    assert.match(noApi.body.message, /API 类型/u)
+
+    const noBase = await instance.owner.put('/admin/models', {
+      providers: { 'my-gw': { apiKeyEnv: 'LLM_MY_GW_API_KEY', api: 'openai-completions' } },
+    })
+    assert.equal(noBase.status, 400)
+    assert.match(noBase.body.message, /baseURL/u)
+
+    const custom = await instance.owner.put('/admin/models', {
+      providers: {
+        'my-gw': { apiKeyEnv: 'LLM_MY_GW_API_KEY', api: 'openai-completions', baseURL: 'https://gw.internal/v1', models: [{ id: 'internal-large' }] },
+      },
+    })
+    assert.equal(custom.status, 200)
+    assert.equal(custom.body.providers.find(provider => provider.route === 'my-gw').catalog, null)
+
+    // 自定义模式复用内置 ID：等同覆写内置路由，仍然合法。
+    const override = await instance.owner.put('/admin/models', {
+      providers: { openai: { apiKeyEnv: 'OPENAI_API_KEY', api: 'openai-completions', baseURL: 'https://gw.internal/openai' } },
+    })
+    assert.equal(override.status, 200)
+    assert.notEqual(override.body.providers.find(provider => provider.route === 'openai').catalog, null)
+  } finally {
+    await instance.close()
+  }
+})
+
+test('the provider catalog is an administrator read', async () => {
+  const instance = await bootstrapped()
+  try {
+    const catalog = await instance.owner.get('/admin/model-catalog')
+    assert.equal(catalog.status, 200)
+    assert.ok(Object.keys(catalog.body.providers).length >= 40, 'the console\'s preset picker needs the built-in catalog')
+    assert.ok(catalog.body.providers.deepseek.baseURLs.includes('https://api.deepseek.com'))
+
+    await instance.carol.post('/login', { memberId: 'carol', secret: 'carol-secret' })
+    assert.equal((await instance.carol.get('/admin/model-catalog')).status, 403)
+  } finally {
+    await instance.close()
+  }
+})
+
 test('a member cannot read or write the organization model policy', async () => {
   const instance = await bootstrapped()
   try {

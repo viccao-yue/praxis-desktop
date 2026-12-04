@@ -62,11 +62,25 @@ dialog.otp::backdrop{background:#0009}
 .otp-title{margin:0 0 .6rem;font-weight:600}
 .otp-line{margin:.2rem 0;font-size:.85rem;color:#93a0b8}
 code.otp-code{display:block;margin:.7rem 0;padding:.6rem .8rem;border:1px solid #2a3040;border-radius:9px;background:#0f1115;font:600 1.05rem/1.4 ui-monospace,Consolas,monospace;letter-spacing:.06em;user-select:all}
+/* Route mode: two seat-shaped buttons, one form underneath. */
+.segmented{display:inline-flex;gap:.2rem;padding:.2rem;margin:.4rem 0 .2rem;border:1px solid #222839;border-radius:10px;background:#0f1115}
+button.seg{background:transparent;border:0;color:#93a0b8;padding:.35rem .85rem;border-radius:8px;font:inherit;font-size:.82rem;cursor:pointer}
+button.seg[aria-pressed=true]{background:#1b2231;color:#e9edf5;box-shadow:inset 0 0 0 1px #2a3040}
+form[data-mode=preset] [data-mode-only=custom],form[data-mode=custom] [data-mode-only=preset]{display:none}
+span.readonly{display:inline-block;padding:.42rem .55rem;border:1px dashed #2a3040;border-radius:8px;color:#93a0b8;font-size:.82rem;min-width:9rem}
+.modelRows{display:flex;flex-direction:column;gap:.35rem;flex-basis:100%}
+.modelRow{display:flex;gap:.35rem;align-items:center}
+.modelRow input{min-width:14rem}
+#baseUrlInput{min-width:22rem}
+#secretInput{min-width:18rem}
+.modelRow button.act{margin:0}
+.chip{display:inline-block;margin-left:.45rem;padding:.05rem .45rem;border-radius:999px;border:1px solid #2a3040;color:#93a0b8;font-size:.72rem;vertical-align:middle}
+.chip.override{color:#ffd479;border-color:#4a3d1d}
 `
 
 const SCRIPT = String.raw`
 const ROLE_RANK = { member: 1, admin: 2, owner: 3 }
-const state = { self: null, owner: null, members: [], models: { providers: [], defaultModel: null } }
+const state = { self: null, owner: null, members: [], models: { providers: [], defaultModel: null }, catalog: { generatedFrom: null, providers: {} } }
 
 const byId = id => document.getElementById(id)
 const errorBox = byId('error')
@@ -201,13 +215,45 @@ function providerMap() {
   return map
 }
 
+/** The built-in catalog, as the server validated it; the console only renders it. */
+const catalogEntry = route => (state.catalog && state.catalog.providers ? state.catalog.providers[route] : undefined)
+const catalogRoutes = () => Object.keys((state.catalog && state.catalog.providers) || {}).sort()
+
+/** A route's credential reference: the same derivation the server uses. */
+const credentialRefFor = route => 'LLM_' + String(route).toUpperCase().replace(/[^A-Z0-9]+/g, '_') + '_API_KEY'
+
+/** How this route came to exist: built in, built in with overrides, or hand declared. */
+function routeChip(provider) {
+  if (provider.catalog === null) return el('span', { className: 'chip' }, '自定义')
+  if (provider.api || provider.baseURL || provider.models) return el('span', { className: 'chip override' }, '覆写内置')
+  return el('span', { className: 'chip' }, '预设')
+}
+
+function apiText(provider) {
+  if (provider.api) return provider.api
+  const apis = provider.catalog ? provider.catalog.apis : []
+  return apis.length > 0 ? '跟随目录：' + apis.join(' / ') : '跟随目录'
+}
+
+function baseText(provider) {
+  if (provider.baseURL) return provider.baseURL
+  const urls = provider.catalog ? provider.catalog.baseURLs : []
+  if (urls.length === 0) return '目录没给默认 endpoint'
+  if (urls.length === 1) return '目录默认：' + urls[0]
+  return '按模型不同：' + urls[0] + ' 等 ' + urls.length + ' 个'
+}
+
+function modelsText(provider) {
+  if (provider.models) return provider.models.length > 0 ? provider.models.map(model => model.id).join('、') : '（空）'
+  const count = provider.catalog ? provider.catalog.modelCount : 0
+  return count > 0 ? '目录全部 ' + count + ' 个' : '（该路由没有模型）'
+}
+
 function providerCard(provider) {
   const row = el('div', { className: 'row' })
   const keyed = provider.credentialSet
-  row.append(el('button', {
-    className: 'act primary',
-    onClick: () => setKey(provider),
-  }, keyed ? '轮换密钥' : '设置密钥'))
+  row.append(el('button', { className: 'act', onClick: () => loadRoute(provider.route) }, '编辑'))
+  row.append(el('button', { className: 'act primary', onClick: () => setKey(provider) }, keyed ? '轮换密钥' : '设置密钥'))
   if (keyed) {
     row.append(el('button', {
       className: 'act danger',
@@ -219,21 +265,21 @@ function providerCard(provider) {
   row.append(el('button', { className: 'act', onClick: () => removeProvider(provider) }, '移除路由'))
 
   const facts = el('dl', {},
-    el('dt', {}, '路由'), el('dd', {}, provider.route),
-    el('dt', {}, '协议'), el('dd', {}, provider.api || '（内置目录）'),
-    el('dt', {}, 'baseURL'), el('dd', {}, provider.baseURL || '（内置目录）'),
-    el('dt', {}, '模型'), el('dd', {}, provider.models ? provider.models.map(model => model.id).join('、') : '（目录默认）'),
+    el('dt', {}, 'Provider ID'), el('dd', {}, provider.route),
+    el('dt', {}, 'API 类型'), el('dd', {}, apiText(provider)),
+    el('dt', {}, 'baseURL'), el('dd', {}, baseText(provider)),
+    el('dt', {}, '模型'), el('dd', {}, modelsText(provider)),
     el('dt', {}, '密钥引用'), el('dd', {}, provider.credentialRef),
     el('dt', {}, '密钥'), el('dd', {}, pill(keyed ? '已配置' : '未配置', keyed ? 'active' : 'suspended')))
 
-  return el('div', { className: 'card' }, el('h3', {}, provider.displayName), facts, row)
+  return el('div', { className: 'card' }, el('h3', {}, provider.displayName, routeChip(provider)), facts, row)
 }
 
 function renderModels() {
   const host = byId('modelCards')
   host.replaceChildren()
   if (state.models.providers.length === 0) {
-    host.append(el('p', { className: 'hint' }, '还没有配置任何模型路由。成员登录后看不到可用模型，也就无法发起会话。'))
+    host.append(el('p', { className: 'hint' }, '还没有配置任何模型。成员登录后看不到可用模型，也就无法发起会话。'))
   }
   state.models.providers.forEach(provider => host.append(providerCard(provider)))
 
@@ -249,7 +295,111 @@ function renderModels() {
     return found && found.models ? found.models.map(model => model.id) : []
   }
   byId('defaultModel').value = (state.models.defaultModel && state.models.defaultModel.model) || modelsOf(select.value)[0] || ''
-  select.onchange = () => { byId('defaultModel').value = modelsOf(select.value)[0] || '' }
+  select.onchange = () => {
+    byId('defaultModel').value = modelsOf(select.value)[0] || ''
+  }
+  fillPresetOptions()
+  syncForm()
+}
+
+// ---- the route form: one form, two modes -----------------------------------
+
+let formMode = 'preset'
+
+function setMode(mode) {
+  formMode = mode
+  byId('addProvider').dataset.mode = mode
+  document.querySelectorAll('#routeMode button.seg').forEach(function (button) {
+    button.setAttribute('aria-pressed', String(button.dataset.mode === mode))
+  })
+  syncForm()
+}
+
+/** The route the form currently points at. */
+function formRoute() {
+  return formMode === 'preset' ? byId('presetRoute').value : byId('routeInput').value.trim()
+}
+
+function fillPresetOptions() {
+  const select = byId('presetRoute')
+  const previous = select.value
+  const routes = catalogRoutes()
+  select.replaceChildren.apply(select, routes.map(function (route) {
+    const entry = catalogEntry(route)
+    return el('option', { value: route }, route + '（' + entry.modelCount + ' 个模型）')
+  }))
+  if (routes.indexOf(previous) >= 0) select.value = previous
+  else if (routes.length > 0) select.value = routes.indexOf('deepseek') >= 0 ? 'deepseek' : routes[0]
+}
+
+/** Keep the read-only fields and the placeholders honest for this mode and route. */
+function syncForm() {
+  if (byId('addProvider') === null) return
+  const route = formRoute()
+  const existing = state.models.providers.find(provider => provider.route === route)
+  const entry = catalogEntry(route)
+  const base = byId('baseUrlInput')
+  const secret = byId('secretInput')
+
+  if (formMode === 'preset') {
+    const apis = entry ? entry.apis : []
+    byId('presetApi').textContent = apis.length > 0 ? '跟随目录：' + apis.join(' / ') : '跟随目录'
+    const urls = entry ? entry.baseURLs : []
+    base.placeholder = urls.length === 0
+      ? '留空 = 由账号/目录决定'
+      : urls.length === 1
+        ? '留空 = ' + urls[0]
+        : '留空 = ' + urls[0] + '（按模型不同，共 ' + urls.length + ' 个）'
+    byId('routeHint').textContent = entry
+      ? '协议与模型由内置目录决定；0 个模型 = 用目录里的全部 ' + entry.modelCount + ' 个。'
+      : '内置目录里没有这个路由。'
+  } else {
+    base.placeholder = '必填：https://…'
+    byId('routeHint').textContent = entry === undefined
+      ? '自定义路由：协议必须四选一、baseURL 必填——内置目录里没有它，没有默认值可依靠。'
+      : '这个 ID 与内置路由重名：保存后即为「覆写内置路由」，你填的协议与 endpoint 生效，没填的仍来自目录。'
+  }
+
+  const keyed = existing !== undefined && existing.credentialSet
+  secret.placeholder = keyed ? '留空 = 保持现有密钥不变' : '必填：写入组织凭据库，不回显'
+  byId('saveRoute').textContent = existing === undefined ? '添加路由' : '保存修改'
+}
+
+function addModelRow(id) {
+  const row = el('div', { className: 'modelRow' })
+  const input = el('input', { placeholder: '模型 id，如 deepseek-flash', autocapitalize: 'none', spellcheck: 'false' })
+  input.value = id || ''
+  row.append(input, el('button', { className: 'act danger', type: 'button', onClick: () => row.remove() }, '移除'))
+  byId('modelRows').append(row)
+  if (!id) input.focus()
+}
+
+function collectModels() {
+  const ids = []
+  byId('modelRows').querySelectorAll('input').forEach(function (input) {
+    const id = input.value.trim()
+    if (id && ids.indexOf(id) < 0) ids.push(id)
+  })
+  return ids
+}
+
+/** Load an existing route into the form — editing is the same form as adding. */
+function loadRoute(route) {
+  const provider = state.models.providers.find(candidate => candidate.route === route)
+  if (provider === undefined) return
+  const builtIn = provider.catalog !== null
+  formMode = builtIn ? 'preset' : 'custom'
+  byId('addProvider').dataset.mode = formMode
+  document.querySelectorAll('#routeMode button.seg').forEach(function (button) {
+    button.setAttribute('aria-pressed', String(button.dataset.mode === formMode))
+  })
+  if (builtIn) byId('presetRoute').value = route
+  else byId('routeInput').value = route
+  byId('baseUrlInput').value = provider.baseURL || ''
+  byId('modelRows').replaceChildren()
+  ;(provider.models || []).forEach(model => addModelRow(model.id))
+  syncForm()
+  byId('addProvider').scrollIntoView({ block: 'center' })
 }
 
 function renderAudit(entries) {
@@ -302,7 +452,10 @@ async function toggleBundle(name, enabled) {
 }
 
 async function refresh() {
-  const results = await Promise.all([api('/admin/self'), api('/admin/members'), api('/admin/models'), api('/admin/capabilities'), api('/admin/plugins')])
+  const results = await Promise.all([
+    api('/admin/self'), api('/admin/members'), api('/admin/models'),
+    api('/admin/capabilities'), api('/admin/plugins'), api('/admin/model-catalog'),
+  ])
   const self = results[0]
   const members = results[1]
   const models = results[2]
@@ -312,6 +465,7 @@ async function refresh() {
   state.models = models
   state.capabilities = results[3]
   state.plugins = results[4]
+  state.catalog = results[5]
   const rolePill = byId('rolePill')
   rolePill.textContent = self.member.role
   rolePill.className = 'pill ' + self.member.role
@@ -510,43 +664,107 @@ byId('transferOwner').addEventListener('submit', function (event) {
   }, '所有权已转让')
 })
 
-byId('addProvider').addEventListener('submit', function (event) {
-  event.preventDefault()
-  const formElement = event.currentTarget
-  const form = new FormData(formElement)
-  const route = String(form.get('route'))
-  const providers = providerMap()
-  const entry = providers[route] || { apiKeyEnv: 'LLM_' + route.toUpperCase().replace(/[^A-Z0-9]+/g, '_') + '_API_KEY' }
-  if (form.get('api')) entry.api = form.get('api')
-  if (form.get('baseURL')) entry.baseURL = form.get('baseURL')
-  if (form.get('model')) entry.models = [{ id: String(form.get('model')) }]
-  providers[route] = entry
-  act(function () {
-    return api('/admin/models', { method: 'PUT', body: JSON.stringify({ providers: providers, defaultModel: state.models.defaultModel }) })
-  }, '模型路由已保存').then(() => formElement.reset())
+byId('routeMode').addEventListener('click', function (event) {
+  const button = event.target.closest('button.seg')
+  if (button !== null) setMode(button.dataset.mode)
 })
+byId('presetRoute').addEventListener('change', syncForm)
+byId('routeInput').addEventListener('input', syncForm)
+byId('addModel').addEventListener('click', function () { addModelRow('') })
 
-byId('presetDeepSeek').addEventListener('click', function () {
-  const form = byId('addProvider')
-  form.elements.route.value = 'deepseek'
-  form.elements.api.value = ''
-  form.elements.baseURL.value = ''
-  form.elements.model.value = ''
-  toast('已填入内置 deepseek 路由：协议、baseURL、模型都可留空')
+/**
+ * Save one route, and its key in the same gesture.
+ *
+ * Two requests because the credential store is not part of the policy document, and
+ * the spec keeps it that way (a rotation must not need a host restart). If the key
+ * write fails, the route is already saved: say so instead of pretending nothing
+ * happened, and let the card's own button retry it.
+ */
+byId('addProvider').addEventListener('submit', async function (event) {
+  event.preventDefault()
+  errorBox.textContent = ''
+  const route = formRoute()
+  if (!route) {
+    errorBox.textContent = formMode === 'preset' ? '请选择一个内置厂商' : 'Provider ID 不能为空'
+    return
+  }
+  const baseURL = byId('baseUrlInput').value.trim()
+  if (formMode === 'custom' && !baseURL) {
+    errorBox.textContent = '自定义路由必须填写 baseURL'
+    return
+  }
+  const secret = byId('secretInput').value
+  const existing = state.models.providers.find(provider => provider.route === route)
+  if ((existing === undefined || !existing.credentialSet) && secret === '') {
+    errorBox.textContent = '新增路由必须填写 API Key'
+    return
+  }
+
+  const providers = providerMap()
+  const entry = Object.assign({}, providers[route] || { apiKeyEnv: credentialRefFor(route) })
+  if (formMode === 'preset') {
+    // The catalog decides the protocol; overriding it is custom mode's job.
+    delete entry.api
+    if (baseURL) entry.baseURL = baseURL
+    else delete entry.baseURL
+  } else {
+    entry.api = byId('apiSelect').value
+    entry.baseURL = baseURL
+  }
+  const models = collectModels()
+  if (models.length > 0) entry.models = models.map(id => ({ id }))
+  else delete entry.models
+  providers[route] = entry
+  byId('saveRoute').disabled = true
+  try {
+    await api('/admin/models', {
+      method: 'PUT',
+      body: JSON.stringify({ providers: providers, defaultModel: state.models.defaultModel }),
+    })
+    if (secret !== '') {
+      try {
+        await api('/admin/models/credential', { method: 'PUT', body: JSON.stringify({ route: route, secret: secret }) })
+      } catch (error) {
+        errorBox.textContent = '路由已保存，但密钥写入失败：' + (error && error.message ? error.message : String(error))
+        byId('secretInput').value = ''
+        await refresh()
+        return
+      }
+    }
+    byId('modelRows').replaceChildren()
+    byId('secretInput').value = ''
+    await refresh()
+    toast(secret === '' ? '路由已保存，成员 Host 正在轮换' : '路由与密钥已保存，成员 Host 正在轮换')
+  } catch (error) {
+    errorBox.textContent = error && error.message ? error.message : String(error)
+  } finally {
+    byId('saveRoute').disabled = false
+  }
 })
 
 byId('setDefault').addEventListener('submit', function (event) {
   event.preventDefault()
   const form = new FormData(event.currentTarget)
-  act(function () {
-    return api('/admin/models', {
-      method: 'PUT',
-      body: JSON.stringify({
-        providers: providerMap(),
-        defaultModel: { provider: form.get('provider'), model: form.get('model') },
-      }),
-    })
-  }, '默认模型已保存')
+  // Re-read the policy first: this PUT replaces the whole document, and sending the
+  // provider map from whatever this tab last rendered would silently undo a route
+  // saved a moment ago (for example the baseURL typed into the form above).
+  void (async function () {
+    try {
+      const current = await api('/admin/models')
+      state.models = current
+      await act(function () {
+        return api('/admin/models', {
+          method: 'PUT',
+          body: JSON.stringify({
+            providers: providerMap(),
+            defaultModel: { provider: form.get('provider'), model: form.get('model') },
+          }),
+        })
+      }, '默认模型已保存')
+    } catch (error) {
+      errorBox.textContent = error && error.message ? error.message : String(error)
+    }
+  })()
 })
 
 byId('pluginSnapshot').addEventListener('click', function () {
@@ -624,28 +842,39 @@ const SHELL = (member, organization) => `<!doctype html>
   </section>
 
   <section data-tab="models">
-    <h2>模型路由</h2>
-    <p class="hint">组织级配置：写进每个成员 Host 的补丁链，密钥写入组织唯一凭据库，成员的 home 里只会出现密钥引用名。改完策略后成员 Host 会在空闲时被替换；轮换密钥不需要重启。</p>
+    <h2>模型</h2>
+    <p class="hint">组织级配置：写进每个成员 Host 的补丁链，密钥写入组织唯一凭据库，成员的 home 里只会出现密钥引用名。
+      保存后成员 Host <strong>立即</strong>轮换（正在生成的回答会中断一次，页面自己重连）；只换密钥不需要轮换。</p>
     <div id="modelCards"></div>
-    <form class="inline" id="addProvider">
-      <label>路由名<input name="route" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*" placeholder="deepseek"></label>
-      <label>协议<select name="api">
-        <option value="">（用内置目录）</option>
+
+    <h2>添加 / 更新路由</h2>
+    <div class="segmented" id="routeMode" role="group" aria-label="路由模式">
+      <button type="button" class="seg" data-mode="preset" aria-pressed="true">用预设路由</button>
+      <button type="button" class="seg" data-mode="custom" aria-pressed="false">自定义路由</button>
+    </div>
+    <form class="inline" id="addProvider" data-mode="preset">
+      <label data-mode-only="preset">内置厂商<select name="preset" id="presetRoute"></select></label>
+      <label data-mode-only="custom">Provider ID<input name="route" id="routeInput" pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" placeholder="my-gateway" autocapitalize="none" spellcheck="false"></label>
+      <label data-mode-only="preset">API 类型<span class="readonly" id="presetApi">跟随内置目录</span></label>
+      <label data-mode-only="custom">API 类型<select name="api" id="apiSelect">
         <option value="openai-completions">openai-completions</option>
         <option value="openai-responses">openai-responses</option>
         <option value="anthropic-messages">anthropic-messages</option>
         <option value="google-generative-ai">google-generative-ai</option>
       </select></label>
-      <label>baseURL<input name="baseURL" placeholder="https://…（可空）"></label>
-      <label>模型 id<input name="model" placeholder="可空 = 用目录"></label>
-      <button class="act primary" type="submit">添加/更新路由</button>
-      <button class="act" type="button" id="presetDeepSeek">填入 DeepSeek 官方</button>
+      <label>baseURL<input name="baseURL" id="baseUrlInput" placeholder=""></label>
+      <label>API Key<input name="secret" id="secretInput" type="password" autocomplete="new-password" placeholder=""></label>
+      <div class="modelRows" id="modelRows"></div>
+      <button class="act" type="button" id="addModel">＋ 加一个模型</button>
+      <button class="act primary" type="submit" id="saveRoute">添加路由</button>
     </form>
+    <p class="hint" id="routeHint"></p>
+
     <h2>默认模型</h2>
-    <p class="hint">新会话从这个模型开始。切换型号也算策略变更，成员 Host 会在空闲时被替换。</p>
+    <p class="hint">新会话的起点，用「Provider ID + 模型 id」表示。切换它同样是一次策略变更，成员 Host 会立即轮换。</p>
     <form class="inline" id="setDefault">
-      <label>路由<select name="provider" id="defaultProvider"></select></label>
-      <label>模型<input name="model" id="defaultModel" placeholder="deepseek-flash"></label>
+      <label>Provider ID<select name="provider" id="defaultProvider"></select></label>
+      <label>模型 id<input name="model" id="defaultModel" placeholder="deepseek-flash"></label>
       <button class="act primary" type="submit">保存默认模型</button>
     </form>
   </section>

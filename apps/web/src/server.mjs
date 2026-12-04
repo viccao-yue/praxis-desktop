@@ -503,7 +503,10 @@ export function createFrontDoor(options) {
         socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
         return
       }
-      const target = await supervisor.ensure(member.id)
+      // A stream is the page's own carrier, not work in progress: it must not make
+      // the host un-replaceable, because a policy change has to reach the product
+      // without a service restart (see `supervisor.ensure`).
+      const target = await supervisor.ensure(member.id, { stream: true })
       const release = once(target.release ?? (() => {}))
       socket.once('close', release)
       forwardUpgrade(request, socket, head, target)

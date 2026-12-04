@@ -201,10 +201,10 @@ const normalizeProvider = (route, value) => {
     if (!Array.isArray(value.models)) fail(`provider ${route}: models must be a list`)
     next.models = value.models.map(model => normalizeModel(route, model))
   }
-  // A route the pi-ai catalog does not ship must describe itself completely.
-  if (next.models !== undefined && next.models.length > 0 && next.api === undefined && next.baseURL !== undefined) {
-    fail(`provider ${route}: a hand-declared route with its own baseURL also needs its api`)
-  }
+  // Whether a route must describe itself completely (protocol + endpoint) is a
+  // catalog question, so it is decided where the catalog is known
+  // (`apps/web/src/admin.mjs`): a built-in route may override just its endpoint,
+  // and a hand-declared one needs both.
   return next
 }
 
