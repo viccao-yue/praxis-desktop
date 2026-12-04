@@ -463,6 +463,12 @@ async function activateEnterprise(existingHome: boolean): Promise<void> {
     dshVersion(),
     bundledNodeExecutable(),
     join(bundledPrimaryRuntime(), 'dependencies', 'pnpm', 'bin', 'pnpm.cjs'),
+    {
+      // Enterprise HOME/LOCALAPPDATA/TEMP override the process values so the pnpm
+      // store matches prepareProfile; pluginInstallEnv still strips Electron vars.
+      env: { ...process.env, ...enterpriseEnvironment(session.root, bundledNodeExecutable(), process.env) },
+      logDirectory: join(app.getPath('userData'), 'logs'),
+    },
   )
   if(quitRequested||enterprise!==session)throw new Error('企业启动已取消')
   const manifest = join(session.home, 'profiles', PROFILE_NAME, 'package.json')

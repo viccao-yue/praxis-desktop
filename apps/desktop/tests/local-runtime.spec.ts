@@ -23,6 +23,9 @@ function fixture() {
   writeFileSync(join(source, 'profile-installation.json'), JSON.stringify(base))
   return { root, source, home, base }
 }
+function plantMnemonDefaults(source: string): void {
+  writeFileSync(join(source, 'praxis-default-mnemon.patch.yml'), readFileSync(new URL('../scripts/praxis-default-mnemon.patch.yml', import.meta.url)))
+}
 it('uses official installation anchoring without a shared writable module symlink, and preserves user changes', () => {
   const { source, home, base } = fixture()
   const first = materializeRuntimeProfile(source, home)
@@ -58,6 +61,27 @@ it('carries bundled optional enterprise-connection into new Homes and schedules 
   expect(JSON.parse(readFileSync(join(first.profile, 'package.json'), 'utf8')).dsh.profile.bundles).not.toContain('workdsh-provider-identity-enterprise')
 })
 
+it('refreshes same-named package-cache archives and schedules reinstall when bytes change', () => {
+  const { root, source, home, base } = fixture()
+  const filename = 'workdsh-enterprise-connection-0.1.0-alpha.2.tgz'
+  const releaseCache = join(root, 'bundle', 'package-cache')
+  mkdirSync(releaseCache, { recursive: true })
+  writeFileSync(join(releaseCache, filename), 'old-enterprise-bytes')
+  writeFileSync(join(source, 'package.json'), JSON.stringify({
+    ...base,
+    optionalDependencies: { 'workdsh-enterprise-connection': `file:../../package-cache/${filename}` },
+  }))
+  const first = materializeRuntimeProfile(source, home)
+  expect(first.changed).toBe(true)
+  markProfileUpdated(source, first.profile)
+  expect(readFileSync(join(home, 'package-cache', filename), 'utf8')).toBe('old-enterprise-bytes')
+
+  writeFileSync(join(releaseCache, filename), 'new-enterprise-bytes-with-0.2.2-peers')
+  const upgraded = materializeRuntimeProfile(source, home)
+  expect(upgraded.changed).toBe(true)
+  expect(readFileSync(join(home, 'package-cache', filename), 'utf8')).toBe('new-enterprise-bytes-with-0.2.2-peers')
+})
+
 it('on overlay upgrade replaces dsh-living-memory with dsh-mnemon in personal and enterprise Homes', () => {
   const { source, home, base } = fixture()
   writeFileSync(join(source, 'package.json'), JSON.stringify({
@@ -74,6 +98,7 @@ it('on overlay upgrade replaces dsh-living-memory with dsh-mnemon in personal an
   writeFileSync(join(first.profile, 'node_modules', 'dsh-living-memory', 'package.json'), JSON.stringify({ name: 'dsh-living-memory', version: '0.2.10' }))
   markProfileUpdated(source, first.profile)
 
+  plantMnemonDefaults(source)
   writeFileSync(join(source, 'package.json'), JSON.stringify({
     ...base,
     dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'workdsh-plugin-skills', 'dsh-mnemon'] } },
@@ -110,6 +135,33 @@ it('on overlay upgrade replaces dsh-living-memory with dsh-mnemon in personal an
   expect(enterpriseNext.dsh.profile.bundles).not.toContain('dsh-living-memory')
 })
 
+it('seeds Memory System defaults in both spaces without overwriting saved mnemon settings', () => {
+  const { source, home, base } = fixture()
+  plantMnemonDefaults(source)
+  const homes = [home, join(home, '..', 'enterprise-home')]
+  const userPatch = '- id: mnemon\n  config:\n    confirmWrites: false\n'
+  writeFileSync(join(source, 'package.json'), JSON.stringify({
+    ...base,
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'workdsh-plugin-skills', 'dsh-mnemon'] } },
+  }))
+  for (const [index, space] of homes.entries()) {
+    const first = materializeRuntimeProfile(source, space)
+    const seeded = readFileSync(join(first.profile, 'cordis.patch.yml'), 'utf8')
+    expect(seeded).toContain('strategyTypeId: default-three-tier')
+    expect(seeded).toContain('mnemon-strategy-auto-capture')
+    expect(seeded).toContain('confirmWrites: true')
+    writeFileSync(join(first.profile, 'cordis.patch.yml'), index === 0 ? userPatch : '- id: better-sidebar\n  config:\n    tabsEnabled:\n      git: true\n')
+    markProfileUpdated(source, first.profile)
+    const again = materializeRuntimeProfile(source, space)
+    const current = readFileSync(join(again.profile, 'cordis.patch.yml'), 'utf8')
+    if (index === 0) expect(current).toBe(userPatch)
+    else {
+      expect(current).toContain('strategyTypeId: default-three-tier')
+      expect(current).toContain('git: true')
+    }
+  }
+})
+
 it('seeds editable context defaults in both spaces without overwriting existing context settings', () => {
   const { source, home, base } = fixture()
   const homes = [home, join(home, '..', 'enterprise-home')]
@@ -144,6 +196,41 @@ it('seeds editable context defaults in both spaces without overwriting existing 
     writeFileSync(join(fresh.profile, 'cordis.patch.yml'), '[]\n')
     materializeRuntimeProfile(source, `${space}-new`)
     expect(readFileSync(join(fresh.profile, 'cordis.patch.yml'), 'utf8')).toBe('[]\n')
+  }
+})
+
+it('remounts dsh-session-cleaner and heals broken archive shadows in personal and enterprise Homes', () => {
+  const { source, home, base } = fixture()
+  const pin = 'github:jackxiao17/dsh-session-cleaner#v0.7.9'
+  writeFileSync(join(source, 'package.json'), JSON.stringify({
+    ...base,
+    dependencies: { ...base.dependencies, 'dsh-session-cleaner': pin },
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'workdsh-plugin-skills', 'dsh-session-cleaner'] } },
+  }))
+  const homes = [home, join(home, '..', 'enterprise-home')]
+  for (const space of homes) {
+    const first = materializeRuntimeProfile(source, space)
+    markProfileUpdated(source, first.profile)
+    const manifest = join(first.profile, 'package.json')
+    const user = JSON.parse(readFileSync(manifest, 'utf8'))
+    user.dependencies = {
+      ...(user.dependencies ?? {}),
+      'dsh-session-cleaner': 'file:/tmp/plugin-archives/broken-session-cleaner.tgz',
+    }
+    user.dsh.profile.bundles = (user.dsh.profile.bundles ?? []).filter((name: string) => name !== 'dsh-session-cleaner')
+    writeFileSync(manifest, JSON.stringify(user))
+    const brokenRoot = join(first.profile, 'node_modules', 'dsh-session-cleaner')
+    mkdirSync(join(brokenRoot, 'package'), { recursive: true })
+    writeFileSync(join(brokenRoot, 'package.json'), JSON.stringify({ _pnpmPlaceholder: true }))
+    writeFileSync(join(brokenRoot, 'package', 'package.json'), JSON.stringify({
+      name: 'dsh-session-cleaner', version: '0.7.7', main: './lib/index.js',
+    }))
+
+    const healed = materializeRuntimeProfile(source, space)
+    expect(healed.changed).toBe(true)
+    const next = JSON.parse(readFileSync(manifest, 'utf8'))
+    expect(next.dsh.profile.bundles).toContain('dsh-session-cleaner')
+    expect(next.dependencies['dsh-session-cleaner']).toBe(pin)
   }
 })
 

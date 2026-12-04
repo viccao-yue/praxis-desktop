@@ -153,6 +153,18 @@ export async function afterPack(context: PackContext): Promise<void> {
   if (!selected.includes('workdsh-enterprise-connection')) {
     throw new Error('Desktop personal profile must enable workdsh-enterprise-connection')
   }
+  {
+    const client = join(profile, 'node_modules', 'workdsh-enterprise-connection', 'client.browser.js')
+    if (!existsSync(client)) throw new Error('Packaged 企业连接 is missing Settings Client: client.browser.js')
+    const source = readFileSync(client, 'utf8')
+    const text = source.replace(/\\u([0-9a-fA-F]{4})/g, (_match, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
+    if (!source.includes('id: "workdsh-enterprise-connection"')
+      || !source.includes('settings.section')
+      || !text.includes('企业账号')
+      || !text.includes('连接企业')) {
+      throw new Error('Packaged 企业连接 Client does not expose 设置 → 企业账号 → 连接企业')
+    }
+  }
   const selectedWorkdsh = selected.filter(name => name.startsWith('workdsh-') && name !== 'workdsh-enterprise-connection')
   const directWorkdsh = Object.keys(profileManifest.dependencies ?? {}).filter(name => name.startsWith('workdsh-'))
   if (selectedWorkdsh.length !== productPackages.size || selectedWorkdsh.some(name => !productPackages.has(name))) {

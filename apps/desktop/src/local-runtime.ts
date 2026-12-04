@@ -1,6 +1,6 @@
 /** Writable Profile/configuration over the official installation anchor. No custom Loader. */
 import { createHash, randomUUID } from 'node:crypto'
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEFAULT_SCHEMA, Type, load, dump } from 'js-yaml'
@@ -107,6 +107,8 @@ const PERSONAL_SIDEBAR_DEFAULTS = `- id: better-sidebar
 
 const CONTEXT_PACKAGE = 'dsh-context'
 const CONTEXT_DEFAULTS = 'praxis-default-context.patch.yml'
+const MNEMON_DEFAULTS = 'praxis-default-mnemon.patch.yml'
+const MNEMON_DEFAULT_IDS = new Set(['mnemon', 'mnemon-strategy-auto-capture', 'mnemon-strategy-light-context', 'mnemon-source-skills'])
 // The official Profile accepts !!js expressions. Preserve the tag without evaluating it.
 // Avoid TypeScript parameter properties: packaged Host checks run this file under
 // the bundled Node strip-only loader, which rejects that syntax.
@@ -120,24 +122,101 @@ const PROFILE_PATCH_SCHEMA = DEFAULT_SCHEMA.extend(new Type('tag:yaml.org,2002:j
   kind: 'scalar', construct: value => new ProfileExpression(value),
   instanceOf: ProfileExpression, represent: (value: ProfileExpression) => value.source,
 }))
+type ProfilePatchRow = { id?: string, config?: unknown, disabled?: unknown, insert?: { id?: string, config?: unknown }[] }
+function readProfilePatches(path: string): ProfilePatchRow[] {
+  const parsed = existsSync(path) ? load(readFileSync(path, 'utf8'), { schema: PROFILE_PATCH_SCHEMA }) ?? [] : []
+  if (!Array.isArray(parsed)) throw new Error('Profile 补丁必须是 YAML 列表')
+  return parsed
+}
 function seedContextDefaults(source: string, profile: string): void {
   const filename = join(profile, 'cordis.patch.yml')
-  const readPatches = (path: string): { id?: string, config?: unknown, insert?: { id?: string, config?: unknown }[] }[] => {
-    const parsed = existsSync(path) ? load(readFileSync(path, 'utf8'), { schema: PROFILE_PATCH_SCHEMA }) ?? [] : []
-    if (!Array.isArray(parsed)) throw new Error('Profile 补丁必须是 YAML 列表')
-    return parsed
-  }
-  const patches = readPatches(filename)
+  const patches = readProfilePatches(filename)
   if (patches.some(row => row?.id === CONTEXT_PACKAGE && row.config !== undefined
     || Array.isArray(row?.insert) && row.insert.some(entry => entry?.id === CONTEXT_PACKAGE && entry.config !== undefined))) return
-  const defaults = readPatches(join(source, CONTEXT_DEFAULTS))
+  const defaults = readProfilePatches(join(source, CONTEXT_DEFAULTS))
   if (defaults.length !== 1 || defaults[0]?.id !== CONTEXT_PACKAGE || !defaults[0].config) throw new Error('安装包缺少上下文插件默认配置')
+  writeFileSync(filename, dump([...patches, ...defaults], { schema: PROFILE_PATCH_SCHEMA }), { mode: 0o600 })
+}
+
+/**
+ * Seed Memory System composition once into the writable Home patch.
+ * Enables auto-capture + light-context on layered strategy (Mac product baseline).
+ * Skips when the user already saved mnemon / strategy rows so Settings remain authoritative.
+ */
+function seedMnemonDefaults(source: string, profile: string): void {
+  const filename = join(profile, 'cordis.patch.yml')
+  const patches = readProfilePatches(filename)
+  if (patches.some(row => typeof row?.id === 'string' && MNEMON_DEFAULT_IDS.has(row.id))) return
+  const defaults = readProfilePatches(join(source, MNEMON_DEFAULTS))
+  if (defaults.length === 0 || defaults[0]?.id !== 'mnemon' || !defaults[0].config) throw new Error('安装包缺少记忆系统默认配置')
   writeFileSync(filename, dump([...patches, ...defaults], { schema: PROFILE_PATCH_SCHEMA }), { mode: 0o600 })
 }
 
 /** Product catalog memory plugin: living-memory → mnemon (personal and enterprise Homes). */
 const LIVING_MEMORY_PACKAGE = 'dsh-living-memory'
 const MNEMON_PACKAGE = 'dsh-mnemon'
+/** Session recycle bin for personal and enterprise Homes (GitHub-pinned in packaged Profile). */
+const SESSION_CLEANER_PACKAGE = 'dsh-session-cleaner'
+
+/**
+ * Detect a member-shadowed session-cleaner install that cannot load (nested
+ * package/ from a bad archive, or pnpm placeholder without main/exports).
+ */
+function sessionCleanerInstallBroken(modulesRoot: string): boolean {
+  const root = join(modulesRoot, SESSION_CLEANER_PACKAGE)
+  const manifest = join(root, 'package.json')
+  if (!existsSync(manifest)) return false
+  try {
+    const meta = json(manifest)
+    if (meta._pnpmPlaceholder) return true
+    if (!meta.main && !meta.exports) return true
+    if (existsSync(join(root, 'package', 'package.json'))) return true
+    return false
+  } catch {
+    return true
+  }
+}
+
+/**
+ * Keep 会话回收站 mounted for both Homes when the packaged Profile ships it.
+ * Replaces broken file:/plugin-archives member shadows so the product pin wins
+ * on Windows and macOS upgrades alike.
+ */
+function ensureSessionCleaner(release: ProfilePackage, target: string): boolean {
+  if (!release.dsh?.profile?.bundles?.includes(SESSION_CLEANER_PACKAGE)) return false
+  const manifestPath = join(target, 'package.json')
+  if (!existsSync(manifestPath)) return false
+  const pin = release.dependencies?.[SESSION_CLEANER_PACKAGE]
+  if (typeof pin !== 'string' || !pin) return false
+  const current = json(manifestPath)
+  let mutated = false
+  current.dsh ??= {}
+  current.dsh.profile ??= {}
+  current.dsh.profile.bundles ??= []
+  if (!current.dsh.profile.bundles.includes(SESSION_CLEANER_PACKAGE)) {
+    current.dsh.profile.bundles.push(SESSION_CLEANER_PACKAGE)
+    mutated = true
+  }
+  const modules = join(target, 'node_modules')
+  const dep = current.dependencies?.[SESSION_CLEANER_PACKAGE]
+  const broken = sessionCleanerInstallBroken(modules)
+  const archiveShadow = typeof dep === 'string' && (dep.includes('plugin-archives') || /^file:/u.test(dep))
+  // Force the packaged GitHub pin when shadowed by a local archive or the member
+  // install cannot load. Healthy non-archive user pins stay untouched.
+  if (broken || archiveShadow) {
+    current.dependencies ??= {}
+    if (current.dependencies[SESSION_CLEANER_PACKAGE] !== pin) {
+      current.dependencies[SESSION_CLEANER_PACKAGE] = pin
+      mutated = true
+    } else if (broken) {
+      // Pin already matches, but the on-disk package is unusable — reinstall.
+      mutated = true
+    }
+  }
+  if (!mutated) return false
+  writeJson(manifestPath, current)
+  return true
+}
 
 /**
  * On overlay upgrade, drop living-memory and ensure mnemon when the packaged
@@ -173,6 +252,57 @@ function baseDigest(source: string, base: ProfilePackage, version: string): stri
   const workspace = join(source, 'pnpm-workspace.yaml')
   return createHash('sha256').update('installation-owned-defaults-v2').update(JSON.stringify(base)).update(version).update(existsSync(marker) ? readFileSync(marker) : '')
     .update(existsSync(workspace) ? readFileSync(workspace) : '').digest('hex')
+}
+
+function fileDigest(path: string): string {
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
+}
+
+/** Filenames under package-cache that memberDefaults pins via file: specs. */
+function ownedPackageCacheFiles(base: ProfilePackage): Set<string> {
+  const files = new Set<string>()
+  for (const section of ['dependencies', 'optionalDependencies'] as const) {
+    for (const value of Object.values(base[section] ?? {})) {
+      if (typeof value !== 'string') continue
+      const match = /(?:^|\/)package-cache\/(.+)$/u.exec(value.replaceAll('\\', '/'))
+      if (match?.[1]) files.add(match[1])
+    }
+  }
+  return files
+}
+
+/**
+ * Mirror the immutable runtime package-cache into the Home. Same filenames with
+ * different bytes (e.g. 企业连接 peer bump at unchanged version) must overwrite;
+ * otherwise preflight keeps disabling the stale install forever.
+ */
+function syncPackageCache(source: string, home: string, ownedFiles: Set<string>): boolean {
+  const sourceCache = join(source, '..', '..', 'package-cache')
+  const targetCache = join(home, 'package-cache')
+  if (!existsSync(sourceCache)) return false
+  mkdirSync(targetCache, { recursive: true, mode: 0o700 })
+  let ownedChanged = false
+  const walk = (relative = ''): void => {
+    const fromDir = relative ? join(sourceCache, relative) : sourceCache
+    for (const name of readdirSync(fromDir)) {
+      const from = join(fromDir, name)
+      const nextRelative = relative ? join(relative, name) : name
+      const to = join(targetCache, nextRelative)
+      if (statSync(from).isDirectory()) {
+        mkdirSync(to, { recursive: true, mode: 0o700 })
+        walk(nextRelative)
+        continue
+      }
+      const stale = !existsSync(to) || fileDigest(from) !== fileDigest(to)
+      if (!stale) continue
+      mkdirSync(dirname(to), { recursive: true, mode: 0o700 })
+      copyFileSync(from, to)
+      const posix = nextRelative.replaceAll('\\', '/')
+      if (ownedFiles.has(name) || ownedFiles.has(posix)) ownedChanged = true
+    }
+  }
+  walk()
+  return ownedChanged
 }
 
 function updatePackagePolicy(source: string, target: string): boolean {
@@ -279,17 +409,21 @@ export function materializeRuntimeProfile(source: string, home: string): { profi
   // A launch overlay would outrank later changes made through the plugin UI.
   if ((fresh || !previous?.base.dsh?.profile?.bundles?.includes(CONTEXT_PACKAGE))
     && base.dsh?.profile?.bundles?.includes(CONTEXT_PACKAGE)) seedContextDefaults(source, target)
+  // Memory System: seed Mac product baseline into any Home that has not saved mnemon settings yet
+  // (covers existing Win Homes after upgrade, plus fresh personal/enterprise Profiles).
+  if (base.dsh?.profile?.bundles?.includes(MNEMON_PACKAGE)) seedMnemonDefaults(source, target)
   const policyChanged = updatePackagePolicy(source, target)
   if (policyChanged && existsSync(modules)) changed = true
-  const cache = join(home, 'package-cache')
-  const sourceCache = join(source, '..', '..', 'package-cache')
-  if (existsSync(sourceCache)) cpSync(sourceCache, cache, { recursive: true, force: false, errorOnExist: false })
+  // Product-owned archives (企业连接) keep stable filenames across peer bumps; refresh bytes and reinstall.
+  if (syncPackageCache(source, home, ownedPackageCacheFiles(base))) changed = true
   syncBundledCompatibility(source, target, digest)
   // Settings already lists IM机器人; do not also pin it in the personal sidebar.
   hideImSidebar(home)
   // Settings owns 邮件; plugin reinstall must not leave a sidebar workbench.
   hideEmailWorkbench(home)
   fixMineruDropSession(home, source)
+  // 会话回收站: remount + heal broken member shadows on personal and enterprise Homes.
+  if (ensureSessionCleaner(release, target)) changed = true
   // Caller installs changed dependencies with the pinned official package manager before marking success.
   if (changed) writeJson(state, { digest: previous?.digest ?? digest, base: previous?.base ?? base, pendingInstallation: true })
   else writeJson(state, { digest, base })

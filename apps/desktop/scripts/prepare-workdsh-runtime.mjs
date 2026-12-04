@@ -11,7 +11,7 @@ import { materializeMissingRootPackages } from './materialize-profile-modules.mj
 // of runtime workspace packages.
 import { materializeProfile, writeProfileManifest } from '../../../packages/instance/src/index.mjs'
 import { DSH_VERSION, OFFICIAL_PNPM_VERSION } from './runtime-version.mjs'
-import { CATALOG_PACKAGES, ENTERPRISE_PACKAGES, PERSONAL_DEFAULT_EXTRA_BUNDLES, PRODUCT_PACKAGES, RELEASE_PACKAGES } from './workdsh-package-boundary.mjs'
+import { CATALOG_PACKAGE_INSTALL_SPECS, CATALOG_PACKAGES, catalogDependencies, catalogDependencySpec, ENTERPRISE_PACKAGES, PERSONAL_DEFAULT_EXTRA_BUNDLES, PRODUCT_PACKAGES, RELEASE_PACKAGES } from './workdsh-package-boundary.mjs'
 import { composeProfilePatches, verifyContextComposition, verifyDefaultComposition, verifyDefaultProfile, verifyInstalledDshVersions, verifyOfficialWebPackages, verifyPackageDshReferences, verifyProfileRelease, verifyReleaseArchives } from './verify-profile-release.mjs'
 import { runtimeArchitecture, runtimeArchitectureYaml } from './runtime-architecture.mjs'
 import { patchAccountMenuAt } from '../../../scripts/praxis/patch-account-menu.mjs'
@@ -21,6 +21,9 @@ import { patchSkillhubPlazaAt } from '../../../scripts/praxis/patch-skillhub-pla
 import { patchSidebarIconsAt } from '../../../scripts/praxis/patch-sidebar-icons.mjs'
 import { patchPluginDisplayNamesAt } from '../../../scripts/praxis/patch-plugin-display-names.mjs'
 import { patchSidebarTogglesAt } from '../../../scripts/praxis/patch-sidebar-toggles.mjs'
+import { patchBetterSidebarSettingsIconAt } from '../../../scripts/praxis/patch-better-sidebar-settings-icon.mjs'
+import { patchHidePluginsSidebarAt } from '../../../scripts/praxis/patch-hide-plugins-sidebar.mjs'
+import { patchUnpinRemotionAt } from '../../../scripts/praxis/patch-unpin-remotion.mjs'
 import { patchAppearanceDarkDialogAt } from '../../../scripts/praxis/patch-appearance-dark-dialog.mjs'
 import { patchRemotionNativeAt } from '../../../scripts/praxis/patch-remotion-native.mjs'
 import { patchRemotionJobAt } from '../../../scripts/praxis/patch-remotion-job.mjs'
@@ -28,6 +31,7 @@ import { patchRemotionJobBarAt } from '../../../scripts/praxis/patch-remotion-jo
 import { patchEmailNativeAt } from '../../../scripts/praxis/patch-email-native.mjs'
 import { patchDshMailZhAt } from '../../../scripts/praxis/patch-dsh-mail-zh.mjs'
 import { patchSettingsNavIconsAt } from '../../../scripts/praxis/patch-settings-nav-icons.mjs'
+import { patchWorkspaceSessionResizeAt } from '../../../scripts/praxis/patch-workspace-session-resize.mjs'
 const architecture = runtimeArchitecture()
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const contextDefaultsFile = 'praxis-default-context.patch.yml'
@@ -35,6 +39,10 @@ const contextDefaultsFile = 'praxis-default-context.patch.yml'
 // into every member profile; `profiles/` is where composition lives for both.
 const sharedDefaults = resolve(desktopRoot, '..', '..', 'profiles', 'shared', 'praxis-defaults')
 const contextDefaults = readFileSync(join(sharedDefaults, contextDefaultsFile), 'utf8')
+// Memory System defaults travel with the same contract files: the packaged profile
+// ships them, and the Home seeds them once. Web seeds the identical rows.
+const mnemonDefaultsFile = 'praxis-default-mnemon.patch.yml'
+const mnemonDefaults = readFileSync(join(sharedDefaults, mnemonDefaultsFile), 'utf8')
 const output = join(desktopRoot, 'build/workdsh-runtime')
 const profile = join(output, 'profiles/kaiwu')
 const legacyProfile = join(output, 'profiles/workdsh')
@@ -49,7 +57,7 @@ verifyReleaseArchives(manifest, release)
 // layout v12: hoisted Profile node_modules. Windows NSIS often materializes pnpm
 // junctions as plain folders, so nested .pnpm siblings like js-yaml/cosmokit/
 // resolve.exports/commander disappear unless packages are reachable from the Profile root.
-const marker = JSON.stringify({ harness: DSH_VERSION, pnpm: OFFICIAL_PNPM_VERSION, layout: 'workbench-platform-external-enterprise-v16', architecture, release: manifest, catalog: CATALOG_PACKAGES, contextDefaults })
+const marker = JSON.stringify({ harness: DSH_VERSION, pnpm: OFFICIAL_PNPM_VERSION, layout: 'workbench-platform-external-enterprise-v16', architecture, release: manifest, catalog: CATALOG_PACKAGES, catalogInstallSpecs: CATALOG_PACKAGE_INSTALL_SPECS, contextDefaults })
 const PROFILE_ROOT_JS_YAML = '4.3.2'
 const PROFILE_ROOT_COSMOKIT = '1.8.6'
 // dsh-app-boot imports resolve.exports; first-run `plugin install` fails on Windows
@@ -91,6 +99,24 @@ function verifyWindowsSafeRootPackages() {
     }
   }
 }
+/** Bundled clients may keep Chinese UI as `\uXXXX` escapes; compare after decode. */
+function decodeJsUnicode(source) {
+  return source.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)))
+}
+
+/** Settings → 企业账号 comes from the packed connection client, not the empty Host apply(). */
+function verifyEnterpriseConnectionSettingsClient(connectionRoot) {
+  const client = join(connectionRoot, 'client.browser.js')
+  if (!existsSync(client)) throw new Error('企业连接缺少 Settings Client：client.browser.js')
+  const source = readFileSync(client, 'utf8')
+  const text = decodeJsUnicode(source)
+  if (!source.includes('id: "workdsh-enterprise-connection"')) {
+    throw new Error('企业连接 Client 的 ModuleLoader id 必须是 workdsh-enterprise-connection')
+  }
+  if (!source.includes('settings.section') || !text.includes('企业账号') || !text.includes('连接企业')) {
+    throw new Error('企业连接 Client 未包含设置 → 企业账号 → 连接企业入口')
+  }
+}
 function verifyInstalled() {
   const base = readJson(join(profile, 'package.json'))
   verifyDefaultProfile(base)
@@ -112,7 +138,8 @@ function verifyInstalled() {
   verifyWindowsSafeRootPackages()
   for (const [name, version] of Object.entries(CATALOG_PACKAGES)) {
     const installed = readJson(join(profile, 'node_modules', name, 'package.json'))
-    if (installed.version !== version || base.dependencies?.[name] !== version || !base.dsh?.profile?.bundles?.includes(name)) {
+    const spec = catalogDependencySpec(name)
+    if (installed.version !== version || base.dependencies?.[name] !== spec || !base.dsh?.profile?.bundles?.includes(name)) {
       throw new Error('Pinned community catalog integration is missing: ' + name)
     }
   }
@@ -124,6 +151,7 @@ function verifyInstalled() {
       throw new Error('Shipped enterprise package is missing the compatible Desktop entry: ' + item.name)
     }
   }
+  verifyEnterpriseConnectionSettingsClient(join(profile, 'node_modules', 'workdsh-enterprise-connection'))
   // Official resolution traverses dependencies + peers, while its product
   // manager lists only dependencies. Derive a read-only installation anchor
   // from this one Profile project, without adding another package installation.
@@ -146,6 +174,8 @@ function verifyInstalled() {
   const cli = join(profile, 'node_modules/@deepseek-ai/dsh/lib/bin.js')
   const defaultsPath = join(profile, contextDefaultsFile)
   if (readFileSync(defaultsPath, 'utf8') !== contextDefaults) throw new Error('Packaged context defaults differ from source')
+  const mnemonDefaultsPath = join(profile, mnemonDefaultsFile)
+  if (readFileSync(mnemonDefaultsPath, 'utf8') !== mnemonDefaults) throw new Error('Packaged mnemon defaults differ from source')
   const config = spawnSync(process.execPath, [cli, '--profile', 'kaiwu', '--patch', defaultsPath, '--dump-config'], { env: { ...process.env, DSH_HOME: output }, encoding: 'utf8', timeout: 120_000, maxBuffer: 8 * 1024 * 1024 })
   if (config.error || config.status !== 0) throw new Error('Official runtime composition failed: ' + (config.error ?? config.stderr))
   verifyOfficialWebPackages(manifest, profile, config.stdout)
@@ -167,6 +197,12 @@ function verifyInstalled() {
   patchSidebarIconsAt(profile)
   patchPluginDisplayNamesAt(profile)
   patchSidebarTogglesAt(profile)
+  // Praxis: 侧边卡片 settings-nav must not keep the fallback gear beside its glyph.
+  patchBetterSidebarSettingsIconAt(profile)
+  // Praxis: 插件 stays reachable from 更多 → 浏览更多插件; hide the duplicate pin.
+  patchHidePluginsSidebarAt(profile)
+  // Praxis: Remotion lives under 更多, not the primary sidebar pin list.
+  patchUnpinRemotionAt(profile)
   // Praxis: settings dialog must follow 深色模式. The appearance plugin's light
   // #root rule otherwise keeps the dialog white while its text goes light.
   patchAppearanceDarkDialogAt(profile)
@@ -182,6 +218,8 @@ function verifyInstalled() {
   patchDshMailZhAt(profile)
   // Praxis: IM机器人 / 视觉模型 / ComfyUI / 邮件 each get their own settings-nav glyph.
   patchSettingsNavIconsAt(profile)
+  // Praxis: sidebar split above the workspace/projects region; lock both heights on release.
+  patchWorkspaceSessionResizeAt(profile)
   for (const id of ['workdsh-installation-probe', 'workdsh-identity-local', 'workdsh-access', 'workdsh-audit', 'workdsh-workbenches']) {
     if (!config.stdout.includes('id: ' + id)) throw new Error('Missing required infrastructure: ' + id)
   }
@@ -213,7 +251,7 @@ if (!prepared) {
       'resolve.exports': PROFILE_ROOT_RESOLVE_EXPORTS,
       commander: PROFILE_ROOT_COMMANDER,
       '@deepseek-ai/dsh-cmdline': PROFILE_ROOT_DSH_CMDLINE,
-      ...manifest.requiredPeers, ...CATALOG_PACKAGES }
+      ...manifest.requiredPeers, ...catalogDependencies() }
     const optionalDependencies = {}
     for (const item of manifest.packages) {
       cpSync(join(release, item.filename), join(cache, item.filename))
@@ -296,7 +334,7 @@ if (!prepared) {
     // instances it runs, not in how one is written.
     materializeProfile(profile, {
       patch: composeProfilePatches(patches),
-      extraFiles: { [contextDefaultsFile]: contextDefaults },
+      extraFiles: { [contextDefaultsFile]: contextDefaults, [mnemonDefaultsFile]: mnemonDefaults },
       overwrite: true,
     })
     verifyInstalled()
