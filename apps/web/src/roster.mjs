@@ -7,17 +7,28 @@
  * restarting the front door logs nobody out of their *account* and a role change
  * applies to the next request instead of the next login.
  *
+ * Two decisions shape everything here:
+ *
+ *   * An account has **one** name. It is the login name, the directory name under
+ *     `members/`, the audit actor and a URL segment — so it is ASCII and
+ *     lower-cased on the way in, and `Alice` is not a second account next to
+ *     `alice` (on Windows those two would share one home directory).
+ *   * An account is entered with **exactly one credential at a time**: a one-time
+ *     password while it is pending (issued by the console, never typed by an
+ *     administrator) or a password after the person has set one. The two never
+ *     coexist, and setting the password destroys the one-time one.
+ *
  * Every mutation here is a pure function on the document; the caller persists the
  * result. That keeps the invariants in one place and makes the whole model
  * testable without a server.
  */
-import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
+import { randomBytes, randomInt, scryptSync, timingSafeEqual } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { writeFileAtomic } from 'workdsh-instance'
 import { ControlError, controlError } from './errors.mjs'
 
 /** Document version of `instance.json`. */
-export const ROSTER_VERSION = 1
+export const ROSTER_VERSION = 2
 
 /** Roles, least to most privileged. */
 export const ROLES = Object.freeze(['member', 'admin', 'owner'])
@@ -34,17 +45,46 @@ export const GRANTABLE_ROLES = Object.freeze(['admin', 'member'])
 /** Shortest password the instance accepts. */
 export const MIN_SECRET_LENGTH = 8
 
-const MEMBER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+/** How long an issued one-time password stays usable before it must be re-issued. */
+export const OTP_TTL_MS = 72 * 60 * 60 * 1000
+
+/**
+ * The only shape an account name may take.
+ *
+ * No separators (it is a path segment), no uppercase (see `assertMemberId`), and
+ * no non-ASCII: a Chinese display name cannot be a directory name, and keeping a
+ * second field only for what humans read gives identity two sources of truth.
+ */
+const MEMBER_ID = /^[a-z0-9][a-z0-9._-]*$/
 const KEY_BYTES = 32
 const SALT_BYTES = 16
 const DEFAULT_IDLE_MINUTES = 15
 
-/** Refuse anything that could escape the instance tree. */
-export function assertMemberId(memberId) {
-  if (typeof memberId !== 'string' || !MEMBER_ID.test(memberId)) {
-    throw new Error(`instance: invalid member id ${JSON.stringify(memberId)}`)
+/**
+ * Characters a one-time password is drawn from: no `0 o 1 i l`, because these
+ * strings get read out loud and typed by hand.
+ */
+const OTP_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'
+const OTP_GROUPS = 4
+const OTP_GROUP_SIZE = 4
+
+/**
+ * Normalize and validate an account name.
+ *
+ * Lower-casing is not cosmetic: the name is a directory under `members/`, and a
+ * case-insensitive filesystem would give `Alice` and `alice` one home directory —
+ * two members sharing one `DSH_HOME`. Normalizing on the way in makes that
+ * impossible by construction.
+ */
+export function assertMemberId(value) {
+  const id = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  if (!MEMBER_ID.test(id)) {
+    throw controlError(
+      'invalid-input',
+      `invalid member id ${JSON.stringify(value)}: use a-z, 0-9 and . _ - only (pinyin, e.g. xiaochen)`,
+    )
   }
-  return memberId
+  return id
 }
 
 /* ------------------------------------------------------------------- hashing */
@@ -80,9 +120,38 @@ const assertSecret = secret => {
   return secret
 }
 
+/* ----------------------------------------------------------- one-time passwords */
+
+/** A fresh one-time password, grouped so it can be read out loud: `k7qp-3m2x-9rtd-w4hn`. */
+export function generateOtp() {
+  const groups = []
+  for (let group = 0; group < OTP_GROUPS; group += 1) {
+    let part = ''
+    for (let index = 0; index < OTP_GROUP_SIZE; index += 1) part += OTP_ALPHABET[randomInt(0, OTP_ALPHABET.length)]
+    groups.push(part)
+  }
+  return groups.join('-')
+}
+
+/**
+ * The form a one-time password is hashed and compared in.
+ *
+ * Dashes and spaces are decoration — they are what makes the value sayable — so
+ * `K7QP-3M2X…` and `k7qp3m2x…` are one credential. A *password* never passes
+ * through here: its spaces and dashes are its own.
+ */
+export const canonicalOtp = value => (typeof value === 'string' ? value.replace(/[\s-]+/g, '').toLowerCase() : '')
+
+/** Whether an issued one-time password is past its window. */
+export const otpExpired = (member, now = Date.now()) =>
+  member.otp !== undefined && Date.parse(member.otp.expiresAt) <= now
+
+/** Whether this account has an outstanding one-time password. */
+export const isPending = member => member.otp !== undefined
+
 /* ------------------------------------------------------------------ document */
 
-/** A roster with no members: the state that asks for a first owner. */
+/** A roster with no members: the state that asks the console to seed an owner. */
 export const emptyRoster = (organizationId = 'organization') => ({
   version: ROSTER_VERSION,
   id: organizationId,
@@ -123,19 +192,43 @@ const normalizeDisabledBundles = value => {
   return [...new Set(value)]
 }
 
+/** Validate an outstanding one-time password record. */
+const normalizeOtp = (value, memberId) => {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) throw new Error(`instance: member ${memberId} has a malformed one-time password`)
+  if (typeof value.hash !== 'string' || !value.hash) throw new Error(`instance: member ${memberId} has a one-time password without a hash`)
+  if (typeof value.expiresAt !== 'string' || Number.isNaN(Date.parse(value.expiresAt))) {
+    throw new Error(`instance: member ${memberId} has a one-time password without an expiry`)
+  }
+  return {
+    hash: value.hash,
+    expiresAt: value.expiresAt,
+    issuedAt: typeof value.issuedAt === 'string' ? value.issuedAt : undefined,
+    issuedBy: typeof value.issuedBy === 'string' ? value.issuedBy : undefined,
+  }
+}
+
 const normalizeMember = (entry, index) => {
   if (!isRecord(entry)) throw new Error(`instance: member #${String(index)} is not an object`)
-  assertMemberId(entry.id)
-  if (!ROLES.includes(entry.role)) throw new Error(`instance: member ${entry.id} has unknown role ${JSON.stringify(entry.role)}`)
+  const id = assertMemberId(entry.id)
+  if (!ROLES.includes(entry.role)) throw new Error(`instance: member ${id} has unknown role ${JSON.stringify(entry.role)}`)
   const state = entry.state ?? 'active'
-  if (!STATES.includes(state)) throw new Error(`instance: member ${entry.id} has unknown state ${JSON.stringify(state)}`)
+  if (!STATES.includes(state)) throw new Error(`instance: member ${id} has unknown state ${JSON.stringify(state)}`)
+  const otp = normalizeOtp(entry.otp, id)
+  const secretHash = typeof entry.secretHash === 'string' ? entry.secretHash : undefined
+  // The whole credential model rests on this: one account, one way in. A document
+  // holding both would leave an administrator's re-issue unable to actually
+  // revoke the old password.
+  if (otp !== undefined && secretHash !== undefined) {
+    throw new Error(`instance: member ${id} has both a password and a pending one-time password`)
+  }
   return {
-    id: entry.id,
-    name: typeof entry.name === 'string' && entry.name ? entry.name : entry.id,
+    id,
     role: entry.role,
     state,
-    secretHash: typeof entry.secretHash === 'string' ? entry.secretHash : undefined,
     createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : undefined,
+    ...(secretHash === undefined ? {} : { secretHash }),
+    ...(otp === undefined ? {} : { otp }),
   }
 }
 
@@ -151,6 +244,7 @@ export function normalizeRoster(document) {
   const members = (document.members ?? []).map(normalizeMember)
   const ids = new Set()
   for (const member of members) {
+    // Members arrive normalized, so this also catches `Alice` next to `alice`.
     if (ids.has(member.id)) throw new Error(`instance: duplicate member id ${member.id}`)
     ids.add(member.id)
   }
@@ -195,8 +289,17 @@ export function writeRoster(layout, roster) {
 
 /* -------------------------------------------------------------------- queries */
 
-/** The member with this id, or undefined. */
-export const findMember = (roster, memberId) => roster.members.find(member => member.id === memberId)
+/**
+ * The member with this id, or undefined.
+ *
+ * Lenient on purpose: this is the lookup behind every request, and a malformed or
+ * unknown name must read as "not found" rather than throwing in the middle of a
+ * login.
+ */
+export const findMember = (roster, memberId) => {
+  const id = typeof memberId === 'string' ? memberId.trim().toLowerCase() : ''
+  return id === '' ? undefined : roster.members.find(member => member.id === id)
+}
 
 /** The member with this id; `not-found` when absent. */
 export function requireMember(roster, memberId) {
@@ -214,23 +317,34 @@ export const isInitialized = roster => ownerOf(roster) !== undefined
 /** The shape a client may see: never a hash, never a secret. */
 export const publicMember = member => ({
   id: member.id,
-  name: member.name,
   role: member.role,
   state: member.state,
   createdAt: member.createdAt,
-  secretSet: typeof member.secretHash === 'string',
+  activated: member.secretHash !== undefined,
+  pendingActivation: isPending(member),
+  otpExpiresAt: member.otp?.expiresAt,
 })
 
 /**
  * Verify credentials.
  *
- * A missing member, a suspended member and a wrong secret answer alike, except
- * that a suspended member is named: they are a known account, and telling them so
- * is the difference between "ask your administrator" and "try again forever".
+ * Outcomes are named for what the caller must do about them, because the answers
+ * differ: `pending` means "let them in, but only to set a password", `expired`
+ * means "the one-time password was right once and is too old", and everything
+ * unknown answers `invalid` alike — a stranger learns nothing about which
+ * accounts exist.
  */
-export function authenticate(roster, memberId, secret) {
+export function authenticate(roster, memberId, secret, now = Date.now) {
   const member = findMember(roster, memberId)
-  if (member === undefined || member.secretHash === undefined) return { outcome: 'invalid' }
+  if (member === undefined) return { outcome: 'invalid' }
+  const at = typeof now === 'function' ? now() : now
+  if (member.otp !== undefined) {
+    if (!verifySecret(canonicalOtp(secret), member.otp.hash)) return { outcome: 'invalid' }
+    if (otpExpired(member, at)) return { outcome: 'expired', member }
+    if (member.state !== 'active') return { outcome: 'suspended', member }
+    return { outcome: 'pending', member }
+  }
+  if (member.secretHash === undefined) return { outcome: 'invalid' }
   if (!verifySecret(secret, member.secretHash)) return { outcome: 'invalid' }
   if (member.state !== 'active') return { outcome: 'suspended', member }
   return { outcome: 'ok', member }
@@ -243,14 +357,28 @@ const replaceMember = (roster, memberId, next) => ({
   members: roster.members.map(member => (member.id === memberId ? next : member)),
 })
 
+const otpRecord = (plaintext, options) => {
+  const now = options.now ?? Date.now()
+  const ttlMs = options.ttlMs ?? OTP_TTL_MS
+  return {
+    hash: hashSecret(canonicalOtp(plaintext)),
+    expiresAt: new Date(now + ttlMs).toISOString(),
+    issuedAt: new Date(now).toISOString(),
+    ...(typeof options.issuedBy === 'string' && options.issuedBy ? { issuedBy: options.issuedBy } : {}),
+  }
+}
+
 /**
- * Add one member.
+ * Add one member and hand back the only plaintext of their one-time password.
  *
- * The first account ever created is the owner; after that only `GRANTABLE_ROLES`
- * are accepted, because a second owner would break the invariant the transfer
- * path exists to preserve.
+ * This is the only way an account comes into existence — for the first owner the
+ * console seeds it, and afterwards an administrator issues it. There is
+ * deliberately no "create with a password": an administrator who types the
+ * password knows it, and then the account is only as private as that person.
+ *
+ * @returns `{ roster, member, otp, expiresAt }`; `otp` never appears again.
  */
-export function createMember(roster, input) {
+export function issueMember(roster, input) {
   const id = assertMemberId(input?.id)
   if (findMember(roster, id) !== undefined) throw controlError('conflict', `member ${id} already exists`)
   // The first account of an organization that has no owner yet is the owner. A
@@ -261,26 +389,75 @@ export function createMember(roster, input) {
   if (!first && !GRANTABLE_ROLES.includes(role)) {
     throw controlError('role-forbidden', `only ${GRANTABLE_ROLES.join(' and ')} can be granted; ownership moves by transfer`)
   }
-  const name = typeof input?.name === 'string' && input.name.trim() ? input.name.trim() : id
+  const plaintext = generateOtp()
+  const otp = otpRecord(plaintext, input ?? {})
   const member = {
     id,
-    name,
     role,
     state: 'active',
-    secretHash: hashSecret(assertSecret(input?.secret)),
-    createdAt: new Date().toISOString(),
+    createdAt: otp.issuedAt,
+    otp,
   }
-  return { roster: { ...roster, members: [...roster.members, member] }, member }
+  return { roster: { ...roster, members: [...roster.members, member] }, member, otp: plaintext, expiresAt: otp.expiresAt }
 }
 
-/** Change display name, role or state. */
+/**
+ * Replace a member's credential with a fresh one-time password.
+ *
+ * Re-issuing *destroys* the current password, not just adds a way in: otherwise
+ * "I issued a new one-time password" would leave the old password working, and the
+ * administrator would have revoked nothing. The caller ends that member's sessions.
+ */
+export function reissueOtp(roster, memberId, input = {}) {
+  const current = requireMember(roster, memberId)
+  const plaintext = generateOtp()
+  const otp = otpRecord(plaintext, input)
+  const next = { ...current, otp }
+  delete next.secretHash
+  return { roster: replaceMember(roster, current.id, next), member: next, otp: plaintext, expiresAt: otp.expiresAt }
+}
+
+/**
+ * Set the password that replaces the pending one-time password.
+ *
+ * This is the moment "one-time" takes effect: the one-time password is destroyed
+ * here, so whatever happens to the printed copy afterwards, it opens nothing.
+ */
+export function activateMember(roster, memberId, password) {
+  const current = requireMember(roster, memberId)
+  if (current.otp === undefined) {
+    throw controlError('conflict', 'this account is already activated; an administrator must issue a new one-time password')
+  }
+  const secret = assertSecret(password)
+  if (secret.trim().toLowerCase() === current.id) throw controlError('invalid-input', 'a password cannot be the account name')
+  if (verifySecret(canonicalOtp(secret), current.otp.hash)) {
+    throw controlError('invalid-input', 'a password cannot be the one-time password')
+  }
+  const next = { ...current, secretHash: hashSecret(secret) }
+  delete next.otp
+  return { roster: replaceMember(roster, current.id, next), member: next }
+}
+
+/** Set a new password for an activated member. Every session of that member ends. */
+export function setSecret(roster, memberId, secret) {
+  const current = requireMember(roster, memberId)
+  if (current.otp !== undefined) {
+    throw controlError('conflict', 'this account is pending; set the password with the one-time password instead')
+  }
+  const next = { ...current, secretHash: hashSecret(assertSecret(secret)) }
+  return replaceMember(roster, current.id, next)
+}
+
+/**
+ * Change role or state.
+ *
+ * There is no rename: the account name is the directory under `members/`, the
+ * audit actor and the cookie subject, so renaming is inventing a new person, not
+ * editing one. A typo is fixed by suspending, deleting and re-issuing.
+ */
 export function updateMember(roster, memberId, patch) {
   const current = requireMember(roster, memberId)
   const next = { ...current }
-  if (patch?.name !== undefined) {
-    if (typeof patch.name !== 'string' || !patch.name.trim()) throw controlError('invalid-input', 'a name cannot be empty')
-    next.name = patch.name.trim()
-  }
   if (patch?.role !== undefined && patch.role !== current.role) {
     if (current.role === 'owner') throw controlError('conflict', 'ownership moves by transfer, not by a role edit')
     if (!GRANTABLE_ROLES.includes(patch.role)) {
@@ -293,13 +470,7 @@ export function updateMember(roster, memberId, patch) {
     if (current.role === 'owner') throw controlError('conflict', 'the owner cannot be suspended; transfer ownership first')
     next.state = patch.state
   }
-  return { roster: replaceMember(roster, memberId, next), member: next }
-}
-
-/** Set a new password. Every session of that member ends. */
-export function setSecret(roster, memberId, secret) {
-  const current = requireMember(roster, memberId)
-  return replaceMember(roster, memberId, { ...current, secretHash: hashSecret(assertSecret(secret)) })
+  return { roster: replaceMember(roster, current.id, next), member: next }
 }
 
 /** Remove a member. A suspended member is the only removable kind. */
@@ -307,7 +478,7 @@ export function removeMember(roster, memberId) {
   const current = requireMember(roster, memberId)
   if (current.role === 'owner') throw controlError('conflict', 'the owner cannot be deleted; transfer ownership first')
   if (current.state === 'active') throw controlError('conflict', 'suspend the member before deleting them')
-  return { ...roster, members: roster.members.filter(member => member.id !== memberId) }
+  return { ...roster, members: roster.members.filter(member => member.id !== current.id) }
 }
 
 /**
@@ -323,6 +494,9 @@ export function transferOwnership(roster, targetId) {
   const target = requireMember(roster, targetId)
   if (target.id === owner.id) throw controlError('self-action-forbidden', 'the owner already owns the organization')
   if (target.state !== 'active') throw controlError('suspended', 'a suspended member cannot become the owner')
+  // A pending account has not shown it can sign in yet; handing it the
+  // organization would put the keys on a credential nobody has used.
+  if (isPending(target)) throw controlError('conflict', 'a pending account cannot become the owner; let them set a password first')
   const members = roster.members.map(member => {
     if (member.id === owner.id) return { ...member, role: 'admin' }
     if (member.id === target.id) return { ...member, role: 'owner', state: 'active' }

@@ -13,12 +13,15 @@ export const STATUS_OF = Object.freeze({
   'role-forbidden': 403,
   'suspended': 403,
   'forbidden-endpoint': 403,
+  // A session opened with a one-time password may only change the password until
+  // it does; everything else is this, not a role problem.
+  'password-change-required': 403,
   'not-found': 404,
   'method-not-allowed': 405,
+  'otp-expired': 401,
   'self-action-forbidden': 409,
   'peer-action-forbidden': 409,
   'conflict': 409,
-  'setup-complete': 409,
   'no-snapshot': 409,
 })
 

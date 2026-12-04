@@ -338,9 +338,12 @@ export function createCompositionWatcher(options) {
 }
 
 /** What each member's last boot actually mounted, and what it had to skip. */
-export function memberBootsOf(layout, members) {  return members.map(member => {
+export function memberBootsOf(layout, members) {
+  return members.map(member => {
     const receipt = readBootReceipt(join(layout.root, 'members', member.id, 'home'))
-    if (receipt === undefined) return { member: member.id, booted: false }
+    // The row shape is the same whether or not a Host ever started: a reader that
+    // has to guard every field against `undefined` will forget one.
+    if (receipt === undefined) return { member: member.id, booted: false, mounted: 0, skipped: [] }
     return {
       member: member.id,
       booted: true,

@@ -57,6 +57,11 @@ p.hint{color:#7d8798;font-size:.82rem;margin:.2rem 0 .8rem}
 .card dt{color:#7d8798}
 .card dd{margin:0;word-break:break-all}
 .card .row{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.7rem}
+dialog.otp{border:1px solid #2a3040;border-radius:14px;background:#151924;color:#e9edf5;padding:1.2rem 1.3rem;min-width:min(88vw,22rem);max-width:32rem}
+dialog.otp::backdrop{background:#0009}
+.otp-title{margin:0 0 .6rem;font-weight:600}
+.otp-line{margin:.2rem 0;font-size:.85rem;color:#93a0b8}
+code.otp-code{display:block;margin:.7rem 0;padding:.6rem .8rem;border:1px solid #2a3040;border-radius:9px;background:#0f1115;font:600 1.05rem/1.4 ui-monospace,Consolas,monospace;letter-spacing:.06em;user-select:all}
 `
 
 const SCRIPT = String.raw`
@@ -139,7 +144,7 @@ function memberButtons(member) {
     className: 'act',
     onClick: () => send(base, 'PATCH', { state: nextState }, nextState === 'suspended' ? '已停用（Host 已停止）' : '已启用'),
   }, nextState === 'suspended' ? '停用' : '启用'))
-  buttons.push(el('button', { className: 'act', onClick: () => resetPassword(member) }, '重置口令'))
+  buttons.push(el('button', { className: 'act', onClick: () => reissuePassword(member) }, '重签口令'))
   if (member.state !== 'active') {
     buttons.push(el('button', {
       className: 'act danger',
@@ -149,6 +154,16 @@ function memberButtons(member) {
   return buttons
 }
 
+/** The account cell: the name is the identity, and a pending one says so. */
+function memberCell(member) {
+  const children = [el('strong', {}, member.id)]
+  if (member.pendingActivation) {
+    children.push(el('div', { style: 'color:#ffd479;font-size:.8rem' },
+      '待激活 · 口令至 ' + (member.otpExpiresAt ? new Date(member.otpExpiresAt).toLocaleString('zh-CN') : '未知')))
+  }
+  return el('td', {}, children)
+}
+
 function renderMembers() {
   const rows = byId('memberRows')
   rows.replaceChildren()
@@ -156,7 +171,7 @@ function renderMembers() {
     const isSelf = Boolean(state.self && state.self.id === member.id)
     const when = member.createdAt ? new Date(member.createdAt).toLocaleString('zh-CN') : '—'
     rows.append(el('tr', { className: isSelf ? 'self' : '' },
-      el('td', {}, el('strong', {}, member.name), el('div', { style: 'color:#7d8798;font-size:.8rem' }, member.id)),
+      memberCell(member),
       el('td', {}, pill(member.role, member.role)),
       el('td', {}, pill(member.state, member.state)),
       el('td', { style: 'color:#7d8798;font-size:.8rem' }, when),
@@ -165,9 +180,9 @@ function renderMembers() {
 
   const select = byId('transferTarget')
   const targets = state.members.filter(member => !state.self || member.id !== state.self.id)
-  const activeTargets = targets.filter(member => member.state === 'active')
+  const activeTargets = targets.filter(member => member.state === 'active' && !member.pendingActivation)
   select.replaceChildren.apply(select, activeTargets.map(function (member) {
-    return el('option', { value: member.id }, member.name + '（' + member.id + '）')
+    return el('option', { value: member.id }, member.id)
   }))
   const submit = byId('transferOwner').querySelector('button')
   submit.disabled = !(state.self && state.self.role === 'owner') || activeTargets.length === 0
@@ -329,13 +344,14 @@ function renderPlugins() {
   const memberRows = byId('pluginMemberRows')
   memberRows.replaceChildren()
   plugins.members.forEach(function (row) {
+    const skipped = row.skipped || []
     memberRows.append(el('tr', {},
       el('td', {}, row.member),
       el('td', {}, row.booted ? '已启动' : '未启动'),
       el('td', {}, row.booted ? String(row.mounted) : '—'),
-      el('td', { style: 'color:' + (row.skipped.length > 0 ? '#ff8a8a' : '#7d8798') },
-        row.skipped.length > 0
-          ? row.skipped.map(skipped => skipped.packageName + ': ' + skipped.reason).join('; ')
+      el('td', { style: 'color:' + (skipped.length > 0 ? '#ff8a8a' : '#7d8798') },
+        skipped.length > 0
+          ? skipped.map(entry => entry.packageName + ': ' + entry.reason).join('; ')
           : row.booted ? '无' : '还没有启动过')))
   })
 
@@ -371,12 +387,65 @@ async function act(operation, message) {
   }
 }
 
-async function resetPassword(member) {
-  const secret = window.prompt('为 ' + member.id + ' 设置新口令（至少 8 位）')
-  if (secret === null || secret === '') return
-  await act(function () {
-    return api('/admin/members/' + encodeURIComponent(member.id) + '/password', { method: 'POST', body: JSON.stringify({ secret: secret }) })
-  }, '口令已重置，该成员的所有会话已结束')
+/**
+ * Show a one-time password, once.
+ *
+ * This is the only moment it exists in plaintext: the roster keeps a hash, the
+ * console never asks for it back, and closing this dialog is the end of it. That
+ * is why closing asks first, and why the text is selectable in one click.
+ */
+function showOtp(payload) {
+  const dialog = document.createElement('dialog')
+  dialog.className = 'otp'
+  const title = document.createElement('p')
+  title.className = 'otp-title'
+  title.textContent = '一次性口令（只显示这一次）'
+  const account = document.createElement('p')
+  account.className = 'otp-line'
+  account.textContent = '账号：' + payload.member
+  const code = document.createElement('code')
+  code.className = 'otp-code'
+  code.textContent = payload.oneTimePassword
+  const expiry = document.createElement('p')
+  expiry.className = 'otp-line'
+  expiry.textContent = '有效期至 ' + (payload.expiresAt ? new Date(payload.expiresAt).toLocaleString('zh-CN') : '未知')
+  const hint = document.createElement('p')
+  hint.className = 'hint'
+  hint.textContent = '当面或经可靠渠道转达给本人：对方用它登录后必须先设定自己的密码，设定成功时这枚口令立即作废。'
+  const actions = el('div', { className: 'row' })
+  actions.append(
+    el('button', { className: 'act primary', type: 'button', onClick: () => copyOtp(payload) }, '复制口令'),
+    el('button', { className: 'act', type: 'button', onClick: () => dialog.close() }, '我已转达'),
+  )
+  dialog.append(title, account, code, expiry, hint, actions)
+  document.body.append(dialog)
+  dialog.addEventListener('close', () => dialog.remove())
+  dialog.addEventListener('cancel', function (event) {
+    event.preventDefault()
+    if (window.confirm('关掉之后这枚口令就再也看不到了。确定？')) dialog.close()
+  })
+  dialog.showModal()
+}
+
+function copyOtp(payload) {
+  const text = payload.member + ' 的一次性口令：' + payload.oneTimePassword + '（有效期至 ' + payload.expiresAt + '）'
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => toast('口令已复制'), () => toast('复制失败，请手动选取'))
+  } else {
+    toast('请手动选取上面的口令')
+  }
+}
+
+async function reissuePassword(member) {
+  if (!window.confirm('为 ' + member.id + ' 重新签发一次性口令？旧密码和该成员的全部会话会立即失效。')) return
+  errorBox.textContent = ''
+  try {
+    const result = await api('/admin/members/' + encodeURIComponent(member.id) + '/otp', { method: 'POST' })
+    await refresh()
+    showOtp({ member: member.id, oneTimePassword: result.oneTimePassword, expiresAt: result.expiresAt })
+  } catch (error) {
+    errorBox.textContent = error && error.message ? error.message : String(error)
+  }
 }
 
 async function removeMember(member) {
@@ -420,11 +489,15 @@ byId('createMember').addEventListener('submit', function (event) {
   // handler awaits before it resets.
   const formElement = event.currentTarget
   const form = new FormData(formElement)
-  const payload = { id: form.get('id'), role: form.get('role'), secret: form.get('secret') }
-  if (form.get('name')) payload.name = form.get('name')
-  act(function () {
-    return api('/admin/members', { method: 'POST', body: JSON.stringify(payload) })
-  }, '成员已创建').then(() => formElement.reset())
+  const payload = { id: form.get('id'), role: form.get('role') }
+  errorBox.textContent = ''
+  api('/admin/members', { method: 'POST', body: JSON.stringify(payload) })
+    .then(function (created) {
+      formElement.reset()
+      showOtp({ member: created.member.id, oneTimePassword: created.oneTimePassword, expiresAt: created.expiresAt })
+      return refresh()
+    })
+    .catch(function (error) { errorBox.textContent = error && error.message ? error.message : String(error) })
 })
 
 byId('transferOwner').addEventListener('submit', function (event) {
@@ -516,7 +589,7 @@ const SHELL = (member, organization) => `<!doctype html>
 <title>${escapeHtml(organization)} — 组织管理</title><style>${STYLE}</style></head><body>
 <header>
   <h1>${escapeHtml(organization)}</h1>
-  <span class="who">${escapeHtml(member.name)} · <span id="rolePill" class="pill">${escapeHtml(member.role)}</span></span>
+  <span class="who">${escapeHtml(member.id)} · <span id="rolePill" class="pill">${escapeHtml(member.role)}</span></span>
   <span class="spacer"></span>
   <button class="act" id="signOut">退出</button>
 </header>
@@ -532,15 +605,16 @@ const SHELL = (member, organization) => `<!doctype html>
 
   <section data-tab="members" data-active="true">
     <h2>成员</h2>
-    <p class="hint">角色层级 owner &gt; admin &gt; member。同级不能互管，任何人都不能对自己执行成员动作；所有权只能转让。</p>
-    <table><thead><tr><th>成员</th><th>角色</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody id="memberRows"></tbody></table>
+    <p class="hint">账号就是身份：只有一个字段（拼音、小写，如 xiaochen），登录名、主目录与审计记录都用它，所以不能改成中文，也不做改名。
+      角色层级 owner &gt; admin &gt; member。同级不能互管，任何人都不能对自己执行成员动作；所有权只能转让。</p>
+    <table><thead><tr><th>账号</th><th>角色</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody id="memberRows"></tbody></table>
     <form class="inline" id="createMember">
-      <label>账号<input name="id" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*" placeholder="如 carol"></label>
-      <label>显示名<input name="name" placeholder="可选"></label>
+      <label>账号<input name="id" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*" placeholder="如 xiaochen" autocapitalize="none" spellcheck="false"></label>
       <label>角色<select name="role"><option value="member">member</option><option value="admin">admin</option></select></label>
-      <label>初始口令<input name="secret" type="password" minlength="8" required autocomplete="new-password"></label>
-      <button class="act primary" type="submit">创建成员</button>
+      <button class="act primary" type="submit">添加</button>
     </form>
+    <p class="hint">添加后系统给出一枚一次性口令，只显示一次；对方用它登录后必须先设定自己的密码。管理员从不知道任何人的密码。
+      大小写不影响：输入 XiaoChen 会存成 xiaochen（名册里 tolower 后不许重复）。</p>
     <h2>所有权</h2>
     <p class="hint">组织有且只有一个 owner。转让后，原 owner 降为 admin。</p>
     <form class="inline" id="transferOwner">

@@ -106,25 +106,25 @@ demotion is a composition change that replaces the member's Host.
 ## Who am I, and how do I leave
 
 The official shell's account area is the DeepSeek account — the official API — and
-says nothing about being a member of this organization. So the front door appends
-one inert badge to the page it forwards:
+says nothing about being a member of this organization. So the identity card is a
+kaiwu client plugin in a real sidebar slot
+(`packages/bundle/src/client/harness/`), fed by the door's `/whoami`:
 
 ```
-卡罗尔  member  退出          ← bottom left; 管理  replaces 退出's slot for owner/admin
+xiaochen  member  退出          ← footer; 管理 replaces 退出's slot for owner/admin
 ```
 
-It carries no script and no framework, only a name, a role, a plain
-`<form method="post" action="/logout">` and — for an administrator — a link to
-`/admin`. It is the only thing this door adds to an official document, and it never
-modifies existing markup: it is appended before `</body>`. Pass nothing to disable it
-if a deployment wants the untouched shell.
+The door authors **nothing** in the forwarded document: what a member receives is
+the bytes the Host sent. The card shows the account name, because the roster has
+exactly one identity field — there is no display name beside it.
 
 ## What it does
 
 Three jobs:
 
-1. **Identity** — `/setup` (first run only), `/login`, `/logout`, `/whoami`,
-   `/health`.
+1. **Identity** — `/login`, `/password` (first-time set-up or change), `/logout`,
+   `/whoami`, `/health`. There is no `/setup`: the first owner is seeded by the
+   process (below), never handed out by a page.
 2. **Administration** — `/admin` (the console) and `/admin/*` (its API), answered
    from the roster's roles. These routes exist on the front door alone, so a member
    does not meet a disabled control — they meet a namespace that is not there.
@@ -152,10 +152,17 @@ checks Node and pnpm, runs `pnpm install --frozen-lockfile`, then starts this do
 opens the browser. `start.bat check` only checks the environment, `start.bat build`
 rebuilds `workdsh-bundle` first, `start.bat desktop` launches the Electron shell instead.
 
-- **First start** — the roster is empty, so the door serves `/setup` and asks for an
-  owner account. Submitting it creates the owner *and* signs you in.
-- **Every later start** — `/login` lists the active members; sign in with the
-  account and password that were set for you.
+- **First start** — the roster is empty, so the process seeds an `owner` account, prints
+  its one-time password and writes it to `<instance>/bootstrap.txt` (`0600`). Signing in
+  with it lands on `/password` and nothing else opens until a password is set; setting
+  one spends the credential and deletes the file. Nobody can claim ownership by reaching
+  the page first.
+- **Every later start** — `/login` takes an account name and a password; it lists nobody.
+  An owner or admin adds a member in `/admin` with just a name and a role, and the system
+  answers with a one-time password shown exactly once.
+- **Lost or expired** — `node apps/web/scripts/start.mjs --rotate-owner-otp` re-issues the
+  owner's; anybody else gets theirs re-issued from the console's member row.
+  See `docs/spec/20261204-web-account-provisioning.md`.
 
 Options: `--port`, `--bind`, `--instance <dir>`, `--installation <dir>` (the directory
 member hosts boot from — the one the Desktop build produces, holding

@@ -197,7 +197,11 @@ test('the ops report says what boots, what each member mounted, and why not', ()
     assert.equal(alice.mounted, 2)
     assert.equal(alice.skipped.length, 1)
     assert.equal(alice.skipped[0].packageName, 'dsh-broken')
-    assert.equal(report.members.find(row => row.member === 'bob').booted, false, 'a member who never booted is not healthy either')
+    const bob = report.members.find(row => row.member === 'bob')
+    assert.equal(bob.booted, false, 'a member who never booted is not healthy either')
+    // The same shape for a member who never started: the console renders this row
+    // without checking, so a missing field is a blank panel, not a detail.
+    assert.deepEqual(bob, { member: 'bob', booted: false, mounted: 0, skipped: [] })
 
     // The same rows without a roster read: `memberBootsOf` is the pure half.
     assert.equal(memberBootsOf(layout, [{ id: 'alice' }]).length, 1)

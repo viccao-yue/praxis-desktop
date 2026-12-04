@@ -39,7 +39,7 @@
 - 一键：仓库根目录的 `start.bat`（纯 ASCII，别往里写中文——非 UTF-8 控制台下 cmd 会错位重解析自己的批处理并死循环）。它检查 Node/pnpm → `pnpm install --frozen-lockfile` → 确认安装根 → 起门并打开浏览器。`start.bat check` 只查环境，`start.bat build` 先重建 `workdsh-bundle`，`start.bat desktop` 走 `pnpm dev`。
 - 手动等价：`pnpm install --frozen-lockfile`，然后 `pnpm --filter workdsh-web run start --port 39077 --bind 127.0.0.1`（`pnpm web` 是同一件事的别名）。给该脚本传参**不要**加 `--`：pnpm 会原样透传，`start.mjs` 报 `unknown option --`。
 - 门只认一个安装根：默认 `apps/desktop/build/workdsh-runtime/profiles/kaiwu`（Desktop 构建产物，带 `profile-installation.json`）。成员 Host 从它装载整套 composition，因此成员 home 内**绝不**再出现 `node_modules`，也不要为 Web 单独打一套。缺它时按 `pnpm run build:packages` → `node apps/desktop/scripts/pack-workdsh-profile.mjs packages` → `pnpm --filter dsh-plugin-desktop run prepare:workdsh-runtime` 生成一次；`pack` 的输出目录必须是全新的（候选归档不可复用）。
-- 实例目录默认 `.praxis-web`（已 gitignore）：一个实例就是一个组织，`instance.json` 是名册，`/admin/*` 是控制面。首次启动服务 `/setup` 并要求创建 owner，之后是 `/login`。
+- 实例目录默认 `.praxis-web`（已 gitignore）：一个实例就是一个组织，`instance.json` 是名册，`/admin/*` 是控制面。首次启动由进程播种 `owner` 账号并把一次性口令打到控制台、写进 `<instance>/bootstrap.txt`（**没有** `/setup`，页面不发所有权）；用它登录后必须先设自己的密码，否则只能停在 `/password`。之后是 `/login`（账号 + 口令，不列名单），owner/admin 在 `/admin` 里只填账号与角色、由系统签发一次性口令（见 `docs/spec/20261204-web-account-provisioning.md`）。
 - 判断门是否真的活着：`GET http://127.0.0.1:39077/health` 返回 200 且带 `dshVersion`/`bundles`。`/admin/self` 的 200 与 403 是“我能否管理”的权威探针。界面改动必须用真实浏览器确认，不要拿断言或构建通过代替。
 - 前端快回路（改 `packages/bundle`、`packages/ui`、`packages/plugins/workbench` 的客户端代码）：`pnpm --filter workdsh-bundle build`（tsc + 客户端 bundle）→ 重启门。成员 Host 冷启动要几十秒，热着时改完立刻可见；门重启会连带结束所有成员 Host。
 - 清理残留：`Stop-Process -Force` 关掉门会把成员 `host.mjs` 留在 39400 起的端口上，用

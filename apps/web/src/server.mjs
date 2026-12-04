@@ -3,7 +3,7 @@
  *
  * Every request is one of four things:
  *
- *   1. an identity request on this process (`/setup`, `/login`, `/logout`,
+ *   1. an identity request on this process (`/login`, `/password`, `/logout`,
  *      `/whoami`, `/health`), answered here;
  *   2. the administration console and its API (`/admin`, `/admin/*`), answered
  *      here from the roster's roles;
@@ -15,21 +15,30 @@
  * to DSH. A member owns their own Host process; inside it they are the owner, so
  * DSH cannot be asked to deny them their own settings. The door can, because the
  * door is the only thing that knows they are a member.
+ *
+ * There is no `/setup`. The first owner is seeded by the process itself
+ * (`scripts/start.mjs` + `bootstrap.mjs`), because an anonymous page that grants
+ * ownership is a race, not an installation step.
  */
 import { createServer } from 'node:http'
 import { parseCookies, serializeCookie } from './cookie.mjs'
 import { adminConsolePage } from './admin-console.mjs'
 import { createAdminApi } from './admin.mjs'
+import { clearBootstrap } from './bootstrap.mjs'
 import { ControlError, answerOf } from './errors.mjs'
 import { escapeHtml, html, json, once, readBody, readJson, redirect } from './http.mjs'
 import { MEMBER_COOKIE } from './login-sessions.mjs'
 import { denialOf, rpcEndpointOf, SETTINGS_WRITE_METHODS } from './policy.mjs'
 import {
   MIN_SECRET_LENGTH,
-  createMember,
+  activateMember,
+  authenticate,
   isInitialized,
+  isPending,
+  ownerOf,
   publicMember,
   readRoster,
+  setSecret,
   writeRoster,
 } from './roster.mjs'
 import { forwardHttp, forwardUpgrade } from './proxy.mjs'
@@ -50,19 +59,27 @@ button{margin-top:1.3rem;background:#2f6fed;border-color:#2f6fed;font-weight:600
 p.note{margin:1rem 0 0;color:#7d8798;font-size:.8rem}
 `
 
-const loginPage = (organization, members) => `<!doctype html>
+/**
+ * Paths a pending account may reach.
+ *
+ * Everything else — including `/admin` and the whole proxied application — is
+ * refused before the member's Host is even started. `/whoami` and `/logout` are
+ * here so the shell can explain itself and the person can walk away.
+ */
+const PENDING_ALLOWED = new Set(['/password', '/logout', '/whoami', '/health'])
+
+const loginPage = (organization, message) => `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>登录 — ${escapeHtml(organization)}</title><style>${PAGE_STYLE}</style></head><body>
-<main><h1>${escapeHtml(organization)}</h1><p class="sub">选择一个成员身份进入</p>
+<main><h1>${escapeHtml(organization)}</h1><p class="sub">用你的账号与口令进入</p>
 <form id="login">
-<label for="memberId">成员</label>
-<select id="memberId" name="memberId">${members
-  .map(member => `<option value="${escapeHtml(member.id)}">${escapeHtml(member.name ?? member.id)}</option>`)
-  .join('')}</select>
+<label for="memberId">账号</label>
+<input id="memberId" name="memberId" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="如 xiaochen">
 <label for="secret">口令</label>
 <input id="secret" name="secret" type="password" autocomplete="current-password" required>
-<button type="submit">进入</button><div id="error" role="alert"></div>
+<button type="submit">进入</button><div id="error" role="alert">${escapeHtml(message ?? '')}</div>
 </form>
+<p class="note">首次登录请使用启动控制台（或管理员）签发的一次性口令。设定自己的密码之后，该口令立即作废。</p>
 <p class="note">每个成员拥有独立的进程与主目录；组织看不到任何人的会话。</p>
 </main>
 <script>
@@ -71,38 +88,51 @@ document.getElementById('login').addEventListener('submit', async event => {
   const form = new FormData(event.currentTarget)
   const response = await fetch('/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ memberId: form.get('memberId'), secret: form.get('secret') }) })
   const body = await response.json().catch(() => ({}))
-  if (response.ok) { location.replace('/'); return }
-  document.getElementById('error').textContent = (body.error ? body.error + '：' : '') + (body.message ?? '登录失败')
+  if (response.ok) { location.replace(body.redirect || '/'); return }
+  document.getElementById('error').textContent = body.message ?? '登录失败'
 })
 </script></body></html>`
 
-const setupPage = (organization, message) => `<!doctype html>
+/**
+ * The one page a pending account can use.
+ *
+ * `pending` is the difference between "choose a password" and "change a
+ * password": a pending account has no password to confirm yet, so asking for the
+ * current one would be asking for the one-time password twice.
+ */
+const passwordPage = (member, pending) => `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>初始化 — ${escapeHtml(organization)}</title><style>${PAGE_STYLE}</style></head><body>
-<main><h1>创建所有者</h1>
-<p class="sub">这是 <strong>${escapeHtml(organization)}</strong> 的首次启动。第一个账号即组织所有者（owner），此页面提交后不再出现。</p>
-<form id="setup">
-<label for="id">所有者账号</label>
-<input id="id" name="id" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*" autocomplete="username" placeholder="如 owner">
-<label for="name">显示名</label>
-<input id="name" name="name" placeholder="可选">
-<label for="secret">口令（至少 ${String(MIN_SECRET_LENGTH)} 位）</label>
+<title>${pending ? '设定密码' : '修改密码'} — ${escapeHtml(member.id)}</title><style>${PAGE_STYLE}</style></head><body>
+<main><h1>${pending ? '设定你自己的密码' : '修改密码'}</h1>
+<p class="sub">${pending
+  ? `账号 <strong>${escapeHtml(member.id)}</strong> 正在用一次性口令登录。设定密码后才能进入。`
+  : `账号 <strong>${escapeHtml(member.id)}</strong>。改完密码后，其他设备上的会话会结束。`}</p>
+<form id="password">
+${pending ? '' : `<label for="current">当前口令</label>
+<input id="current" name="current" type="password" autocomplete="current-password" required>`}
+<label for="secret">新口令（至少 ${String(MIN_SECRET_LENGTH)} 位）</label>
 <input id="secret" name="secret" type="password" minlength="${String(MIN_SECRET_LENGTH)}" autocomplete="new-password" required>
-<label for="confirm">再次输入口令</label>
+<label for="confirm">再次输入新口令</label>
 <input id="confirm" name="confirm" type="password" minlength="${String(MIN_SECRET_LENGTH)}" autocomplete="new-password" required>
-<button type="submit">创建并进入</button><div id="error" role="alert">${message ?? ''}</div>
+<button type="submit">${pending ? '设定并进入' : '保存新口令'}</button><div id="error" role="alert"></div>
 </form>
-<p class="note">所有者可以创建成员、设定模型与密钥、转让所有权。组织只有一个所有者。</p>
+<p class="note">${pending
+  ? '设定成功后，这枚一次性口令立即作废，谁拿着它都进不来。'
+  : '忘记当前口令只能由管理员重新签发一次性口令。'}</p>
+<p class="note"><form method="post" action="/logout"><button type="submit" style="background:none;border:none;color:#8fb6ff;padding:0;margin:0;font:inherit;cursor:pointer;width:auto">先退出</button></form></p>
 </main>
 <script>
-document.getElementById('setup').addEventListener('submit', async event => {
+document.getElementById('password').addEventListener('submit', async event => {
   event.preventDefault()
   const form = new FormData(event.currentTarget)
-  if (form.get('secret') !== form.get('confirm')) { document.getElementById('error').textContent = '两次输入的口令不一致'; return }
-  const response = await fetch('/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: form.get('id'), name: form.get('name'), secret: form.get('secret') }) })
+  const box = document.getElementById('error')
+  if (form.get('secret') !== form.get('confirm')) { box.textContent = '两次输入的口令不一致'; return }
+  const payload = { secret: form.get('secret') }
+  if (form.get('current')) payload.current = form.get('current')
+  const response = await fetch('/password', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
   const body = await response.json().catch(() => ({}))
-  if (response.ok) { location.replace('/admin'); return }
-  document.getElementById('error').textContent = (body.error ? body.error + '：' : '') + (body.message ?? '初始化失败')
+  if (response.ok) { location.replace(body.redirect || '/'); return }
+  box.textContent = body.message ?? '设定失败'
 })
 </script></body></html>`
 
@@ -142,12 +172,31 @@ export function createFrontDoor(options) {
     if (code === 'not-signed-in') return '需要登录'
     if (code === 'role-forbidden') return '权限不足'
     if (code === 'forbidden-endpoint') return '此操作由组织管理'
+    if (code === 'password-change-required') return '需要设定密码'
+    if (code === 'otp-expired') return '一次性口令已过期'
     return code
   }
 
-  /** Answer the organization's own surfaces: identity, console, admin API. */
+  /**
+   * Answer the organization's own surfaces: identity, console, admin API.
+   *
+   * Returning `false` means "this is not mine" and lets the caller proxy the
+   * request to the member's Host. A pending account never gets that far: the check
+   * below answers `true` for every path it is not allowed to use, so the Host is
+   * not even started for someone who has not set a password.
+   */
   const controlPlane = async (request, response, url, member) => {
     const method = request.method ?? 'GET'
+
+    if (member !== undefined && isPending(member) && !PENDING_ALLOWED.has(url.pathname)) {
+      const message = '这个账号还在用一次性口令，请先设定自己的密码'
+      if (url.pathname.startsWith('/api/') || method !== 'GET') {
+        json(response, 403, { error: 'password-change-required', message })
+        return true
+      }
+      redirect(response, '/password')
+      return true
+    }
 
     if (url.pathname === '/health') {
       const roster = readRoster(layout)
@@ -155,7 +204,6 @@ export function createFrontDoor(options) {
         ok: true,
         organization: roster.id,
         initialized: isInitialized(roster),
-        members: roster.members.length,
         hosts: supervisor.status(),
         capabilities: capabilityReport(layout),
         // One shared composition: the digest says whether what boots is what was
@@ -181,52 +229,18 @@ export function createFrontDoor(options) {
         // The shell reads this to decide how much workspace UI it may show; see
         // `apps/web/src/policy.mjs` for the matching refusal.
         workspaces: 'single',
+        // A pending account is signed in but confined; a client that asks can say
+        // why instead of rendering a wall of 403s.
+        passwordChangeRequired: isPending(member),
       })
       return true
     }
 
     if (url.pathname === '/setup') {
-      const roster = readRoster(layout)
-      if (isInitialized(roster)) {
-        if (method === 'GET') redirect(response, member === undefined ? '/login' : '/')
-        else json(response, 409, { error: 'setup-complete', message: 'this organization already has an owner' })
-        return true
-      }
-      if (method === 'GET') {
-        html(response, 200, setupPage(roster.id))
-        return true
-      }
-      if (method !== 'POST') {
-        json(response, 405, { error: 'method-not-allowed' })
-        return true
-      }
-      const body = await readJson(request)
-      if (!body.ok) {
-        json(response, body.status, { error: body.error })
-        return true
-      }
-      try {
-        const { roster: next, member: owner } = createMember(roster, body.value)
-        // Record what this deployment provides alongside the organization it
-        // creates, so a later drift between promise and reality is visible in the
-        // document and in `/health` instead of being discovered by a member.
-        writeRoster(layout, {
-          ...next,
-          capabilities: {
-            dshVersion: COMPOSITION.dshVersion,
-            bundles: [...MEMBER_BUNDLES],
-            recordedAt: new Date().toISOString(),
-          },
-        })
-        audit.record(owner.id, 'organization.create', { organization: next.id })
-        const opened = sessions.login(owner.id, body.value?.secret)
-        const maxAge = Math.max(0, Math.floor((opened.expiresAt - Date.now()) / 1000))
-        logLine('setup', { member: owner.id })
-        json(response, 201, { member: publicMember(owner), redirect: '/admin' }, { 'set-cookie': cookieFor(opened.token, maxAge) })
-      } catch (error) {
-        const answer = answerOf(error)
-        json(response, answer.status, answer.body)
-      }
+      // Ownership is seeded by the process, never claimed by a browser. The path is
+      // kept only so an old bookmark lands somewhere honest.
+      if (method === 'GET') redirect(response, member === undefined ? '/login' : '/')
+      else json(response, 404, { error: 'not-found', message: 'this instance has no setup page; the console seeds the first owner' })
       return true
     }
 
@@ -234,15 +248,14 @@ export function createFrontDoor(options) {
       if (method === 'GET') {
         const roster = readRoster(layout)
         if (!isInitialized(roster)) {
-          redirect(response, '/setup')
+          html(response, 503, noticePage('组织尚未初始化', '这个实例没有所有者账号。请重启服务让控制台播撒所有者，或用 --rotate-owner-otp 重签一次性口令。', 503))
           return true
         }
         if (member !== undefined) {
           redirect(response, '/')
           return true
         }
-        const active = roster.members.filter(entry => entry.state === 'active')
-        html(response, 200, loginPage(roster.id, active))
+        html(response, 200, loginPage(roster.id))
         return true
       }
       if (method !== 'POST') {
@@ -259,13 +272,82 @@ export function createFrontDoor(options) {
         json(response, 403, { error: 'suspended', message: '该账号已停用' })
         return true
       }
+      if (opened.error === 'otp-expired') {
+        // Saying "expired" tells nobody anything they did not prove by typing the
+        // right password; hiding it would leave them with no way forward.
+        json(response, 401, { error: 'otp-expired', message: '一次性口令已过期，请联系管理员重新签发' })
+        return true
+      }
       if (opened.error !== undefined) {
-        json(response, 401, { error: 'invalid-credentials', message: '成员或口令不正确' })
+        json(response, 401, { error: 'invalid-credentials', message: '账号或口令不正确' })
         return true
       }
       const maxAge = Math.max(0, Math.floor((opened.expiresAt - Date.now()) / 1000))
-      logLine('login', { member: opened.member.id, role: opened.member.role })
-      json(response, 200, { member: publicMember(opened.member), redirect: '/' }, { 'set-cookie': cookieFor(opened.token, maxAge) })
+      logLine('login', { member: opened.member.id, role: opened.member.role, pending: opened.pendingActivation === true })
+      json(
+        response,
+        200,
+        { member: publicMember(opened.member), redirect: opened.pendingActivation === true ? '/password' : '/' },
+        { 'set-cookie': cookieFor(opened.token, maxAge) },
+      )
+      return true
+    }
+
+    if (url.pathname === '/password') {
+      if (member === undefined) {
+        if (method === 'GET') redirect(response, '/login')
+        else json(response, 401, { error: 'not-signed-in' })
+        return true
+      }
+      if (member.state !== 'active') {
+        json(response, 403, { error: 'suspended', message: '该账号已停用' })
+        return true
+      }
+      const pending = isPending(member)
+      if (method === 'GET') {
+        html(response, 200, passwordPage(publicMember(member), pending))
+        return true
+      }
+      if (method !== 'POST') {
+        json(response, 405, { error: 'method-not-allowed' })
+        return true
+      }
+      const body = await readJson(request)
+      if (!body.ok) {
+        json(response, body.status, { error: body.error })
+        return true
+      }
+      const token = parseCookies(request.headers.cookie)[MEMBER_COOKIE]
+      try {
+        const roster = readRoster(layout)
+        if (pending) {
+          const { roster: next } = activateMember(roster, member.id, body.value?.secret)
+          writeRoster(layout, next)
+          // The seeded first owner is the only account whose one-time password is
+          // also on disk; once they have a password, that file is spent.
+          if (ownerOf(next)?.id === member.id) clearBootstrap(layout)
+          audit.record(member.id, 'member.activate', { target: member.id })
+        } else {
+          const current = authenticate(roster, member.id, body.value?.current)
+          if (current.outcome !== 'ok') {
+            json(response, 401, { error: 'invalid-credentials', message: '当前口令不正确' })
+            return true
+          }
+          writeRoster(layout, setSecret(roster, member.id, body.value?.secret))
+          audit.record(member.id, 'member.password.change', { target: member.id })
+        }
+        // Everything except the session that just proved itself.
+        sessions.revokeMember(member.id, token)
+        logLine('password-set', { member: member.id, pending })
+        json(response, 200, {
+          changed: true,
+          pendingActivation: false,
+          redirect: member.role === 'member' ? '/' : '/admin',
+        })
+      } catch (error) {
+        const answer = answerOf(error)
+        json(response, answer.status, answer.body)
+      }
       return true
     }
 
@@ -321,7 +403,7 @@ export function createFrontDoor(options) {
       if (await controlPlane(request, response, url, member)) return
 
       if (!isInitialized(readRoster(layout))) {
-        redirect(response, '/setup')
+        html(response, 503, noticePage('组织尚未初始化', '这个实例没有所有者账号。请重启服务让控制台播撒所有者，或用 --rotate-owner-otp 重签一次性口令。', 503))
         return
       }
       if (member === undefined) {
@@ -406,6 +488,12 @@ export function createFrontDoor(options) {
         return
       }
       if (member.state !== 'active') {
+        socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+        return
+      }
+      // A stream is a way in too: a pending account gets no socket, for the same
+      // reason it gets no page.
+      if (isPending(member)) {
         socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
         return
       }

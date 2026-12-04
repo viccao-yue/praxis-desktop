@@ -115,7 +115,7 @@ member 的进程里根本不存在这个面板——这不是按钮禁用，是"
 
 | 文件 | 内容 | 谁能写 |
 |---|---|---|
-| `<instance>/instance.json` | 名册：`{id, name, role, state, secretHash}` | 前台 `/admin/*` |
+| `<instance>/instance.json` | 名册：`{id, role, state, secretHash?, otp?}`——只有一个身份字段，凭据二选一（2026-12-04 起；见 `20261204-web-account-provisioning.md`） | 前台 `/admin/*` |
 | `<instance>/models.yaml` | 模型策略 + 密钥引用 | 前台 `/admin/*` |
 | `<instance>/skills.json` | 技能启停与导入清单 | 前台 `/admin/*` |
 | `<instance>/shared/` | 共享对象与其 grant | 前台 `/admin/*` |
@@ -156,7 +156,7 @@ GET    /admin/self                        当前身份与角色（面板渲染�
 
 | 场景 | 行为 |
 |---|---|
-| 首次启动、名册为空 | 前台显示「创建 owner」首启页；首个账号写入即为 owner |
+| 首次启动、名册为空 | **进程**播种 `owner` 账号并把一次性口令打到控制台 + `<instance>/bootstrap.txt`；页面不发所有权（2026-12-04 起，见 `20261204-web-account-provisioning.md`） |
 | owner 转让 | `POST /admin/ownership`：目标必须是 `active` 的 admin/member；转让后原 owner 降为 `admin` |
 | owner 账号丢失 | 不提供 UI 路径；运维用服务器 CLI 重建 owner 并留痕（第 10 节） |
 | 停用成员 | 立即拒绝其 cookie、停其 Host；其 home 保留，不删除 |

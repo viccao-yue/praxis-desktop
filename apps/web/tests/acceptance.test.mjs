@@ -32,9 +32,42 @@ const instanceRoot = resolve(repositoryRoot, '.praxis-web-acceptance')
 const port = 39_500 + (process.pid % 100)
 const origin = `http://127.0.0.1:${String(port)}`
 
-const OWNER = { id: 'owner', name: '所有者', secret: 'owner-secret' }
-const CAROL = { id: 'carol', name: '卡罗尔', role: 'member', secret: 'carol-secret' }
-const DAVE = { id: 'dave', name: '戴夫', role: 'admin', secret: 'dave-secret' }
+const OWNER_PASSWORD = 'owner-secret'
+const passwordOf = memberId => `${memberId}-secret`
+
+/** The seed record the console left for the operator. */
+const readSeed = root => {
+  const text = readFileSync(resolve(root, 'bootstrap.txt'), 'utf8')
+  const member = /^account:\s*(\S+)$/m.exec(text)?.[1]
+  const otp = /^one-time password:\s*(\S+)$/m.exec(text)?.[1]
+  assert.ok(member && otp, 'the first start leaves the owner account and its one-time password on disk')
+  return { member, otp }
+}
+
+/**
+ * Walk the real activation path against one instance: sign in with the one-time
+ * password, set the password that replaces it, and return the session cookie.
+ */
+const activate = async (at, memberId, otp, password) => {
+  const opened = await fetch(`${at}/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ memberId, secret: otp }),
+    redirect: 'manual',
+  })
+  assert.equal(opened.status, 200, `${memberId} signs in with the issued one-time password`)
+  const body = await opened.clone().json()
+  assert.equal(body.redirect, '/password', `${memberId} lands on the password page`)
+  const cookie = cookiesOf(opened)
+  const changed = await fetch(`${at}/password`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie },
+    body: JSON.stringify({ secret: password }),
+    redirect: 'manual',
+  })
+  assert.equal(changed.status, 200, `${memberId} sets a password`)
+  return cookie
+}
 
 const cookiesOf = response => (response.headers.getSetCookie?.() ?? []).map(entry => entry.split(';')[0]).join('; ')
 
@@ -64,7 +97,7 @@ const call = async (method, path, body, cookie) => {
 }
 
 const login = async memberId => {
-  const answer = await post('/login', { memberId, secret: `${memberId}-secret` })
+  const answer = await post('/login', { memberId, secret: passwordOf(memberId) })
   return { status: answer.status, cookie: answer.cookie }
 }
 
@@ -156,28 +189,41 @@ test('one instance isolates members by process and shares only what it owns', { 
 
   await waitForDoor(child)
 
-  // ---- first run ---------------------------------------------------------
+  // ---- first run: the process seeded the owner, no page can claim it ------
   const anonymous = await fetch(`${origin}/`, { redirect: 'manual' })
   assert.equal(anonymous.status, 302)
-  assert.equal(anonymous.headers.get('location'), '/setup', 'a fresh instance asks for an owner first')
+  assert.equal(anonymous.headers.get('location'), '/login', 'there is no first-run page to race for')
 
-  const setupPage = await fetch(`${origin}/setup`)
-  assert.equal(setupPage.status, 200)
-  assert.match(await setupPage.text(), /创建所有者/)
-
-  const created = await post('/setup', OWNER)
-  assert.equal(created.status, 201)
-  const ownerCookie = created.cookie
-  assert.equal((await post('/setup', { id: 'second', secret: 'second-secret' })).status, 409, 'first run happens once')
+  const seed = readSeed(instanceRoot)
+  assert.equal(seed.member, 'owner', 'the console seeds an account named owner')
+  assert.match(seed.otp, /^[a-z0-9]{4}(-[a-z0-9]{4}){3}$/, 'and a one-time password a human can read out loud')
+  assert.equal((await call('GET', '/setup')).status, 302, 'the claimable setup page is gone')
+  assert.equal((await post('/setup', { id: 'second' })).status, 404)
   assert.equal((await health()).initialized, true)
+
+  // The one-time password opens a session and nothing else.
+  const firstOpen = await post('/login', { memberId: seed.member, secret: seed.otp })
+  assert.equal(firstOpen.status, 200)
+  assert.equal(firstOpen.body.redirect, '/password')
+  assert.equal((await post('/api/session/list', {}, firstOpen.cookie)).status, 403, 'a pending account reaches no Host')
+  const ownerCookie = await activate(origin, seed.member, seed.otp, OWNER_PASSWORD)
+  assert.equal(existsSync(resolve(instanceRoot, 'bootstrap.txt')), false, 'the spent credential is deleted')
+  assert.equal((await post('/login', { memberId: 'owner', secret: seed.otp })).status, 401, 'and it opens nothing afterwards')
 
   // ---- the organization is administered at the front door ----------------
   assert.equal((await call('GET', '/admin', undefined, ownerCookie)).status, 200)
-  assert.equal((await post('/admin/members', CAROL, ownerCookie)).status, 201)
-  assert.equal((await post('/admin/members', DAVE, ownerCookie)).status, 201)
+  const carolSeeded = await post('/admin/members', { id: 'carol', role: 'member' }, ownerCookie)
+  assert.equal(carolSeeded.status, 201)
+  assert.match(carolSeeded.body.oneTimePassword, /^[a-z0-9]{4}(-[a-z0-9]{4}){3}$/, 'the API hands the one-time password back once')
+  const daveSeeded = await post('/admin/members', { id: 'dave', role: 'admin' }, ownerCookie)
+  assert.equal(daveSeeded.status, 201)
+  await activate(origin, 'carol', carolSeeded.body.oneTimePassword, passwordOf('carol'))
+  await activate(origin, 'dave', daveSeeded.body.oneTimePassword, passwordOf('dave'))
   const members = await call('GET', '/admin/members', undefined, ownerCookie)
   assert.deepEqual(members.body.members.map(member => `${member.id}:${member.role}`), ['owner:owner', 'carol:member', 'dave:admin'])
   assert.equal(JSON.stringify(members.body).includes('scrypt'), false, 'the roster API never shows a hash')
+  assert.equal(JSON.stringify(members.body).includes(carolSeeded.body.oneTimePassword), false, 'nor the one-time password')
+  assert.equal(members.body.members.every(member => member.activated), true)
 
   const modelPolicy = await call('PUT', '/admin/models', {
     providers: { deepseek: { apiKeyEnv: 'DEEPSEEK_API_KEY', displayName: 'DeepSeek' } },
@@ -405,8 +451,8 @@ test('one instance isolates members by process and shares only what it owns', { 
   })
   const idleOrigin = `http://127.0.0.1:${String(port + 1)}`
   await waitForDoor(idle, idleOrigin)
-  const idleSetup = await fetch(`${idleOrigin}/setup`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(OWNER) })
-  const idleCookie = cookiesOf(idleSetup)
+  const idleSeed = readSeed(idleRoot)
+  const idleCookie = await activate(idleOrigin, idleSeed.member, idleSeed.otp, OWNER_PASSWORD)
   await fetch(`${idleOrigin}/`, { headers: { cookie: idleCookie } })
   const spawned = (await (await fetch(`${idleOrigin}/health`)).json()).hosts.length
   assert.ok(spawned >= 1)

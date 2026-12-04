@@ -1,12 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createMemberLoginSessions } from '../src/login-sessions.mjs'
-import { createMember, emptyRoster, updateMember } from '../src/roster.mjs'
+import { activateMember, emptyRoster, issueMember, updateMember } from '../src/roster.mjs'
+
+const provision = (roster, id, options = {}) => {
+  const issued = issueMember(roster, { id, ...options })
+  return activateMember(issued.roster, issued.member.id, `${id}-secret`).roster
+}
 
 const rosterOf = () => {
   let roster = emptyRoster('acme')
-  roster = createMember(roster, { id: 'alice', secret: 'alice-secret' }).roster
-  roster = createMember(roster, { id: 'bob', role: 'member', secret: 'bob-secret' }).roster
+  roster = provision(roster, 'alice')
+  roster = provision(roster, 'bob', { role: 'member' })
   return roster
 }
 
@@ -17,6 +22,7 @@ test('a login mints an opaque token that resolves back to one member', () => {
   const opened = sessions.login('alice', 'alice-secret')
   assert.ok(opened.token)
   assert.equal(opened.member.id, 'alice')
+  assert.equal(opened.pendingActivation, false)
   assert.equal(opened.token.includes('alice'), false)
   assert.ok(opened.token.length >= 32)
   assert.equal(sessions.resolve(opened.token)?.id, 'alice')
@@ -29,13 +35,40 @@ test('bad credentials open nothing', () => {
   const sessions = sessionsFor()
   assert.equal(sessions.login('alice', 'wrong').error, 'invalid-credentials')
   assert.equal(sessions.login('mallory', 'alice-secret').error, 'invalid-credentials')
+  assert.equal(sessions.login('', 'alice-secret').error, 'invalid-credentials')
   assert.equal(sessions.size, 0)
+})
+
+test('the account name is matched without case or padding', () => {
+  const sessions = sessionsFor()
+  assert.equal(sessions.login('  ALICE ', 'alice-secret')?.member.id, 'alice')
 })
 
 test('a suspended member is named, not silently refused', () => {
   const suspended = updateMember(rosterOf(), 'bob', { state: 'suspended' }).roster
   const sessions = createMemberLoginSessions({ rosterOf: () => suspended })
   assert.equal(sessions.login('bob', 'bob-secret').error, 'suspended')
+  assert.equal(sessions.size, 0)
+})
+
+test('a one-time password opens a provisional session', () => {
+  const issued = issueMember(emptyRoster(), { id: 'alice' })
+  let roster = issued.roster
+  const sessions = createMemberLoginSessions({ rosterOf: () => roster })
+  const opened = sessions.login('alice', issued.otp)
+  assert.equal(opened.pendingActivation, true)
+  assert.equal(sessions.resolve(opened.token)?.id, 'alice')
+  assert.equal(sessions.isProvisional(opened.token), true)
+  // Setting the password promotes the session that is already open, because the
+  // gate reads the document rather than what the login remembered.
+  roster = activateMember(roster, 'alice', 'a-real-password').roster
+  assert.equal(sessions.isProvisional(opened.token), false)
+})
+
+test('an expired one-time password is its own answer', () => {
+  const issued = issueMember(emptyRoster(), { id: 'alice', now: 1_000_000, ttlMs: 1 })
+  const sessions = createMemberLoginSessions({ rosterOf: () => issued.roster, now: () => 1_000_000 + 5_000 })
+  assert.equal(sessions.login('alice', issued.otp).error, 'otp-expired')
   assert.equal(sessions.size, 0)
 })
 
@@ -72,14 +105,17 @@ test('a role change applies to a session that is already open', () => {
   assert.equal(sessions.resolve(opened.token).role, 'admin')
 })
 
-test('revoking one member leaves the others signed in', () => {
+test('revoking one member leaves the others signed in, and can keep one session', () => {
   const sessions = sessionsFor()
-  const alice = sessions.login('alice', 'alice-secret')
+  const first = sessions.login('alice', 'alice-secret')
+  const second = sessions.login('alice', 'alice-secret')
   const bob = sessions.login('bob', 'bob-secret')
+  sessions.revokeMember('alice', second.token)
+  assert.equal(sessions.resolve(first.token), undefined)
+  assert.equal(sessions.resolve(second.token)?.id, 'alice', 'the session that set the password survives')
+  assert.equal(sessions.resolve(bob.token)?.id, 'bob')
   sessions.revokeMember('bob')
   assert.equal(sessions.resolve(bob.token), undefined)
-  assert.equal(sessions.resolve(alice.token)?.id, 'alice')
   sessions.revokeAll()
-  assert.equal(sessions.resolve(alice.token), undefined)
   assert.equal(sessions.size, 0)
 })

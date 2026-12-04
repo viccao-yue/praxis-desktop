@@ -27,13 +27,13 @@ import {
   assertOwner,
 } from './policy.mjs'
 import {
-  createMember,
+  issueMember,
   ownerOf,
   publicMember,
   readRoster,
+  reissueOtp,
   removeMember,
   requireMember,
-  setSecret,
   transferOwnership,
   updateMember,
   writeRoster,
@@ -51,7 +51,7 @@ import {
 } from './plugins.mjs'
 
 const MEMBER_PATH = /^\/admin\/members\/([^/]+)$/
-const MEMBER_PASSWORD_PATH = /^\/admin\/members\/([^/]+)\/password$/
+const MEMBER_OTP_PATH = /^\/admin\/members\/([^/]+)\/otp$/
 
 const decode = value => {
   try {
@@ -112,15 +112,27 @@ export function createAdminApi(options) {
     return { member: publicMember(target) }
   }
 
+  /**
+   * Add a member: an account name, a role, and a credential the system picks.
+   *
+   * The administrator never types a password — the response carries a one-time
+   * password, which is the only time it exists in plaintext. See
+   * `docs/spec/20261204-web-account-provisioning.md`.
+   */
   const addMember = async (actor, request) => {
     assertAdministrator(actor)
     const body = await readJson(request)
     if (!body.ok) throw controlError('invalid-input', body.error)
-    const roster = rosterNow()
-    const { roster: next, member } = createMember(roster, body.value)
+    const { roster: next, member, otp, expiresAt } = issueMember(rosterNow(), {
+      id: body.value?.id,
+      role: body.value?.role,
+      issuedBy: actor.id,
+    })
     writeRoster(layout, next)
     audit.record(actor.id, 'member.create', { target: member.id, role: member.role })
-    return { status: 201, body: { member: publicMember(member) } }
+    audit.record(actor.id, 'member.otp.issue', { target: member.id, expiresAt })
+    log('member-create', { target: member.id, role: member.role })
+    return { status: 201, body: { member: publicMember(member), oneTimePassword: otp, expiresAt } }
   }
 
   const patchMember = async (actor, request, memberId) => {
@@ -159,15 +171,25 @@ export function createAdminApi(options) {
     return { status: 200, body: { deleted: memberId } }
   }
 
-  const resetPassword = async (actor, request, memberId) => {
+  /**
+   * Replace a member's credential with a fresh one-time password.
+   *
+   * This is the only "reset" there is, and it destroys the old password rather than
+   * adding a second way in: an administrator who could set a password would know it,
+   * and "I revoked their access" would not be true.
+   */
+  const reissueOneTimePassword = (actor, memberId) => {
     const target = requireMember(rosterNow(), memberId)
     assertCanManageMember(actor, target)
-    const body = await readJson(request)
-    if (!body.ok) throw controlError('invalid-input', body.error)
-    writeRoster(layout, setSecret(rosterNow(), memberId, body.value?.secret))
+    const { roster: next, otp, expiresAt } = reissueOtp(rosterNow(), memberId, { issuedBy: actor.id })
+    writeRoster(layout, next)
     sessions.revokeMember(memberId)
-    audit.record(actor.id, 'member.password', { target: memberId })
-    return { status: 200, body: { member: publicMember(requireMember(rosterNow(), memberId)), sessionsEnded: true } }
+    audit.record(actor.id, 'member.otp.issue', { target: memberId, expiresAt })
+    log('member-otp-issue', { target: memberId })
+    return {
+      status: 200,
+      body: { member: publicMember(requireMember(next, memberId)), oneTimePassword: otp, expiresAt, sessionsEnded: true },
+    }
   }
 
   const transfer = async (actor, request) => {
@@ -375,9 +397,9 @@ export function createAdminApi(options) {
       else if (pathname === '/admin/plugins/rotate' && method === 'POST') result = { body: rotateHosts(actor) }
       else if (pathname === '/admin/plugins/breaker' && method === 'DELETE') result = { body: clearPluginBreaker(actor) }
       else {
-        const password = MEMBER_PASSWORD_PATH.exec(pathname)
-        if (password !== null && method === 'POST') {
-          result = await resetPassword(actor, request, decode(password[1]))
+        const otp = MEMBER_OTP_PATH.exec(pathname)
+        if (otp !== null && method === 'POST') {
+          result = reissueOneTimePassword(actor, decode(otp[1]))
         } else {
           const member = MEMBER_PATH.exec(pathname)
           if (member === null) return false

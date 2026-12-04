@@ -13,8 +13,10 @@
  * The organization keeps one copy of what must be shared: the plugin composition
  * every member host composes, and the model policy each host receives.
  *
- * First start has no accounts, so the door serves `/setup` and asks for an owner;
- * every later start goes straight to `/login`.
+ * First start has no accounts, so this process *seeds* one: the owner account is
+ * `owner`, its credential is a one-time password printed here and written to
+ * `<instance>/bootstrap.txt`, and it is spent the moment the owner sets a password.
+ * There is no page that hands out ownership — see `docs/spec/20261204-web-account-provisioning.md`.
  */
 
 import { existsSync, mkdirSync } from 'node:fs'
@@ -24,13 +26,15 @@ import { createAuditLog } from '../src/audit.mjs'
 import { WEB_INSTALLATION } from '../src/composition.mjs'
 import { ensureSharedProfile, instanceLayout, MEMBER_BUNDLES } from '../src/instance.mjs'
 import { readInstallation } from '../src/launcher.mjs'
-import { isInitialized, ownerOf, readRoster } from '../src/roster.mjs'
+import { bootstrapPending, readBootstrap, seedOwner, writeBootstrap } from '../src/bootstrap.mjs'
+import { isInitialized, isPending, ownerOf, readRoster, reissueOtp, writeRoster } from '../src/roster.mjs'
 import { createSupervisor } from '../src/supervisor.mjs'
 import { createFrontDoor } from '../src/server.mjs'
 import { createCompositionWatcher } from '../src/plugins.mjs'
 import { emptyCredentials, writeCredentials } from 'workdsh-instance'
 
 const repositoryRoot = resolve(import.meta.dirname, '../../..')
+
 const usage = `praxis Web — one organization, one Host process per member
 
   node apps/web/scripts/start.mjs [options]
@@ -43,14 +47,17 @@ const usage = `praxis Web — one organization, one Host process per member
                       Desktop build produces)
   --idle <minutes>    stop a member host after this much inactivity (default 15, 0 = never)
   --host-port <n>     first loopback port a member host may use (default 39400; busy ports are skipped)
+  --rotate-owner-otp  re-issue the owner's one-time password, print it, and exit
+                      (use when the seeded credential was lost or has expired)
   --help              this text
 
-Open http://127.0.0.1:<port>/ — the first start asks for an owner account, later
-starts ask for a login. Member hosts listen on loopback ports chosen by the
-supervisor; nothing but this front door is reachable from outside the machine.
+Open http://127.0.0.1:<port>/ — the first start prints the owner account and a
+one-time password; every later start asks for a login. First sign-in must set a
+password before anything else opens. Member hosts listen on loopback ports chosen
+by the supervisor; nothing but this front door is reachable from outside the machine.
 `
 
-const options = { port: 39_077, bind: '127.0.0.1', instance: undefined, installation: undefined, idle: undefined, hostPort: 39_400 }
+const options = { port: 39_077, bind: '127.0.0.1', instance: undefined, installation: undefined, idle: undefined, hostPort: 39_400, rotateOwnerOtp: false }
 for (let index = 2; index < process.argv.length; index += 1) {
   const flag = process.argv[index]
   const value = () => {
@@ -68,6 +75,7 @@ for (let index = 2; index < process.argv.length; index += 1) {
   else if (flag === '--installation') options.installation = value()
   else if (flag === '--idle') options.idle = Number(value())
   else if (flag === '--host-port') options.hostPort = Number(value())
+  else if (flag === '--rotate-owner-otp') options.rotateOwnerOtp = true
   else throw new Error(`unknown option ${flag}\n\n${usage}`)
 }
 if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65_535) throw new Error('--port must be an integer 0-65535')
@@ -77,6 +85,38 @@ if (!Number.isInteger(options.hostPort) || options.hostPort < 1 || options.hostP
 const layout = instanceLayout(options.instance ?? join(repositoryRoot, '.praxis-web'))
 mkdirSync(layout.root, { recursive: true })
 
+/** The block a human has to read once and copy from. */
+const credentialBlock = ({ member, otp, expiresAt, path }, title = '首次启动：已创建所有者账号（口令只显示这一次）') => [
+  '',
+  '  ┌──────────────────────────────────────────────────────────────────',
+  '  │ ' + title,
+  `  │ 账号        ${member}`,
+  `  │ 一次性口令  ${otp}`,
+  `  │ 有效期至    ${expiresAt}`,
+  `  │ 副本        ${path}`,
+  '  │ 首次登录后必须设定自己的密码；设定成功时这枚口令立即作废。',
+  '  └──────────────────────────────────────────────────────────────────',
+  '',
+].join('\n')
+
+let roster = readRoster(layout)
+
+// Re-issuing is an operator action, not a request: it needs the console, and the
+// console is the same trust boundary that seeded the account in the first place.
+if (options.rotateOwnerOtp) {
+  const owner = ownerOf(roster)
+  if (owner === undefined) {
+    process.stderr.write('this instance has no owner yet; start it once to seed one\n')
+    process.exit(1)
+  }
+  const { roster: next, otp, expiresAt } = reissueOtp(roster, owner.id, { issuedBy: 'console' })
+  writeRoster(layout, next)
+  const path = writeBootstrap(layout, { member: owner.id, otp, expiresAt })
+  process.stdout.write(credentialBlock({ member: owner.id, otp, expiresAt, path }, '已重签所有者的一次性口令（只显示这一次）'))
+  process.stdout.write(`旧密码与 ${owner.id} 的全部会话已作废。门若在运行，下一个请求就会生效。\n`)
+  process.exit(0)
+}
+
 // The one profile every member host boots. It exists before the first member host
 // does, so the composition a member sees is never "whatever the first boot left".
 const sharedProfile = ensureSharedProfile(layout)
@@ -85,7 +125,6 @@ const sharedProfile = ensureSharedProfile(layout)
 // than lazily so a member host never boots against a missing path.
 if (!existsSync(layout.credentialsFile)) writeCredentials(layout.credentialsFile, emptyCredentials())
 
-let roster = readRoster(layout)
 const idleMinutes = options.idle ?? roster.idleMinutes
 
 // One installation serves every member host. It carries the whole composition, so a
@@ -97,6 +136,20 @@ const log = (event, data = {}) => {
 }
 
 const audit = createAuditLog(layout, { log })
+
+/**
+ * Seed the first owner.
+ *
+ * This is the only place an organization comes into existence, and it happens
+ * because a process could be started — not because a browser arrived first. The
+ * plaintext is printed and written once; the roster keeps only its hash.
+ */
+const seeded = seedOwner(layout, { record: audit.record })
+if (seeded !== undefined) {
+  roster = readRoster(layout)
+  log('bootstrap', { member: seeded.member, expiresAt: seeded.expiresAt, file: seeded.path })
+}
+
 const sessions = createMemberLoginSessions({ rosterOf: () => readRoster(layout) })
 const supervisor = createSupervisor({
   layout,
@@ -117,6 +170,7 @@ const origin = `http://${options.bind.includes(':') ? `[${options.bind}]` : opti
 
 frontDoor.listen(options.port, options.bind, () => {
   const owner = ownerOf(roster)
+  const pending = roster.members.filter(member => isPending(member))
   const lines = [
     `praxis Web instance "${roster.id}"`,
     `  instance  ${layout.root}`,
@@ -125,22 +179,40 @@ frontDoor.listen(options.port, options.bind, () => {
     `  keys      ${layout.credentialsFile}`,
     `  install   ${installation.directory}`,
     `  bundles   ${String(MEMBER_BUNDLES.length)} (shared composition)`,
-    `  front     ${origin}/${isInitialized(roster) ? 'login' : 'setup'}`,
+    `  front     ${origin}/login`,
     `  idle      ${idleMinutes === 0 ? 'never' : `${String(idleMinutes)} min`}`,
     `  hosts     from port ${String(options.hostPort)} (loopback only)`,
     '',
   ]
-  if (isInitialized(roster)) lines.push(`  owner     ${owner.id}`, `  members   ${roster.members.map(member => `${member.id}(${member.role})`).join(', ')}`, '')
-  else lines.push('  no owner yet — open the URL above and create one', '')
+  if (owner !== undefined) {
+    lines.push(
+      `  owner     ${owner.id}${isPending(owner) ? '（待激活）' : ''}`,
+      `  members   ${roster.members.map(member => `${member.id}(${member.role}${isPending(member) ? ',待激活' : ''})`).join(', ')}`,
+      '',
+    )
+  }
+  if (seeded !== undefined) lines.push(credentialBlock(seeded))
+  else if (pending.length > 0) {
+    const ownerPending = owner !== undefined && isPending(owner) && bootstrapPending(layout)
+    lines.push(
+      `  ${String(pending.length)} 个账号还没有设定密码：${pending.map(member => member.id).join('、')}`,
+      ...(ownerPending
+        ? [`  所有者的一次性口令在 ${readBootstrap(layout)?.path ?? 'bootstrap.txt'}；丢了就用 --rotate-owner-otp 重签`, '']
+        : ['']),
+    )
+  }
   process.stdout.write(`${lines.join('\n')}\n`)
-  log('listening', { origin, initialized: isInitialized(roster), members: roster.members.length })
-  // Keep the printed roster honest after the first-run page is submitted.
+  log('listening', { origin, initialized: isInitialized(roster), members: roster.members.length, pending: pending.length })
+  // Keep the printed roster honest after a login sets a password.
+  const signatureOf = next => next.members.map(member => `${member.id}:${member.role}:${member.state}:${isPending(member) ? 'p' : 'a'}`).join(',')
+  let signature = signatureOf(roster)
   const timer = setInterval(() => {
     const next = readRoster(layout)
-    if (next.members.length !== roster.members.length || ownerOf(next)?.id !== ownerOf(roster)?.id) {
-      roster = next
-      log('roster-changed', { members: next.members.map(member => member.id) })
-    }
+    const current = signatureOf(next)
+    if (current === signature) return
+    signature = current
+    roster = next
+    log('roster-changed', { members: next.members.map(member => ({ id: member.id, role: member.role, pending: isPending(member) })) })
   }, 5_000)
   timer.unref()
 })

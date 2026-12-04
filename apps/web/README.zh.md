@@ -84,20 +84,21 @@ profile 里装东西。组织保证的是「一套经过验证的组合 + 一条
 
 ## 我是谁，以及怎么退出
 
-官方壳自己的账号区是 DeepSeek 账号（官方 API），跟「你是这个组织的成员」没关系。所以前台在它
-转发的页面里追加一个惰性身份牌：
+官方壳自己的账号区是 DeepSeek 账号（官方 API），跟「你是这个组织的成员」没关系。所以身份牌由
+kaiwu 客户端插件挂在侧边栏页脚的插槽里（`packages/bundle/src/client/harness/`），数据来自前台的
+`/whoami`：
 
 ```
-卡罗尔  member  退出          ← 左下角；owner/admin 会多一个「管理」
+xiaochen  member  退出          ← 页脚；owner/admin 会多一个「管理」
 ```
 
-它没有脚本、没有框架，只有名字、角色、一个 `<form method="post" action="/logout">`，以及管理员
-才有的 `/admin` 链接。它是本前台往官方文档里加的**唯一**东西，且从不修改既有标记——只在
-`</body>` 前追加。
+前台**一字节都不改**官方文档：转发的页面就是 Host 自己送出的原始字节。这张卡的显示名就是账号
+本身（名册只有一个身份字段），所以它显示的是 `xiaochen` 而不是中文昵称。
 
 ## 它做三件事
 
-1. **身份**：`/setup`（仅首次）、`/login`、`/logout`、`/whoami`、`/health`。
+1. **身份**：`/login`、`/password`（首次设定或改密）、`/logout`、`/whoami`、`/health`。
+   没有 `/setup`：第一个 owner 由进程播种（见下），不由页面发放。
 2. **管理**：`/admin`（控制台页面）与 `/admin/*`（它的 API），一律按名册里的角色判定。
    这些路由只存在于前台，所以成员遇到的不是"按钮被禁用"，而是"这个命名空间不存在"。
 3. **路由**：用前台自己的 cookie 解析出成员，确保该成员的 Host 在跑，然后转发 HTTP
@@ -120,9 +121,13 @@ Windows 上仓库根目录的 `start.bat` 一次双击就做同样的事：检�
 `pnpm install --frozen-lockfile`、再启动这个前台并打开浏览器。`start.bat check` 只检查环境，
 `start.bat build` 先重建 `workdsh-bundle`，`start.bat desktop` 改为启动 Electron 外壳。
 
-- **首次启动**：名册为空，前台给 `/setup` 并要求创建 owner 账号；提交后即成为 owner 并
-  直接登录。
-- **之后每次启动**：`/login` 列出所有 active 成员，用它被设定的账号与口令登录。
+- **首次启动**：名册为空，进程自己播种一个 `owner` 账号，把一次性口令打在控制台并写进
+  `<instance>/bootstrap.txt`（`0600`）。用它登录后**必须先设定自己的密码**，设定成功即作废、
+  文件被删除。没有"谁先打开页面谁就是 owner"这回事。
+- **之后每次启动**：`/login` 用账号 + 口令登录（不列出成员名单）。owner / admin 在
+  `/admin` 成员页只填账号与角色，系统给出一枚一次性口令，只显示一次。
+- 口令丢了或过期：`node apps/web/scripts/start.mjs --rotate-owner-otp` 重签 owner 的；
+  其他成员由 owner / admin 在成员页"重签口令"。
 
 参数：`--port`、`--bind`、`--instance <dir>`、`--installation <dir>`（成员 host 启动所依据的
 安装根，即带 `profile-installation.json` 的目录，默认取 Desktop 构建产出的那一个）、

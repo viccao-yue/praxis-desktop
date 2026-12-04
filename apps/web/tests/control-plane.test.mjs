@@ -8,11 +8,12 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAuditLog } from '../src/audit.mjs'
+import { bootstrapPending, readBootstrap, seedOwner } from '../src/bootstrap.mjs'
 import { instanceLayout } from '../src/instance.mjs'
 import { createMemberLoginSessions } from '../src/login-sessions.mjs'
 import { readRoster } from '../src/roster.mjs'
@@ -29,12 +30,18 @@ const listen = server =>
  *
  * `seen` records every request that reached the Host, which is how "the refusal
  * happened here, not there" is proven rather than assumed.
+ *
+ * The roster is seeded by `seedOwner`, the same call the start script makes, so
+ * these tests walk the first-run path a deployment walks.
  */
-async function startInstance() {
+async function startInstance(options = {}) {
   const root = workspace()
   const layout = instanceLayout(root)
   mkdirSync(layout.root, { recursive: true })
   writeCredentials(layout.credentialsFile, emptyCredentials())
+  const audit = createAuditLog(layout)
+  // Seed *after* the audit log exists: the first run is an auditable event.
+  const bootstrap = options.seed === false ? undefined : seedOwner(layout, { record: audit.record })
 
   const seen = []
   const host = createServer((request, response) => {
@@ -67,7 +74,6 @@ async function startInstance() {
     revision: () => 'test',
   }
 
-  const audit = createAuditLog(layout)
   const sessions = createMemberLoginSessions({ rosterOf: () => readRoster(layout) })
   const door = createFrontDoor({ layout, sessions, supervisor, audit })
   const origin = await listen(door)
@@ -78,6 +84,7 @@ async function startInstance() {
     origin,
     seen,
     stopped,
+    bootstrap,
     async close() {
       await new Promise(resolve => door.close(resolve))
       await new Promise(resolve => host.close(resolve))
@@ -121,6 +128,8 @@ function client(origin) {
     patch: (path, body) => call('PATCH', path, body ?? {}),
     put: (path, body) => call('PUT', path, body ?? {}),
     del: (path, body) => call('DELETE', path, body),
+    /** The raw cookie header, for a probe that is not fetch (a WebSocket upgrade). */
+    cookieHeader,
     /** One official RPC in the transport's own envelope, as a browser sends it. */
     rpc: (endpoint, args) =>
       call('POST', `/api/${endpoint}`, {
@@ -133,53 +142,140 @@ function client(origin) {
   }
 }
 
-const SETUP = { id: 'owner', name: '所有者', secret: 'owner-secret' }
+/**
+ * Ask the door for a WebSocket upgrade and report what came back.
+ *
+ * `101` means the door let it through, a status means the door answered itself,
+ * and `'reset'` means the door forwarded it to a Host that does not speak
+ * WebSocket — which is all this test's stand-in can do.
+ */
+function upgradeStatus(origin, cookie) {
+  const { hostname, port } = new URL(origin)
+  return new Promise(resolve => {
+    const request = httpRequest({
+      host: hostname,
+      port: Number(port),
+      path: '/api/remote.mux',
+      headers: {
+        connection: 'Upgrade',
+        upgrade: 'websocket',
+        'sec-websocket-version': '13',
+        'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+        cookie,
+      },
+    })
+    request.on('response', response => {
+      response.resume()
+      resolve(response.statusCode)
+    })
+    request.on('upgrade', (response, socket) => {
+      socket.destroy()
+      resolve(101)
+    })
+    request.on('error', () => resolve('reset'))
+    request.end()
+  })
+}
 
-/** An instance with one owner and one member, signed in as the owner. */
+const OWNER_PASSWORD = 'owner-secret'
+
+/**
+ * Walk the real activation path: sign in with the one-time password, land on the
+ * password page, set a password.
+ *
+ * Nothing here shortcuts to "the account already has a password" — the flow is
+ * what is being tested, so the helper is used by every test that needs a signed-in
+ * account.
+ */
+async function setPassword(browser, memberId, otp, password) {
+  const opened = await browser.post('/login', { memberId, secret: otp })
+  assert.equal(opened.status, 200, `${memberId} signs in with its one-time password`)
+  assert.equal(opened.body.redirect, '/password', `${memberId} is sent to the password page first`)
+  const changed = await browser.post('/password', { secret: password })
+  assert.equal(changed.status, 200, `${memberId} sets a password`)
+  assert.equal(changed.body.pendingActivation, false)
+  return changed
+}
+
+/** An instance with one owner and one member, both activated and signed in. */
 async function bootstrapped() {
   const instance = await startInstance()
   const owner = client(instance.origin)
-  const created = await owner.post('/setup', SETUP)
-  assert.equal(created.status, 201)
-  const added = await owner.post('/admin/members', { id: 'carol', name: '卡罗尔', role: 'member', secret: 'carol-secret' })
-  assert.equal(added.status, 201)
-  return { ...instance, owner, carol: client(instance.origin) }
+  await setPassword(owner, instance.bootstrap.member, instance.bootstrap.otp, OWNER_PASSWORD)
+  const carol = await addMember(instance, owner, 'carol', 'member', 'carol-secret')
+  return { ...instance, owner, carol }
 }
 
-test('a brand-new instance asks for an owner and then never asks again', async () => {
+/** Add a member through the API and activate them, returning a signed-in client. */
+async function addMember(instance, actor, id, role, password = `${id}-secret`) {
+  const added = await actor.post('/admin/members', role === undefined ? { id } : { id, role })
+  assert.equal(added.status, 201, `adding ${id}`)
+  const browser = client(instance.origin)
+  await setPassword(browser, id, added.body.oneTimePassword, password)
+  return browser
+}
+
+test('a brand-new instance is seeded by the process, and a page cannot claim ownership', async () => {
   const instance = await startInstance()
   const browser = client(instance.origin)
   try {
-    const page = await browser.get('/setup')
-    assert.equal(page.status, 200)
-    assert.match(page.body, /创建所有者/)
-
-    const created = await browser.post('/setup', SETUP)
-    assert.equal(created.status, 201)
-    assert.equal(created.body.member.role, 'owner')
-    assert.equal(typeof created.headers.getSetCookie?.()[0], 'string')
-
+    // The console seeded the owner before the door ever listened.
     const roster = readRoster(instance.layout)
     assert.equal(roster.members.length, 1)
+    assert.equal(roster.members[0].id, 'owner')
     assert.equal(roster.members[0].role, 'owner')
-    assert.equal(JSON.stringify(roster).includes('owner-secret'), false)
+    assert.equal(roster.members[0].otp !== undefined, true, 'the owner is pending, not pre-passwored')
+    assert.equal(JSON.stringify(roster).includes(instance.bootstrap.otp.replace(/-/g, '')), false, 'the plaintext is never stored')
+    assert.equal(readBootstrap(instance.layout)?.otp, instance.bootstrap.otp, 'and it is on disk for the operator')
 
-    const again = await client(instance.origin).post('/setup', { id: 'second', secret: 'second-secret' })
-    assert.equal(again.status, 409)
-    assert.equal(again.body.error, 'setup-complete')
+    // There is no page that hands out ownership any more.
+    const setup = await browser.get('/setup')
+    assert.equal(setup.status, 302)
+    assert.equal(setup.headers.get('location'), '/login')
+    assert.equal((await browser.post('/setup', { id: 'second' })).status, 404)
+
+    // The one-time password gets them in, and only as far as the password page.
+    const opened = await browser.post('/login', { memberId: 'owner', secret: instance.bootstrap.otp })
+    assert.equal(opened.status, 200)
+    assert.equal(opened.body.redirect, '/password')
+    const blocked = await browser.get('/admin')
+    assert.equal(blocked.status, 302)
+    assert.equal(blocked.headers.get('location'), '/password')
+    const api = await browser.post('/api/session/list', {})
+    assert.equal(api.status, 403)
+    assert.equal(api.body.error, 'password-change-required')
+    assert.deepEqual(instance.seen, [], 'a pending account never even starts a Host')
+
+    const page = await browser.get('/password')
+    assert.equal(page.status, 200)
+    assert.match(page.body, /设定你自己的密码/)
+
+    const set = await browser.post('/password', { secret: OWNER_PASSWORD })
+    assert.equal(set.status, 200)
+    assert.equal(set.body.redirect, '/admin')
+    assert.equal(bootstrapPending(instance.layout), false, 'the seeded credential is spent and deleted')
+    // The same one-time password opens nothing now.
+    const stale = await client(instance.origin).post('/login', { memberId: 'owner', secret: instance.bootstrap.otp })
+    assert.equal(stale.status, 401)
+    // And the session that set the password is still signed in.
+    assert.equal((await browser.get('/admin')).status, 200)
   } finally {
     await instance.close()
   }
 })
 
-test('an uninitialized instance sends every page to the first-run page', async () => {
-  const instance = await startInstance()
+test('an instance with no owner refuses to serve and says how to get one', async () => {
+  const instance = await startInstance({ seed: false })
   try {
     const response = await client(instance.origin).get('/')
-    assert.equal(response.status, 302)
-    assert.equal(response.headers.get('location'), '/setup')
+    assert.equal(response.status, 503)
+    assert.match(String(response.body), /组织尚未初始化/)
+    assert.match(String(response.body), /rotate-owner-otp/)
     const health = await client(instance.origin).get('/health')
+    assert.equal(health.status, 200)
     assert.equal(health.body.initialized, false)
+    const login = await client(instance.origin).get('/login')
+    assert.equal(login.status, 503, 'a login page without an account to log in as is a lie')
   } finally {
     await instance.close()
   }
@@ -189,7 +285,7 @@ test('a browser without a cookie is sent to the login page; the client API is to
   const instance = await startInstance()
   const browser = client(instance.origin)
   try {
-    await browser.post('/setup', SETUP)
+    await setPassword(browser, instance.bootstrap.member, instance.bootstrap.otp, OWNER_PASSWORD)
     browser.clear()
     // A page wants the login page, not a notice saying a login is needed.
     const page = await browser.get('/')
@@ -205,7 +301,7 @@ test('a browser without a cookie is sent to the login page; the client API is to
   }
 })
 
-test('a member signs in with the password the owner set, and keeps their own session', async () => {
+test('a member signs in with the password they set, and keeps their own session', async () => {
   const instance = await bootstrapped()
   try {
     assert.equal((await instance.carol.post('/login', { memberId: 'carol', secret: 'wrong-secret' })).status, 401)
@@ -355,11 +451,9 @@ test('an administrator reaches what a member lost, and the same organization wal
 test('the hierarchy refuses self, peers and juniors alike', async () => {
   const instance = await bootstrapped()
   try {
-    await instance.owner.post('/admin/members', { id: 'dave', role: 'admin', secret: 'dave-secret' })
-    const dave = client(instance.origin)
-    await dave.post('/login', { memberId: 'dave', secret: 'dave-secret' })
+    const dave = await addMember(instance, instance.owner, 'dave', 'admin', 'dave-secret')
 
-    const self = await instance.owner.patch('/admin/members/owner', { name: 'renamed' })
+    const self = await instance.owner.patch('/admin/members/owner', { role: 'member' })
     assert.equal(self.status, 409)
     assert.equal(self.body.error, 'self-action-forbidden')
 
@@ -369,7 +463,7 @@ test('the hierarchy refuses self, peers and juniors alike', async () => {
 
     const crossAdmin = await dave.patch('/admin/members/carol', { role: 'admin' })
     assert.equal(crossAdmin.status, 200)
-    const nowPeer = await dave.patch('/admin/members/carol', { name: '卡罗尔' })
+    const nowPeer = await dave.patch('/admin/members/carol', { state: 'suspended' })
     assert.equal(nowPeer.status, 409)
     assert.equal(nowPeer.body.error, 'peer-action-forbidden')
 
@@ -387,10 +481,8 @@ test('the hierarchy refuses self, peers and juniors alike', async () => {
 test('a member is not manageable by a plain member', async () => {
   const instance = await bootstrapped()
   try {
-    await instance.owner.post('/admin/members', { id: 'dave', role: 'member', secret: 'dave-secret' })
-    const dave = client(instance.origin)
-    await dave.post('/login', { memberId: 'dave', secret: 'dave-secret' })
-    const attempt = await dave.patch('/admin/members/carol', { name: 'x' })
+    const dave = await addMember(instance, instance.owner, 'dave', 'member', 'dave-secret')
+    const attempt = await dave.patch('/admin/members/carol', { state: 'suspended' })
     assert.equal(attempt.status, 403)
     assert.equal(attempt.body.error, 'role-forbidden')
   } finally {
@@ -424,7 +516,7 @@ test('suspension ends the process, refuses the cookie, and refuses a new login',
   }
 })
 
-test('deleting needs a suspension, and a reset password signs the member out', async () => {
+test('deleting needs a suspension, and a re-issued password signs the member out', async () => {
   const instance = await bootstrapped()
   try {
     const early = await instance.owner.del('/admin/members/carol')
@@ -435,15 +527,27 @@ test('deleting needs a suspension, and a reset password signs the member out', a
     const deleted = await instance.owner.del('/admin/members/carol')
     assert.equal(deleted.status, 200)
 
-    await instance.owner.post('/admin/members', { id: 'dave', secret: 'dave-secret' })
-    const dave = client(instance.origin)
-    await dave.post('/login', { memberId: 'dave', secret: 'dave-secret' })
+    const dave = await addMember(instance, instance.owner, 'dave', 'member', 'dave-secret')
     assert.equal((await dave.get('/whoami')).status, 200)
 
-    const reset = await instance.owner.post('/admin/members/dave/password', { secret: 'another-secret' })
-    assert.equal(reset.status, 200)
-    assert.equal((await dave.get('/whoami')).status, 401)
-    assert.equal((await client(instance.origin).post('/login', { memberId: 'dave', secret: 'another-secret' })).status, 200)
+    // Re-issuing destroys the password instead of adding a second way in.
+    const issued = await instance.owner.post('/admin/members/dave/otp')
+    assert.equal(issued.status, 200)
+    assert.equal(issued.body.sessionsEnded, true)
+    assert.match(issued.body.oneTimePassword, /^[a-z0-9]{4}(-[a-z0-9]{4}){3}$/)
+    assert.equal(issued.body.member.pendingActivation, true)
+    assert.equal((await dave.get('/whoami')).status, 401, 'the old session is gone')
+    assert.equal(
+      (await client(instance.origin).post('/login', { memberId: 'dave', secret: 'dave-secret' })).status,
+      401,
+      'and the old password with it',
+    )
+    const refreshed = client(instance.origin)
+    const reopened = await refreshed.post('/login', { memberId: 'dave', secret: issued.body.oneTimePassword })
+    assert.equal(reopened.status, 200)
+    assert.equal(reopened.body.redirect, '/password', 'a re-issued account must set a password again')
+    // The one-time password never comes back through the roster.
+    assert.equal(JSON.stringify((await instance.owner.get('/admin/members')).body).includes(issued.body.oneTimePassword), false)
   } finally {
     await instance.close()
   }
@@ -452,9 +556,7 @@ test('deleting needs a suspension, and a reset password signs the member out', a
 test('ownership moves by transfer and the old owner loses the owner-only routes', async () => {
   const instance = await bootstrapped()
   try {
-    await instance.owner.post('/admin/members', { id: 'dave', role: 'admin', secret: 'dave-secret' })
-    const dave = client(instance.origin)
-    await dave.post('/login', { memberId: 'dave', secret: 'dave-secret' })
+    const dave = await addMember(instance, instance.owner, 'dave', 'admin', 'dave-secret')
 
     const refused = await dave.post('/admin/ownership', { memberId: 'dave' })
     assert.equal(refused.status, 403)
@@ -571,12 +673,13 @@ test('every administrative action leaves an audit trail without secrets', async 
     const trail = await instance.owner.get('/admin/audit?limit=50')
     assert.equal(trail.status, 200)
     const actions = trail.body.entries.map(entry => entry.action)
-    for (const expected of ['organization.create', 'member.create', 'model.policy', 'model.credential.set']) {
+    for (const expected of ['organization.bootstrap', 'member.create', 'member.otp.issue', 'model.policy', 'model.credential.set']) {
       assert.ok(actions.includes(expected), expected)
     }
     const text = readFileSync(instance.layout.auditFile, 'utf8')
     assert.equal(text.includes('sk-never-logged'), false)
     assert.equal(text.includes('owner-secret'), false)
+    assert.equal(text.includes(instance.bootstrap.otp.replace(/-/g, '')), false, 'a one-time password is never audited')
   } finally {
     await instance.close()
   }
@@ -585,17 +688,20 @@ test('every administrative action leaves an audit trail without secrets', async 
 test('every page this door serves carries a script that parses', async () => {
   const instance = await startInstance()
   try {
-    const setup = await client(instance.origin).get('/setup')
-    assert.equal(setup.status, 200)
     const scripts = html => [...String(html).matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1])
-    for (const source of scripts(setup.body)) assert.doesNotThrow(() => new Function(source))
 
-    const browser = client(instance.origin)
-    await browser.post('/setup', SETUP)
     const login = await client(instance.origin).get('/login')
     assert.equal(login.status, 200)
     for (const source of scripts(login.body)) assert.doesNotThrow(() => new Function(source))
 
+    const browser = client(instance.origin)
+    const reopened = await browser.post('/login', { memberId: instance.bootstrap.member, secret: instance.bootstrap.otp })
+    assert.equal(reopened.status, 200)
+    const password = await browser.get('/password')
+    assert.equal(password.status, 200)
+    for (const source of scripts(password.body)) assert.doesNotThrow(() => new Function(source))
+
+    await browser.post('/password', { secret: OWNER_PASSWORD })
     const console_ = await browser.get('/admin')
     assert.equal(console_.status, 200)
     assert.match(console_.body, /组织管理/)
@@ -607,26 +713,57 @@ test('every page this door serves carries a script that parses', async () => {
   }
 })
 
-test('a display name is escaped wherever the door renders it', async () => {
+test('an account name is validated instead of a display name being escaped', async () => {
   const instance = await startInstance()
   try {
     const owner = client(instance.origin)
-    await owner.post('/setup', SETUP)
-    const hostile = '<img src=x onerror=alert(1)>'
-    const created = await owner.post('/admin/members', { id: 'mallory', name: hostile, secret: 'mallory-secret' })
-    assert.equal(created.status, 201)
-    // Stored verbatim, rendered escaped: the document keeps the name, the markup does not.
-    assert.equal(created.body.member.name, hostile)
+    await setPassword(owner, instance.bootstrap.member, instance.bootstrap.otp, OWNER_PASSWORD)
+
+    // There is one field, and it is a path segment: hostile markup cannot be a name
+    // at all, which is a stronger answer than escaping it later.
+    for (const bad of ['<img src=x onerror=alert(1)>', '小陈', 'Zhang San', 'a/b']) {
+      const created = await owner.post('/admin/members', { id: bad })
+      assert.equal(created.status, 400, String(bad))
+      assert.equal(created.body.error, 'invalid-input')
+    }
+    const accepted = await owner.post('/admin/members', { id: 'XiaoChen' })
+    assert.equal(accepted.status, 201)
+    assert.equal(accepted.body.member.id, 'xiaochen', 'normalized on the way in')
+    assert.equal((await owner.post('/admin/members', { id: 'mallory' })).status, 201)
+
+    // The login page names nobody: it does not list accounts at all.
     const login = await client(instance.origin).get('/login')
     assert.equal(login.status, 200)
-    assert.equal(String(login.body).includes(hostile), false, 'the login list must not carry injected markup')
-    assert.match(String(login.body), /&lt;img src=x onerror=alert\(1\)&gt;/, 'the login list shows the name, escaped')
+    assert.equal(String(login.body).includes('mallory'), false, 'the login page must not enumerate accounts')
+    assert.equal(/<select|<option/.test(String(login.body)), false)
+    assert.match(String(login.body), /name="memberId"/, 'the account is typed, not chosen from a list')
 
     // The console renders its table from the API and its header from the signed-in
-    // member, so the hostile row never reaches its markup at all.
+    // member, so a new account arrives there as data, never as markup.
     const consolePage = await owner.get('/admin')
     assert.equal(consolePage.status, 200)
-    assert.equal(String(consolePage.body).includes(hostile), false)
+    assert.equal(String(consolePage.body).includes('<img'), false)
+  } finally {
+    await instance.close()
+  }
+})
+
+test('a pending account cannot open the live channel either', async () => {
+  const instance = await bootstrapped()
+  try {
+    const added = await instance.owner.post('/admin/members', { id: 'xiao' })
+    assert.equal(added.status, 201)
+    const pending = client(instance.origin)
+    const opened = await pending.post('/login', { memberId: 'xiao', secret: added.body.oneTimePassword })
+    assert.equal(opened.status, 200)
+    assert.equal(opened.body.redirect, '/password')
+    // A stream is a way in too: the door refuses the upgrade, not just the page.
+    assert.equal(await upgradeStatus(instance.origin, pending.cookieHeader()), 403)
+    assert.deepEqual(instance.seen, [], 'a refused upgrade never reaches a Host')
+    // Once the password exists the same session is let through the gate (the
+    // stand-in Host in this test does not answer WebSocket, which is not the point).
+    await pending.post('/password', { secret: 'xiao-password' })
+    assert.notEqual(await upgradeStatus(instance.origin, pending.cookieHeader()), 403)
   } finally {
     await instance.close()
   }
