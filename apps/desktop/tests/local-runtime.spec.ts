@@ -24,7 +24,8 @@ function fixture() {
   return { root, source, home, base }
 }
 function plantMnemonDefaults(source: string): void {
-  writeFileSync(join(source, 'praxis-default-mnemon.patch.yml'), readFileSync(new URL('../scripts/praxis-default-mnemon.patch.yml', import.meta.url)))
+  // Same shared default the packaged profile ships: both shells read one file.
+  writeFileSync(join(source, 'praxis-default-mnemon.patch.yml'), readFileSync(new URL('../../../profiles/shared/praxis-defaults/praxis-default-mnemon.patch.yml', import.meta.url)))
 }
 it('uses official installation anchoring without a shared writable module symlink, and preserves user changes', () => {
   const { source, home, base } = fixture()
