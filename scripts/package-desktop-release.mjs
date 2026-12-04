@@ -28,23 +28,35 @@ if (platform !== 'darwin' && platform !== 'win32') {
  * script that calls pnpm again re-enters corepack and trips the packageManager
  * version gate. `WORKDSH_PNPM_CLI` is a test seam — the release-bootstrap test needs
  * to prove "install first, then load the validators" without running an install.
+ *
+ * A clean checkout has no `node_modules`, so the workspace pnpm only becomes
+ * resolvable once this script has installed it. Until then drive the pnpm the
+ * machine already provides (CI provisions the version `packageManager` pins), and
+ * resolve again per call so every later step runs the workspace-locked entry point.
  */
 function pnpmEntryPoint() {
   const override = process.env.WORKDSH_PNPM_CLI
-  if (override !== undefined && override !== '') return resolve(override)
-  const manifest = createRequire(join(root, 'package.json')).resolve('pnpm')
-  return join(dirname(manifest), JSON.parse(readFileSync(manifest, 'utf8')).bin.pnpm)
+  if (override !== undefined && override !== '') return { command: process.execPath, args: [resolve(override)] }
+  try {
+    const manifest = createRequire(join(root, 'package.json')).resolve('pnpm')
+    return { command: process.execPath, args: [join(dirname(manifest), JSON.parse(readFileSync(manifest, 'utf8')).bin.pnpm)] }
+  } catch {
+    // No workspace install yet. `pnpm` is a batch/sh wrapper here, so it needs a shell.
+    return { command: platform === 'win32' ? 'pnpm.cmd' : 'pnpm', args: [], shell: platform === 'win32' }
+  }
 }
-const pnpmCli = pnpmEntryPoint()
 
-function run(label, command, commandArgs, { cwd = root, env = process.env } = {}) {
+function run(label, command, commandArgs, { cwd = root, env = process.env, shell = false } = {}) {
   console.log(`\n==> ${label}`)
-  const result = spawnSync(command, commandArgs, { cwd, env, stdio: 'inherit' })
-  if (result.error) throw result.error
+  const result = spawnSync(command, commandArgs, { cwd, env, shell, stdio: 'inherit' })
+  if (result.error) throw new Error(`${label} could not start ${command}: ${result.error.message}`)
   if (result.status !== 0) throw new Error(`${label} failed with exit code ${result.status}`)
 }
 
-const runPnpm = (label, pnpmArgs, options) => run(label, process.execPath, [pnpmCli, ...pnpmArgs], options)
+const runPnpm = (label, pnpmArgs, options) => {
+  const pnpm = pnpmEntryPoint()
+  return run(label, pnpm.command, [...pnpm.args, ...pnpmArgs], { ...options, shell: pnpm.shell ?? false })
+}
 
 // One workspace, one lockfile: the same install serves the shared packages and
 // the Desktop carrier.

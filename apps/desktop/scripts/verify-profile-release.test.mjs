@@ -3,9 +3,9 @@ import { strict as assert } from 'node:assert'
 import { requiredRuntimeDependencies, composeProfilePatches, verifyBuiltPackageExports, verifyContextComposition, verifyDefaultComposition, verifyDefaultProfile, verifyInstalledDshVersions, verifyPackageDshReferences, verifyProfileRelease, verifyReleaseArchives, verifyRuntimeOverrides } from './verify-profile-release.mjs'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DSH_VERSION } from './runtime-version.mjs'
 import { CATALOG_PACKAGES, catalogDependencies, catalogDependencySpec, ENTERPRISE_PACKAGES, PACKAGE_DIRECTORIES, PERSONAL_DEFAULT_EXTRA_BUNDLES, PRODUCT_PACKAGES, RELEASE_PACKAGES } from './workdsh-package-boundary.mjs'
@@ -44,6 +44,54 @@ test('release bootstrap installs dependencies before loading package validators'
       },
     })
     assert.ifError(result.error)
+    assert.match(result.stderr, /Install workspace dependencies failed with exit code 42/)
+    assert.deepEqual(JSON.parse(readFileSync(marker, 'utf8')), ['install', '--frozen-lockfile'])
+  } finally { rmSync(directory, { recursive: true, force: true }) }
+})
+
+test('release bootstrap drives a machine-provided pnpm when the workspace is not installed yet', () => {
+  // A clean CI checkout has no node_modules, so the workspace-locked pnpm cannot be
+  // resolved before the first install. CI provisions the `packageManager` version on
+  // PATH; the bootstrap must reach it instead of failing to resolve `pnpm`.
+  const directory = mkdtempSync(join(tmpdir(), 'kaiwu fresh release '))
+  const root = fileURLToPath(new URL('../../..', import.meta.url))
+  try {
+    for (const relative of [
+      'scripts/package-desktop-release.mjs',
+      'apps/desktop/scripts/runtime-version.mjs',
+      'apps/desktop/scripts/workdsh-package-boundary.mjs',
+      'apps/desktop/scripts/verify-profile-release.mjs',
+      'upstream.json',
+    ]) {
+      const destination = join(directory, relative)
+      mkdirSync(dirname(destination), { recursive: true })
+      cpSync(join(root, relative), destination)
+    }
+    const marker = join(directory, 'install-args.json')
+    const binaries = join(directory, 'bin')
+    mkdirSync(binaries, { recursive: true })
+    writeFileSync(join(binaries, 'fake-pnpm.mjs'), "import { writeFileSync } from 'node:fs'; writeFileSync(process.env.WORKDSH_TEST_MARKER, JSON.stringify(process.argv.slice(2))); process.exit(42)\n")
+    const launch = `"${process.execPath}" "$(dirname "$0")/fake-pnpm.mjs" "$@"`
+    if (process.platform === 'win32') {
+      writeFileSync(join(binaries, 'pnpm.cmd'), `@"${process.execPath}" "%~dp0fake-pnpm.mjs" %*\r\n`)
+    } else {
+      writeFileSync(join(binaries, 'pnpm'), `#!/bin/sh\nexec ${launch}\n`)
+      chmodSync(join(binaries, 'pnpm'), 0o755)
+    }
+    const preload = join(directory, 'test-platform.mjs')
+    writeFileSync(preload, "if (process.platform === 'linux') Object.defineProperty(process, 'platform', { value: 'darwin' })\n")
+    const result = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, join(directory, 'scripts/package-desktop-release.mjs'), '--source=local'], {
+      cwd: directory,
+      encoding: 'utf8',
+      timeout: 20_000,
+      env: {
+        ...process.env,
+        PATH: `${binaries}${delimiter}${process.env.PATH ?? ''}`,
+        WORKDSH_TEST_MARKER: marker,
+      },
+    })
+    assert.ifError(result.error)
+    assert.doesNotMatch(result.stderr, /Cannot find module 'pnpm'/u)
     assert.match(result.stderr, /Install workspace dependencies failed with exit code 42/)
     assert.deepEqual(JSON.parse(readFileSync(marker, 'utf8')), ['install', '--frozen-lockfile'])
   } finally { rmSync(directory, { recursive: true, force: true }) }
