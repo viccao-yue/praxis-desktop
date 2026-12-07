@@ -1,4 +1,4 @@
-﻿import { build } from 'esbuild';
+import { build } from 'esbuild';
 import { writeFile,copyFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -13,6 +13,11 @@ await build({
   bundle: true, format: 'esm', platform: 'node', target: 'node22', packages: 'external',
   plugins: [{ name: 'shared-tabular-only', setup(builder) {
     builder.onResolve({ filter: /^workdsh-tabular$/ }, () => ({ path: requireTabular.resolve('workdsh-tabular') }));
+    // `workdsh-converters` 内联进本包 dist（与 knowledge 打包同一策略）：转换逻辑
+    // 只有一份源码，安装在磁盘上不新增运行时依赖。
+    builder.onResolve({ filter: /^workdsh-converters$/ }, () => ({
+      path: fileURLToPath(new URL('../../../packages/converters/src/index.ts', import.meta.url)),
+    }));
   } }],
   outfile: fileURLToPath(new URL('dist/index.js', entry)),
 });

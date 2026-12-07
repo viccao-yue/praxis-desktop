@@ -1,0 +1,71 @@
+# NOTICE — packages/plugins/official-writing（OW-03 规范化规则引擎）
+
+本目录的规范化规则数据以第三方开源项目 `gongwen-skill` 的声明式规则文件为参考移植，按 MIT 许可保留版权与许可声明。本插件仅移植其**声明式数据（规则 ID、严重级、断言要点）与提示文案**；断言执行、定位与修复引擎均为开物Praxis 以 TypeScript 独立实现，未复制其任何代码（Python 实现、CLI、桥接、preset、提示词均不引入，运行时不读取其任何文件，不安装、不调用该包）。
+
+## 来源
+
+- 项目：gongwen-skill（https://github.com/linhut/gongwen-skill）
+- 版本：2.15.0（master 分支，2026-10-25 离线阅读核对）
+- 许可：MIT License
+- 版权：Copyright (c) 2026 Jose AI（https://www.linhut.cn）
+
+## 移植文件清单
+
+| 来源文件（gongwen-skill@2.15.0） | 本插件落点 | 移植内容 |
+| --- | --- | --- |
+| `rules/official/_common.yaml` | `src/rules/common.ts` | 通用语言规范化规则（CHK-OW0xx 系列，来源标注为对应 FIX 动作或国标条款） |
+| `rules/official/notice.yaml` | `src/rules/types/notice.ts` | CHK-N001、CHK-N002、CHK-N003（ID/严重级/文案保持一致） |
+| `rules/official/report.yaml` | `src/rules/types/report.ts` | CHK-RPT001、CHK-RPT002、CHK-RPT003（ID/严重级/文案保持一致） |
+| `rules/official/request.yaml` | `src/rules/types/request.ts` | CHK-R001、CHK-R003（ID/严重级/文案保持一致） |
+
+## 修改说明
+
+1. **数据形态转写**：上游 YAML 的 `field`/`expected` 字符串转写为本引擎的类型化断言（`NormExpectation` 判别联合），断言执行语义由 `src/rules/engine.ts` 以纯 TypeScript 实现。
+2. **补配断言**：上游部分文本清理仅有 FIX 修复动作、无对应 CHK 检查（FIX-C004 多余空白、FIX-C019 标点、FIX-C020 序号、FIX-C030 Markdown、FIX-C005 空行、FIX-C041 称谓），本插件为其补配检查断言（CHK-OW001～OW007），来源在各规则注释中标明。
+3. **口径收窄**：
+   - 标点检查仅判定与汉字相邻的半角标点（避免误伤「1.」序号、小数点、西文与 URL）；引号类不在首版口径。
+   - 序号检查只矫正**已有**序号前缀的形状错误，不为无序号标题自动插入序号；「数字.数字」按小数歧义保护跳过。
+   - 日期格式断言接受 `YYYY年M月D日`（不编虚位），修复仅做分隔符与全半角数字归一。
+   - 成文日期格式与 GB/T 9704-2012 §7.3.6 对齐；上游 33pt 行距、2.8/2.7cm 页边距等版式默认值与国标不一致，一律不采纳（版式真源见 `src/layout/gb9704.ts`，属 OW-02）。
+4. **要素完整性检查**（CHK-N003、CHK-RPT002）移植为关键词组启发断言；语义充分性最终由模型与人工把关。
+
+## 未移植清单及原因
+
+| 上游规则 | 原因 |
+| --- | --- |
+| CHK-C001～C003、C011、C018（页边距/纸张） | 版式属性归 OW-02 版式引擎；上游默认值与 GB/T 9704-2012 不一致，方案 §3 明确不采纳 |
+| CHK-C004～C005、C007～C010、C014～C015、C019～C020、C039、C040、C046～C048、C051～C058（字体/字号/表格样式） | 字体/字号/表格样式为版式属性，由 OW-02 参数表与 office 契约拥有；结构化块模型无字体属性 |
+| CHK-C006、C032～C033、C035、C037、C045、C049（行距 33pt） | 版式属性；33pt 与「22 行撑满版心」不自洽，OW-02 取 29pt 并强制校验 |
+| CHK-C012～C013、C016～C017、C021～C022、C025～C028、C030、C036、C038、C041～C044、C050（对齐/缩进/加粗） | 对齐、缩进、加粗为版式属性（office 契约 layout）；CHK-C041 的文本层投影（顶格、冒号结尾）已并入 CHK-OW005 |
+| CHK-C023～C024、C029（页码） | 页码由 office 契约 `pageNumber`（OW-01）与 OW-02 参数拥有，块模型不可达 |
+| CHK-TBX001（文本框内容非空） | docx 结构层检查，结构化块模型不可达；版头属后置范围（方案 §14.1） |
+| CHK-R002（一文一事） | 语义判断超出声明式断言能力，交由模型与人工审查 |
+| title_spec（标题字数上限）、blank_line_rules（空行插入）、doc_title/heading_N/body 等模板配置 | 属模板配置与写作约束，非检查规则；标题生成由写作流程负责 |
+| FIX 规则中的 set_font/set_size/set_alignment/set_line_spacing/set_page_margins/set_page_number/set_table_style/set_color/set_bold 等 | 版式修复由 OW-02 与 office 契约负责，不在语言层修 |
+| FIX-N001（ref CHK-N001 → normalize_headings） | 上游配置错误（动作与结语检查无关），不移植 |
+
+## 许可文本
+
+```
+MIT License
+
+Copyright (c) 2026 Jose AI (https://www.linhut.cn)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

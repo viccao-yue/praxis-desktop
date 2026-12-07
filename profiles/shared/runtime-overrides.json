@@ -10,7 +10,10 @@
     "already carries overrides of its own.",
     "Tooling only reads this file; it is recovered from the map that used to live in",
     "apps/web/package.json#pnpm.overrides and was dropped by the yarn to pnpm migration.",
-    "Bump dshVersion here together with upstream.json; run check:desktop-dsh-alignment."
+    "Bump dshVersion here together with upstream.json; run check:desktop-dsh-alignment.",
+    "The model runtime is not a @deepseek-ai package, but the reviewed model catalog",
+    "snapshot (profiles/shared/pi-ai-catalog.json) pins its version: an unpinned Profile",
+    "install resolves the latest patch and check:catalog fails closed. Bump both together."
   ],
   "overrides": {
     "@deepseek-ai/cordis": "4.1.0",
@@ -361,6 +364,7 @@
     "@deepseek-ai/dsh-workspace-changes": "0.2.2-rc.5",
     "@deepseek-ai/libreoffice-kit": "0.1.4",
     "@deepseek-ai/schemastery": "3.18.5",
+    "@earendil-works/pi-ai": "1.7.0",
     "emf-converter": "2.0.2",
     "pptx-viewer-core": "3.14.3",
     "prosemirror-model": "1.25.11",

@@ -8,9 +8,9 @@
 | [`apps/web`](../apps/web) | Web 外壳：前台门（身份/授权/路由）、成员 Host supervisor、共享 profile 与门层、控制面 `/admin`。 |
 | [`packages/bundle`](../packages/bundle) | 产品行 `workdsh-bundle`：品牌、外观、导航、社区市场、诊断，以及客户端 harness（身份卡、组织管理入口）。 |
 | [`packages/instance`](../packages/instance) | 两个外壳共用的落盘原语：profile 物化、模型策略渲染、凭据引用、实例 revision。 |
-| [`packages/plugins/*`](../packages/plugins) | 业务插件（随包 6 个）+ 治理栈（`audit` / `access` / `access/session` / `access/tool`）。 |
+| [`packages/plugins/*`](../packages/plugins) | 业务插件（随包 8 个）+ 治理栈（`audit` / `access` / `access/session` / `access/tool`）。 |
 | [`packages/providers/*`](../packages/providers) | 身份 provider（local / oidc / enterprise）、`library-team`、`runtime-isolated`、`browser-session`。 |
-| [`packages/ui`](../packages/ui) · [`tabular`](../packages/tabular) · [`contracts`](../packages/contracts) · [`tooling`](../packages/tooling) · [`test-support`](../packages/test-support) | 组件与样式、表格读写、契约、构建脚本、测试支撑。 |
+| [`packages/ui`](../packages/ui) · [`tabular`](../packages/tabular) · [`converters`](../packages/converters) · [`contracts`](../packages/contracts) · [`tooling`](../packages/tooling) · [`test-support`](../packages/test-support) | 组件与样式、表格读写、文档 → Markdown 转换、契约、构建脚本、测试支撑。 |
 | [`packages/enterprise-connection`](../packages/enterprise-connection) | 企业登录与协作的 bundle（随包出厂，登录后才激活）。 |
 | `profiles/shared/` | **两端唯一真源**：`composition.json`、`pi-ai-catalog.json`、`praxis-defaults/` 四个默认补丁、官方客户端清单与 runtime overrides。 |
 | `scripts/praxis/` | 18 个官方包源码补丁（构建期应用到安装根，两端都吃到）。 |
@@ -37,7 +37,7 @@ flowchart LR
 
 ## 组合与安装根
 
-- **一份组合**：`profiles/shared/composition.json`（`schemaVersion 1`）= 官方 2 + 产品 6 + 社区目录 17 + extra 1 = **26 个成员 bundle**，另加 `desktopOnlyBundles` 的 `workdsh-enterprise-connection`（安装里共 27 个）。**列表顺序即 patch 链顺序**，是契约的一部分。
+- **一份组合**：`profiles/shared/composition.json`（`schemaVersion 1`）= 官方 2 + 产品 8 + 社区目录 17 + extra 1 = **28 个成员 bundle**，另加 `desktopOnlyBundles` 的 `workdsh-enterprise-connection`（安装里共 29 个）。**列表顺序即 patch 链顺序**，是契约的一部分。
 - **一份安装根**：`apps/desktop/build/workdsh-runtime/profiles/kaiwu`。Desktop 打包带上它，Web 用 `WEB_INSTALLATION` 指向它。成员 profile **零 dependencies**，靠官方的安装根锚点解析 bundle，所以 2 GB 级安装树一个字节都不复制。
 - **对账闸门**：`scripts/composition-parity.test.mjs` 断言组合与 Desktop 边界常量、与已建安装根、与 DSH 版本三者一致。它同时是「装上了但不在场」的事故防线。
 - 组织只能在 17 个社区目录包上做取舍（`SWITCHABLE_BUNDLES`）；官方组件与 kaiwu 产品是产品本身，要更小就构建更小安装根。
@@ -59,6 +59,33 @@ Loader 合成顺序（低 → 高）：**安装树 bundle 层 → 共享 profile
 `scripts/praxis/patch-*.mjs` 的 18 个补丁直接改安装根里的官方包源码，**两端都吃到**（不是 Desktop 独有）。每个补丁带字节级校验，遇到未知输入 fail closed，绝不猜。
 
 理由见 [B1-005](adr/batch1/B1-005：一份共享profile，每人一份门层.md)、[B1-010](adr/batch1/B1-010：补丁只许两处外框，未知字节即失败.md)。
+
+## 共享知识库
+
+`workdsh-plugin-knowledge` 的数据**不在**成员私有 home 里：索引状态与原件都落在
+一个共享存储根，Web 由门层把它指到 `<instance>/shared/knowledge`，Desktop 留空即
+本机 `DSH_HOME/knowledge`。两侧同一套代码、同一套语义。
+
+| 路径 | 内容 |
+| --- | --- |
+| `<storageRoot>/index/<table>.json` | 小表整表一个对象：`bases` / `rules` / `sessions` / `selections`。 |
+| `<storageRoot>/index/<table>/<key>.json` | 一条一个文件：`documents` / `chunks` / `vectors` / `standalone`。 |
+| `<storageRoot>/objects/<docId>/<revId>/original.<ext>` | 上传原件，只写不改。 |
+| `<storageRoot>/locks/<table>.lock` | 表级跨进程互斥。 |
+
+三条语义是这块目录存在的理由，改任何一个都要先改这里：
+
+1. **读先比指纹**：每次读都比 `mtimeMs:size`，变了就重读——别的成员进程写的记录，
+   下一条请求就能看见。
+2. **锁内重读再写**：拿 lockfile → 重读最新 → 只改这一条 → 同目录临时文件
+   `rename` 原子替换。两个成员并发上传是「各加一条」，不是互相覆盖。
+3. **原件自持**：上传的字节留在共享 `objects/`，不再复制进上传者的
+   `DSH_HOME/library`。成员 A 上传、成员 B 下载是「全员共库」的最低条件。
+
+这不是操作系统级隔离的替代品：所有成员 Host 仍跑在同一 OS 账户下（见下文硬约束）。
+
+理由见 [B2-001](adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md)、
+[B2-002](adr/batch2/B2-002：知识库原件自持，脱离成员私有library.md)。
 
 ## 两个壳的差异
 

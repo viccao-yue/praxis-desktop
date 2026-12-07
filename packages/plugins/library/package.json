@@ -24,7 +24,7 @@
     "locale/*.json"
   ],
   "scripts": {
-    "build": "pnpm --filter workdsh-contracts build && pnpm --filter workdsh-ui build && tsc -p tsconfig.json && node ../../../packages/tooling/scripts/build-library.mjs",
+    "build": "pnpm --filter workdsh-contracts build && pnpm --filter workdsh-ui build && pnpm --filter workdsh-converters build && tsc -p tsconfig.json && node ../../../packages/tooling/scripts/build-library.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "pnpm -r run build && node --test tests/*.test.mjs"
   },
@@ -76,6 +76,7 @@
     "pdf-lib": "1.17.1",
     "react": "19.2.4",
     "workdsh-contracts": "workspace:*",
+    "workdsh-converters": "workspace:*",
     "workdsh-tabular": "workspace:*",
     "workdsh-ui": "workspace:*",
     "@deepseek-ai/dsh-client-ui-sidebar-documentpreview": "0.2.2-rc.5"

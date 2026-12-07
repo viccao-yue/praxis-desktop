@@ -19,6 +19,8 @@
     "workdsh-plugin-connectors",
     "workdsh-plugin-experts",
     "workdsh-plugin-library",
+    "workdsh-plugin-knowledge",
+    "workdsh-plugin-official-writing",
     "workdsh-plugin-projects",
     "workdsh-plugin-skills",
     "workdsh-plugin-workbenches"

@@ -1,0 +1,11 @@
+# Self-hosted knowledge-base service. The Host plugin mounts on its own and waits
+# for its governance and platform services (`storageDomain` / `tools` / `connection`
+# / `credentials` / `webServer` / `workdshIdentity` / `workdshAccess` /
+# `workdshAudit` / `workdshLibrary`) through its top-level `inject`; the retrieval
+# settings, model tools, page Remote and external MCP endpoint light up only once
+# their own scope dependencies are present. Document bodies are owned by the
+# library module and reached through `workdshLibrary`; this package ships no model
+# assets and no embedding weights.
+- insert:
+    - id: workdsh-knowledge
+      name: workdsh-plugin-knowledge

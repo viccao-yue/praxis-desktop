@@ -222,6 +222,13 @@ export function instanceLayout(root) {
     memberHome: memberId => join(memberRoot(memberId), 'home'),
     memberLog: memberId => join(instanceRoot, 'logs', `${assertMemberId(memberId)}.log`),
     memberDocuments: memberId => join(memberRoot(memberId), 'home', 'documents'),
+    /**
+     * The instance-wide knowledge store. Every member host points its knowledge
+     * plugin here, so one member's upload is the next member's document. It is
+     * deliberately NOT under `members/`: a per-member root would reintroduce the
+     * private-home split this whole directory exists to remove.
+     */
+    sharedKnowledge: join(instanceRoot, 'shared', 'knowledge'),
   }
 }
 
@@ -274,6 +281,14 @@ export function doorPatch(layout, memberId, policy, role = 'member') {
     '# Governance stack. experts, projects, library, connectors and workbenches hard-inject',
     '# these services, so a member host without them boots with those plugins merely',
     '# pending — present in the composition and absent from the product.',
+    '#',
+    '# `autoBindFixedMemberSessions` is what makes a team-organization member usable at all:',
+    '# this process IS one member (`identity-local` pins the principal, `organizationKind` is',
+    '# team), so a Session created here can safely be bound to that member as its owner.',
+    '# Without it every tool call is denied with `access/runtime-unbound` — the model becomes',
+    '# unable to search a knowledge base, run a shell or open a page, while the page UI (which',
+    '# never passes through tools/pre-execute) still looks perfectly healthy. Desktop writes',
+    '# the same two rows from its own installation patch.',
     '- insert:',
     '    - id: workdsh-audit',
     '      name: workdsh-plugin-audit',
@@ -281,10 +296,13 @@ export function doorPatch(layout, memberId, policy, role = 'member') {
     '      name: workdsh-plugin-access',
     '    - id: workdsh-session-access',
     '      name: workdsh-plugin-access/session',
+    '      config:',
+    '        autoBindFixedMemberSessions: true',
     '    - id: workdsh-tool-access',
     '      name: workdsh-plugin-access/tool',
     '      config:',
     '        autoBindPersonalSessions: true',
+    '        autoBindFixedMemberSessions: true',
     '# The 开物Praxis shell: product title and favicon, the sidebar brand lockup, shell',
     '# appearance and the shared client components. Desktop mounts this same row; it is',
     '# the package whose client half makes a member page look like the product.',
@@ -294,6 +312,15 @@ export function doorPatch(layout, memberId, policy, role = 'member') {
     '',
     '# The organization owns the credential store; every member host reads it.',
     credentialsPatchRow(layout.credentialsFile).trimEnd(),
+    '',
+    '# One knowledge base for the whole organization: every member host points its',
+    '# knowledge plugin at the same instance-wide store, so whoever uploads a file,',
+    '# every other member can list, search, preview and download it. Writes are made',
+    '# safe across member processes by the plugin own file lock + atomic replace.',
+    '- id: workdsh-knowledge',
+    "  name: 'workdsh-plugin-knowledge'",
+    '  config:',
+    `    storageRoot: ${JSON.stringify(layout.sharedKnowledge)}`,
     '',
     '# Keep the first-use Workspace inside this member home.',
     '- id: workspace-controller',
@@ -393,6 +420,10 @@ export function prepareMemberInstance(layout, memberId) {
   // The first-use Workspace root exists up front: the controller creates its leaf
   // directory lazily, but the root is this member's, never the host account's.
   mkdirSync(layout.memberDocuments(memberId), { recursive: true })
+  // The shared knowledge store must exist before the first member host opens it:
+  // the plugin creates it too, but doing it here means "whoever boots first" is
+  // never a question and the directory is visible in the instance layout.
+  mkdirSync(layout.sharedKnowledge, { recursive: true })
   const profile = ensureSharedProfile(layout)
   const patch = doorComposition(layout, memberId)
   const doorLayer = doorLayerOf(layout, memberId)

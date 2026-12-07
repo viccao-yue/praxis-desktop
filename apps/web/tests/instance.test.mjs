@@ -141,6 +141,22 @@ test('a member host reports itself as a team member, and carries the governance 
     for (const id of ['workdsh-audit', 'workdsh-access', 'workdsh-session-access', 'workdsh-tool-access']) {
       assert.match(patch, new RegExp(`- id: ${id}$`, 'm'), `${id} must be projected`)
     }
+    // A team organization is the case where nothing can be inherited from a
+    // "personal owner", so both access bridges must be told this Host IS one
+    // fixed member. Omitting it is not a degraded mode: every tool call is
+    // denied with access/runtime-unbound while the page UI still looks fine
+    // (2026-12-08: the model could not search a knowledge base, run a shell or
+    // open a page).
+    assert.match(
+      patch,
+      /- id: workdsh-session-access\n {6}name: workdsh-plugin-access\/session\n {6}config:\n {8}autoBindFixedMemberSessions: true$/m,
+      'the session bridge must be allowed to bind a session to this member',
+    )
+    assert.match(
+      patch,
+      /- id: workdsh-tool-access\n {6}name: workdsh-plugin-access\/tool\n {6}config:\n {8}autoBindPersonalSessions: true\n {8}autoBindFixedMemberSessions: true$/m,
+      'the tool gateway must be allowed to bind a session to this member',
+    )
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

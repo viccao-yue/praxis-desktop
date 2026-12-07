@@ -11,6 +11,10 @@ export type OfficeParagraphStyle = {
   alignment?: "left" | "center" | "right" | "justify";
   lineHeight?: number;
   indent?: number; // 0–6 steps
+  /** 绝对左缩进（按默认字号折算的字符数，公文附件说明左空 2 字）。 */
+  indentChars?: number;
+  /** 悬挂缩进（按默认字号折算的字符数；续行对齐到该位置，公文抄送续行对齐冒号）。 */
+  hangingChars?: number;
 };
 export type OfficeList = {
   type: "bullet" | "ordered";
@@ -96,7 +100,51 @@ export type OfficeOperation =
 export type OfficeOpenInput =
   | { source: "new"; title: string; operationId: string }
   | { source: "existing"; documentId: string }
-  | { source: "import"; title: string; operationId: string; blocks: OfficeBlockInput[] };
+  | { source: "import"; title: string; operationId: string; blocks: OfficeBlockInput[]; layout?: OfficeDocumentLayout };
+
+/**
+ * 公文/固定版式页面参数（GB/T 9704）。**单位**：页面几何用毫米，排版用磅。
+ *
+ * 落在 contracts 而不是某个插件里，是因为它的两个消费方分属不同包：
+ * 处置侧（写作插件）按国标参数产出版式，生成侧（文档渲染器）按同一份参数写
+ * OOXML。任何一侧私有一份都会让两壳的 Word 版式悄悄分叉。
+ */
+export interface OfficeLayoutFont {
+  readonly eastAsia: string;
+  readonly latin: string;
+  readonly sizePt: number;
+}
+
+export interface OfficeLayoutTextPart {
+  readonly text: string;
+  readonly fontEastAsia: string;
+  readonly sizePt: number;
+}
+
+export interface OfficeLayoutPageNumber {
+  readonly format: "decimal";
+  readonly fontEastAsia: string;
+  readonly sizePt: number;
+  /** outside = 奇数页右、偶数页左（公文页码位置）。 */
+  readonly alignment: "outside" | "center";
+  readonly decorator?: "一字线";
+  /** 页码距正文下边缘的距离（毫米），由此推导页脚距离。 */
+  readonly distanceFromBodyMm?: number;
+}
+
+/** 可选页面版式：省略即沿用历史默认值（A4、2.54cm 页边距、单倍行距）。 */
+export interface OfficeDocumentLayout {
+  readonly paper: { readonly widthMm: number; readonly heightMm: number };
+  readonly marginMm: { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number };
+  /** 固定行距（`lineRule="exact"`），磅。 */
+  readonly lineSpacingPt?: number;
+  /** 首行缩进（按默认字号折算的字符数）。 */
+  readonly firstLineIndentChars?: number;
+  readonly defaultFont?: OfficeLayoutFont;
+  readonly header?: OfficeLayoutTextPart;
+  readonly footer?: OfficeLayoutTextPart;
+  readonly pageNumber?: OfficeLayoutPageNumber;
+}
 export interface OfficeEditInput {
   documentId: string;
   baseRevision: number;

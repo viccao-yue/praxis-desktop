@@ -74,8 +74,12 @@ export function verifyDefaultProfile(manifest) {
   if (optional.includes('workdsh-enterprise-connection')) expectedClosure.push('workdsh-enterprise-connection')
   expectedClosure.sort()
   for (const [kind, actual, expected] of [
-    ['selected features', selected, PRODUCT_PACKAGES],
-    ['direct features', direct, PRODUCT_PACKAGES],
+    // `selected` / `direct` are alphabetical (that is how the installed tree reads
+    // back), so the reviewed inventory is sorted too. Comparing an alphabetical
+    // list against a hand-ordered one only happened to pass while the six original
+    // features were already alphabetical.
+    ['selected features', selected, [...PRODUCT_PACKAGES].sort()],
+    ['direct features', direct, [...PRODUCT_PACKAGES].sort()],
     ['owned dependency closure', installed, expectedClosure],
   ]) {
     if (JSON.stringify(actual) !== JSON.stringify(expected)) {

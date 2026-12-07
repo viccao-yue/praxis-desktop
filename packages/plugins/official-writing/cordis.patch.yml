@@ -1,0 +1,15 @@
+# 公文写作插件（D18/P1-14，OW-10 起提供可装配入口）。
+#
+# Host 插件 `workdsh-plugin-official-writing`：
+# - 自带唯一业务服务 `workdshOfficialWriting`（存储域 `workdsh_official_writing`）；
+# - integration scope `workdsh-official-writing-tools` 等官方 `tools` 注册 7 个 Agent 工具；
+# - integration scope `workdsh-official-writing-remote` 等官方 `connection` 挂载
+#   `/api/workdsh-official-writing` 页面桥（对内通道，仅服务自身 Web UI）。
+#
+# Web Client（同包 `./client` 出口，经 dsh.client 注入浏览器侧）：
+# - `main` 面板 `workdsh-official-writing` 与 `sidebar.panellist` 同 key 配对；
+# - 面板与工具对应同一业务服务，无第二套状态真源。
+# 交付形态为 dsh web：不声明 MCP server，不提供对外 MCP 端点。
+- insert:
+    - id: workdsh-official-writing
+      name: workdsh-plugin-official-writing
