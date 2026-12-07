@@ -4,6 +4,7 @@ import {copyFileSync,cpSync,existsSync,mkdirSync,readFileSync,readdirSync,rmSync
 import {dirname,join} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
+import {dump,load} from 'js-yaml';
 const execute=promisify(execFile);
 export const enterprisePluginNames=['workdsh-provider-identity-enterprise','workdsh-plugin-enterprise-collaboration'] as const;
 type ProfileManifest={dependencies?:Record<string,string>,optionalDependencies?:Record<string,string>};
@@ -141,6 +142,19 @@ export function installedEnterprisePlugins(profile:string,version:string):string
  }
  return names;
 }
+
+/** True only when Host can resolve every enterprise profile bundle from the Profile root. */
+export function enterprisePluginsHostReady(profile:string,version:string):boolean{
+ try{
+  if(!enterprisePluginNames.every(name=>installedEnterprisePlugins(profile,version).includes(name)))return false;
+  for(const name of enterprisePluginNames){
+   readCompatibleEnterprisePlugin(join(profile,'node_modules',name,'package.json'),name,version);
+  }
+  return true;
+ }catch{
+  return false;
+ }
+}
 /**
  * Prefer a ready personal Profile, then the immutable bundled installer Profile.
  * Incomplete personal materialization must not hide a complete bundled 企业连接.
@@ -161,13 +175,9 @@ export async function composeInstalledEnterprisePlugins(
 ):Promise<string[]>{
  const names=installedEnterprisePlugins(source,version);
  if(!names.includes(enterprisePluginNames[0]))throw Error('安装包缺少可用的企业连接组件，请使用含企业连接的完整安装包');
- // prepareProfile may already have installed 企业连接 with nested plugins into this Home.
- try{
-  const ready=installedEnterprisePlugins(target,version);
-  if(enterprisePluginNames.every(name=>ready.includes(name)))return ready;
- }catch{
-  // Target still needs composition from the source Profile.
- }
+ // Nested plugins under 企业连接 are pack media only. DSH resolves profile bundles from
+ // the Profile root, so Host readiness requires top-level node_modules installs.
+ if(enterprisePluginsHostReady(target,version))return [...enterprisePluginNames];
  const run=options;
  const manifestFile=join(target,'package.json');const manifest=JSON.parse(readFileSync(manifestFile,'utf8'));
  const archives=join(target,'enterprise-plugin-archives');mkdirSync(archives,{recursive:true,mode:0o700});
@@ -190,6 +200,9 @@ export async function composeInstalledEnterprisePlugins(
  }
  for(const name of enterprisePluginNames)if(!names.includes(name)){delete manifest.dependencies[name];delete manifest.optionalDependencies?.[name];}
  writeFileSync(manifestFile,JSON.stringify(manifest,null,2)+'\n',{mode:0o600});
+ // Profile pnpm-workspace overrides pin registry versions (e.g. schemastery@3.18.5).
+ // Those pins beat package.json file: archives under --offline and force registry metadata.
+ pinEnterpriseArchiveOverrides(target,manifest.dependencies??{});
  // Match personal-home installs: Desktop has no TTY, and the Profile packageManager
  // pin must not make bundled pnpm fetch/run another engine before this install.
  // Prefer local archives only; customer sites often block the public registry.
@@ -197,4 +210,20 @@ export async function composeInstalledEnterprisePlugins(
  // package.json (e.g. newly packed @deepseek-ai/schemastery) before offline install.
  await runPluginPackageManager(node,[pnpm,'--dir',target,'--pm-on-fail=ignore','--config.verify-deps-before-run=false','--config.confirmModulesPurge=false','install','--prod','--force','--ignore-scripts','--offline','--no-frozen-lockfile'],target,run);
  return names;
+}
+
+/** Point workspace overrides at packed archives so offline compose does not hit the registry. */
+export function pinEnterpriseArchiveOverrides(profile:string,dependencies:Record<string,string>):boolean{
+ const workspaceFile=join(profile,'pnpm-workspace.yaml');
+ if(!existsSync(workspaceFile))return false;
+ const archivePins=Object.fromEntries(Object.entries(dependencies).filter(([,spec])=>spec.startsWith('file:./enterprise-plugin-archives/')));
+ if(!Object.keys(archivePins).length)return false;
+ const parsed=load(readFileSync(workspaceFile,'utf8'));
+ if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Profile 包管理配置必须是 YAML 对象');
+ const workspace=parsed as {overrides?:Record<string,unknown>};
+ const overrides={...(workspace.overrides&&typeof workspace.overrides==='object'&&!Array.isArray(workspace.overrides)?workspace.overrides:{}),...archivePins};
+ if(JSON.stringify(workspace.overrides??{})===JSON.stringify(overrides))return false;
+ workspace.overrides=overrides;
+ writeFileSync(workspaceFile,dump(workspace),{mode:0o600});
+ return true;
 }
