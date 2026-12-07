@@ -25,6 +25,7 @@ it('keeps enterprise plugin installs free of Electron shell environment variable
     SECRET_TOKEN:'nope',
   });
   expect(env.CI).toBe('true');
+  expect(env.npm_config_frozen_lockfile).toBe('false');
   expect(env.NODE_OPTIONS).toBeUndefined();
   expect(env.ELECTRON_RUN_AS_NODE).toBeUndefined();
   expect(env.SECRET_TOKEN).toBeUndefined();
