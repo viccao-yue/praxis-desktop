@@ -19,7 +19,10 @@ const PLUGIN_INSTALL_ENV_KEYS=[
 ] as const;
 /** Keep pnpm/node free of Electron shell variables such as NODE_OPTIONS / ELECTRON_*. */
 export function pluginInstallEnv(nodeExecutable:string,base:NodeJS.ProcessEnv=process.env):NodeJS.ProcessEnv{
- const env:NodeJS.ProcessEnv={CI:'true'};
+ // CI=true keeps pnpm non-interactive, but also defaults frozen-lockfile. Enterprise
+ // compose rewrites package.json with local archive specs, so installs must be allowed
+ // to refresh the member lockfile without hitting the registry.
+ const env:NodeJS.ProcessEnv={CI:'true',npm_config_frozen_lockfile:'false'};
  for(const key of PLUGIN_INSTALL_ENV_KEYS){
   if(base[key])env[key]=base[key];
  }
@@ -190,6 +193,8 @@ export async function composeInstalledEnterprisePlugins(
  // Match personal-home installs: Desktop has no TTY, and the Profile packageManager
  // pin must not make bundled pnpm fetch/run another engine before this install.
  // Prefer local archives only; customer sites often block the public registry.
- await runPluginPackageManager(node,[pnpm,'--dir',target,'--pm-on-fail=ignore','--config.verify-deps-before-run=false','--config.confirmModulesPurge=false','install','--prod','--force','--ignore-scripts','--offline'],target,run);
+ // --no-frozen-lockfile is required: CI=true would otherwise reject the rewritten
+ // package.json (e.g. newly packed @deepseek-ai/schemastery) before offline install.
+ await runPluginPackageManager(node,[pnpm,'--dir',target,'--pm-on-fail=ignore','--config.verify-deps-before-run=false','--config.confirmModulesPurge=false','install','--prod','--force','--ignore-scripts','--offline','--no-frozen-lockfile'],target,run);
  return names;
 }
