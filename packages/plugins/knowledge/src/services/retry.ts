@@ -8,7 +8,7 @@
  *     retry flips it back to `pending` and the re-run follows the CURRENT rule
  *     (plan §7.5: rule changes do not auto-re-run stored documents — the
  *     explicit retry is the rebuild entry point).
- *   - A `ready` document may ALWAYS retry (KB-05, issue-006 v5): the explicit
+ *   - A `ready` document may ALWAYS retry: the explicit
  *     per-document rebuild is how an embedding-generation migration re-embeds
  *     the store (the `hadVectors` run flag lets the run through the generation
  *     gate). It is a deliberate management action, so the failure-retry budget

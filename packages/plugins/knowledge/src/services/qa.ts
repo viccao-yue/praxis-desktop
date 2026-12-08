@@ -1,11 +1,11 @@
 /**
- * Q/A session + answer assembly service (D17 / P1-13, KB-05).
+ * Q/A session + answer assembly service.
  *
  * Sessions carry ONLY live isolation/ownership metadata (organizationId +
  * principalId are established server-side from the actor; no message content
  * — the message source of truth is the Harness session log, storage/domain.ts).
  *
- * `ask` session resolution, three states (issue-006):
+ * `ask` session resolution, three states:
  *   1. explicit `sessionId` → the record must exist AND match kb + org +
  *      principal, otherwise `KB_SESSION_NOT_FOUND`;
  *   2. omitted AND `actor.sessionId` present → a DETERMINISTIC id
@@ -16,21 +16,21 @@
  *      the get-or-create below trusts id uniqueness instead of re-checking
  *      ownership, so that derivation MUST embed org + principal — it does;
  *   3. omitted AND no `actor.sessionId` → a fresh temporary session per call
- *      (external MCP callers without a session concept).
+ *     .
  *
  * `assembleAnswer` is the 0.1 retrieval-assembly semantic: the service does
  * NOT generate answer text — `context` is the numbered, citable context block
  * and the caller's model writes the answer.
  */
 import { randomUUID } from 'node:crypto';
-import type { KvTable } from '@deepseek-ai/dsh-storage-domain';
+import type { KnowledgeTable } from '../storage/shared-store.js';
 import type { ActorContext } from 'workdsh-contracts';
 import type { KbAnswer, KbCitation, KbSession } from 'workdsh-contracts/knowledge';
 import { assertActorContext, KbError } from '../domain/values.js';
 import { sessionKey, type KbSessionRecord, type KnowledgeBaseRecord } from '../storage/domain.js';
 
 export interface QaServiceDeps {
-  readonly sessions: KvTable<string, KbSessionRecord>;
+  readonly sessions: KnowledgeTable<string, KbSessionRecord>;
   /** Injectable clock (ms); tests fix it. */
   readonly now?: () => number;
 }
@@ -99,10 +99,10 @@ export class QaService {
    * blank-line separated — citable context the caller's model renders into an
    * answer with `[n]` references.
    *
-   * `numbering`（v14）：可选编号注入——第 ordinal 条（1 起）引用使用的编号，由
+   * `numbering`：可选编号注入——第 ordinal 条（1 起）引用使用的编号，由
    * 工具层的轮次级注册表按 chunkKey 分配/复用（会话轮次内全局编号），使 context
    * 的 [n] 与 `presentationMeta.sources[].index` 同号；省略时保持 per-call
-   * 1..n（页面 Remote / 外部 MCP 调用方语义不变）。
+   * 1..n。
    */
   assembleAnswer(
     question: string,

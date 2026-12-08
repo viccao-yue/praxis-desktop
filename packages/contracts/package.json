@@ -26,10 +26,6 @@
     "./official-writing": {
       "types": "./dist/official-writing.d.ts"
     },
-    "./ocr": {
-      "types": "./dist/ocr.d.ts",
-      "default": "./dist/ocr.js"
-    },
     "./knowledge": {
       "types": "./dist/knowledge.d.ts",
       "default": "./dist/knowledge.js"

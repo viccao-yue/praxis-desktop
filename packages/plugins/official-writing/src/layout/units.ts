@@ -1,5 +1,5 @@
 /**
- * OW-02 单位换算（issue-002）：全插件 mm/pt → twips 换算只经此模块，
+ * OW-02 单位换算：全插件 mm/pt → twips 换算只经此模块，
  * 业务代码禁止手写 twips 常量（issue-002 Scope 禁止项）。
  */
 

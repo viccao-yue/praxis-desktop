@@ -30,11 +30,10 @@ test('KbError carries a stable code and details and mirrors the contract code un
   assert.equal(error.code, 'KB_NOT_FOUND');
   assert.equal(error.message, '未找到知识库。');
   assert.deepEqual(error.details, { kbId: 'kb-1' });
-  assert.equal(KB_ERROR_CODES.length, 17);
+  assert.equal(KB_ERROR_CODES.length, 16);
   assert.ok(isKbErrorCode('KB_DUPLICATE'));
   assert.ok(isKbErrorCode('KB_INGEST_ACTIVE'), 'the v8 removal-conflict code is part of the mirrored union');
   assert.ok(isKbErrorCode('KB_LIBRARY_REQUIRED'), 'the library-optional code is part of the mirrored union (2026-11-05)');
-  assert.ok(isKbErrorCode('KB_MCP_TOKEN_FAILED'), 'the ADR-0039 token-issue code is part of the mirrored union');
   assert.ok(isKbErrorCode('KB_ORIGINAL_MISSING'), 'the M2 original-download code is part of the mirrored union');
   assert.ok(!isKbErrorCode('KB_NOPE'));
   assert.equal(KNOWLEDGE_RESOURCE_DOMAIN, 'workdsh-knowledge');

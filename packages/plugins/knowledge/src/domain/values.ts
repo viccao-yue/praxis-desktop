@@ -1,6 +1,6 @@
 /**
  * Knowledge domain runtime values, owned locally by the knowledge plugin
- * (D17 / P1-13, KB-02).
+ *.
  *
  * ADR-0019 (installable Host self-containment): an installed Host `dist/*.js`
  * may only import official `@deepseek-ai/*` packages, declared npm
@@ -25,7 +25,7 @@ import type { KbErrorCode, KbIngestStatus } from 'workdsh-contracts/knowledge';
 export const KNOWLEDGE_RESOURCE_DOMAIN = 'workdsh-knowledge';
 
 /**
- * Ownership scope a caller may REQUEST at creation (IA-08). `personal` is the
+ * Ownership scope a caller may REQUEST at creation. `personal` is the
  * default and keeps the pre-0.2 self-scope semantics; `organization` makes the
  * base a shared object whose visibility is decided per principal by
  * `ctx.workdshAccess` (ADR-0035 §5: owner/admin pass by role, members need an
@@ -44,7 +44,7 @@ export const KB_UPLOAD_READ_CEILING = 64 * 1024 * 1024;
 
 /**
  * Business actions audited on the knowledge surface — one per
- * `KnowledgeService` method, so every page / tool / MCP path that reaches the
+ * `KnowledgeService` method, so every page / tool path that reaches the
  * service produces the same audit action regardless of the transport.
  */
 export type KbAction =
@@ -77,7 +77,7 @@ export type KbAction =
 
 /**
  * Map a knowledge action to the access action checked against the resource
- * owner. 三级权限模型（2026-10-24）：查看（read）⊂ 编辑/入库（edit）⊂ 管理授权
+ * owner. 三级权限模型：查看（read）⊂ 编辑/入库（edit）⊂ 管理授权
  * （manage）；检索/问答是「查看」知识库内容的方式，归入 read。
  */
 export function actionAccess(action: KbAction): AccessAction {
@@ -119,7 +119,6 @@ export const KB_ERROR_CODES = Object.freeze([
   'KB_INGEST_ACTIVE',
   'KB_LIBRARY_REQUIRED',
   'KB_UNAUTHORIZED',
-  'KB_MCP_TOKEN_FAILED',
   'KB_ORIGINAL_MISSING',
 ] as const);
 
@@ -144,7 +143,7 @@ export class KbError extends Error {
  * Admission rejections are CONFIGURATION problems detected at the `parsing`
  * entry (format / size / naming / metadata / dedup). They fail the document
  * WITHOUT consuming an attempt — retrying cannot fix a config mismatch
- * (plan §6 "处理状态机"). Transient faults (parse/index/retrieval) consume
+ *. Transient faults (parse/index/retrieval) consume
  * attempts.
  */
 export const ADMISSION_REJECTION_CODES = Object.freeze([
@@ -168,7 +167,7 @@ export function isIngestTerminal(status: KbIngestStatus): status is KbTerminalIn
 }
 
 /**
- * Ingest state machine (plan §6): `pending → parsing → indexing → ready`,
+ * Ingest state machine: `pending → parsing → indexing → ready`,
  * every non-terminal state can fail. `failed → pending` is the retry edge and
  * is ONLY taken by the service after the attempts budget check
  * (`attempts < retry.maxAttempts`); admission rejections never re-enter it

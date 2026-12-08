@@ -1,12 +1,12 @@
 /**
- * BM25 lexical ranking engine (D17 / P1-13, KB-05; plan §3.2).
+ * BM25 lexical ranking engine.
  *
  * The local baseline ranking over `kbChunkIndexText` inputs. The inverted
  * index is NOT persisted — `KbChunk` is the rebuildable source of truth
  * (storage/domain.ts) — so `Bm25Index` is a pure in-memory structure rebuilt
  * per knowledge base and held by the retrieval service's LRU handle map.
  *
- * Tokenization (plan §3.2): contiguous CJK runs become character bigrams (a
+ * Tokenization: contiguous CJK runs become character bigrams (a
  * length-1 run degrades to a unigram — there is nothing to pair with), while
  * contiguous latin/digit runs become lowercase word tokens. Everything else
  * (whitespace, punctuation) only separates runs. This gives CJK queries

@@ -11,7 +11,7 @@ import { Context } from '@deepseek-ai/cordis';
 import Storage from '@deepseek-ai/dsh-storage';
 import * as JsonStorage from '@deepseek-ai/dsh-storage-json';
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain';
-import { KbError, baseKey, openKnowledgeDomains, ruleKey } from '../dist/index.js';
+import { KbError, baseKey, openKnowledgeStore, ruleKey } from '../dist/index.js';
 import {
   ABSOLUTE_CHUNK_SIZE_CEILING,
   DEFAULT_CHUNK_OVERLAP,
@@ -71,9 +71,9 @@ async function boot(storageRoot) {
 async function setup() {
   const root = await mkdtemp(join(tmpdir(), 'workdsh-kb-rule-'));
   const ctx = await boot(join(root, 'storage'));
-  const { bases } = await openKnowledgeDomains(ctx);
-  const basesTable = bases.table('bases');
-  const rulesTable = bases.table('rules');
+  const store = openKnowledgeStore(join(root, 'knowledge'), () => {});
+  const basesTable = store.bases;
+  const rulesTable = store.rules;
   await basesTable.put(baseKey('b-1'), {
     id: 'b-1', title: '产品资料库', owner: { organizationId: 'org-a', ownerPrincipalId: 'user-a', scope: 'personal' },
     ingestRuleId: 'r-seed', folderId: 'f-1', status: 'active', createdAt: ts, updatedAt: ts,
@@ -283,7 +283,7 @@ test('updateRule surfaces the access denial as KB_UNAUTHORIZED with an audit tra
   }
 });
 
-// ── retry decision semantics (plan §7.5) ────────────────────────────────────
+// ── retry decision semantics ────────────────────────────────────
 
 test('planRetry requeues a failed document within budget and refuses beyond it', () => {
   assert.equal(planRetry({ status: 'failed', attempts: 0 }, 3).action, 'requeue');
@@ -294,7 +294,7 @@ test('planRetry requeues a failed document within budget and refuses beyond it',
   assert.equal(planRetry({ status: 'pending', attempts: 0 }, 3).action, 'invalid-state');
   assert.equal(planRetry({ status: 'parsing', attempts: 1 }, 3).action, 'invalid-state');
   assert.equal(planRetry({ status: 'indexing', attempts: 1 }, 3).action, 'invalid-state');
-  // KB-05 (issue-006 v5): a READY document is the explicit rebuild entry —
+  // a READY document is the explicit rebuild entry —
   // requeued regardless of the failure budget (generation migration).
   assert.equal(planRetry({ status: 'ready', attempts: 1 }, 3).action, 'requeue');
   assert.equal(planRetry({ status: 'ready', attempts: 9 }, 3).action, 'requeue', 'the rebuild is not throttled by the failure budget');

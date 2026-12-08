@@ -1,4 +1,4 @@
-// OW-06 结构化块投影单测（issue-006）：模型声明块的规范化、规范正文的确定性
+// OW-06 结构化块投影单测：模型声明块的规范化、规范正文的确定性
 // 解析（分类器）、文本 round-trip 无损与块 ID/段落号稳定性。纯函数、无 IO。
 import { test } from "node:test";
 import assert from "node:assert/strict";

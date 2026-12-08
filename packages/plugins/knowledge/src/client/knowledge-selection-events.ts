@@ -1,5 +1,5 @@
 /**
- * Composer 勾选知识库的跨组件通知（v9）。picker（输入框左槽）写入选择后广播，
+ * Composer 勾选知识库的跨组件通知。picker（输入框左槽）写入选择后广播，
  * chips（overlay）刷新；chips 点击「@知识库」反向请求打开 picker。
  * 只传 sessionId 与会话内 id，不缓存库对象 —— 标题/状态仍以服务端返回为准。
  */

@@ -1,21 +1,12 @@
 import JSZip from 'jszip';
-import type { OfficeBlockInput, OfficeChart, OfficeDocumentLayout } from 'workdsh-contracts/office';
+import type { OfficeBlockInput, OfficeDocumentLayout } from 'workdsh-contracts/office';
 
 /**
- * 公公文 `.docx` 生成器：区块 + GB/T 9704 版式 → OOXML 字节。
+ * 公文 `.docx` 生成器：区块 + GB/T 9704 版式 → OOXML 字节（纯函数）。
  *
- * 为什么写作插件自己产 docx，而不是调 office 插件的 `renderDocx`：
- * - `workdsh-plugin-office` 不在本仓库的组合里（`profiles/shared/composition.json`
- *   的 `productBundles` 只有 6 个业务插件），公文写作必须**脱离 office 也能导出**，
- *   否则 Desktop 装完就没有导出按钮。
- * - 导出链路里唯一真正需要 office 的只是「块 → docx」这一段。把它做成纯函数后，
- *   写作插件不再依赖 agent 工具往返（旧实现要经 `content_export` 工具 + bash
- *   交付再读回字节），页面点击导出即可当场拿到字节。
- *
- * 生成逻辑与 office 的 OOXML 生成器同源（同一作者的同一份实现，逐字节对齐）：
- * 页面/页边距/固定行距/首行缩进/页码/页眉页脚、段落缩进与悬挂、run 字体字号与
- * 加粗/斜体/下划线/删除线、表格与列表。**不支持**图片与图表（公文正文不含，
- * 那两条分支需要 exceljs 与媒体部件，留在 office 里）。
+ * 写作插件自带导出，因为 `workdsh-plugin-office` 不在组合里；页面点导出当场拿字节。
+ * 支持页面/页边距/固定行距/首行缩进/页码/页眉页脚、段落缩进与悬挂、run 字体字号与
+ * 加粗/斜体/下划线/删除线、表格与列表；不支持图片与图表（公文正文不含）。
  */
 
 const xml = (text: string): string =>
@@ -182,7 +173,7 @@ export async function renderOfficialDocx(input: OfficialDocxInput): Promise<Offi
     return blockXml(block, firstLine, (layout?.defaultFont?.sizePt ?? 12) * 20);
   }).join('');
 
-  // ── 版式部件（OW-01）：页眉页脚、PAGE 域、奇偶页外侧对齐 ──────────────────
+  // ── 版式部件：页眉页脚、PAGE 域、奇偶页外侧对齐 ──────────────────
   const WNS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
   const layoutOverrides: string[] = [];
   const layoutRels: string[] = [];

@@ -1,4 +1,4 @@
-// OW-03 规范化规则引擎单测（issue-003）：severity 映射常量、规则 ID 唯一性、docType 过滤与未知文种提示、
+// OW-03 规范化规则引擎单测：severity 映射常量、规则 ID 唯一性、docType 过滤与未知文种提示、
 // P0/P1/P2 各至少 2 条规则的正反例、fix 应用幂等、fixable 语义、纯函数不改动输入、location 定位。
 // 纯 TS 模块，无运行时依赖：esbuild 打包后以 node:test 运行（与 layout 测试同一模式）。
 import { test } from "node:test";

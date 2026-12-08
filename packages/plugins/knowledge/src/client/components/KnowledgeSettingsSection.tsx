@@ -16,7 +16,7 @@ import {
 } from './form-state.js';
 
 /**
- * Knowledge settings section (KB-06, plan §9): the retrieval configuration
+ * Knowledge settings section: the retrieval configuration
  * form in the `settings.section` entry, following the OCR-08 precedent — one
  * form, two engine groups (embedding / rerank), each with a write-only API Key
  * stored under its fixed CredentialRef.

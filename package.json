@@ -19,7 +19,7 @@
     "check:layout": "node scripts/verify-layout.mjs && node scripts/verify-delivery-paths.mjs",
     "check:composition": "node --test scripts/composition-parity.test.mjs",
     "check:catalog": "node --test scripts/pi-ai-catalog.test.mjs",
-    "check": "pnpm run check:layout && pnpm run check:composition && pnpm run check:catalog && pnpm run check:desktop-dsh-alignment && pnpm run check:web-dsh-alignment && pnpm --filter workdsh-plugin-access test && pnpm --filter workdsh-instance test && pnpm --filter workdsh-web test && pnpm --filter dsh-plugin-desktop check",
+    "check": "pnpm run check:layout && pnpm run check:composition && pnpm run check:catalog && pnpm run check:desktop-dsh-alignment && pnpm run check:web-dsh-alignment && pnpm --filter workdsh-plugin-access test && pnpm --filter workdsh-converters test && pnpm --filter workdsh-plugin-knowledge test && pnpm --filter workdsh-plugin-official-writing test && pnpm --filter workdsh-instance test && pnpm --filter workdsh-web test && pnpm --filter dsh-plugin-desktop check",
     "build:packages": "pnpm -r --filter \"./packages/**\" --workspace-concurrency=1 run build",
     "typecheck:packages": "pnpm -r --filter \"./packages/**\" --workspace-concurrency=1 run typecheck",
     "dev": "pnpm --filter dsh-plugin-desktop dev",

@@ -1,5 +1,5 @@
 /**
- * OW-05 引用领域对象（issue-005，方案 §7 / §10）：`KbCitation` 的结构校验与
+ * OW-05 引用领域对象：`KbCitation` 的结构校验与
  * `CitationBinding` 构造。`KbCitation` 复用知识库契约类型；本模块只做结构校验
  * （ID 非空、score 为非负有限数），不解释 score 语义（BM25/RRF 口径归知识库）。
  */

@@ -137,7 +137,7 @@ export function buildComposePrompt(input: ComposePromptInput): ComposePrompt {
     throw new OfficialWritingError("ow/generation-invalid", "提纲为空，无法生成初稿：请先保存提纲。");
   }
   const allMaterials = input.materials;
-  // 双模式分区（2026-11-04）：role=imitate 进范文区块（独立 [范文M] 编号，不参与【引用N】），
+  // 双模式分区：role=imitate 进范文区块（独立 [范文M] 编号，不参与【引用N】），
   // 其余（含缺省 role）进参考资料区块，编号即【引用N】。旧数据无 role 全部落引用区块，行为不变。
   const exemplars = allMaterials.filter((material) => material.citation.role === "imitate");
   const materials = allMaterials.filter((material) => material.citation.role !== "imitate");
@@ -177,7 +177,7 @@ export function buildComposePrompt(input: ComposePromptInput): ComposePrompt {
     materials.length > 0
       ? "写作要求：贴合主题与提纲展开成文；事实性表述优先依据参考资料，正文中不要出现【引用N】等任何引用标记。"
       : "写作要求：贴合主题与提纲展开成文，内容具体、条理清晰。",
-    // 详细内容优先级（2026-11-04）：用户给出的背景/数据/要求必须落实，与材料冲突时以详细内容为准。
+    // 详细内容优先级：用户给出的背景/数据/要求必须落实，与材料冲突时以详细内容为准。
     ...(subjectDetail !== undefined && subjectDetail !== ""
       ? ["详细内容（事由补充说明）中给出的背景、数据与要求必须落实；与参考资料冲突时，以详细内容为准。"]
       : []),
@@ -264,7 +264,7 @@ const REWRITE_SYSTEM_PROMPT = [
   "3. 第一行保持公文标题；",
   "4. 保留原文的结构层级（「一、」「（一）」等序号标题单独成行）、主送机关与落款格式；",
   "5. 只按给定方向修改需要调整的内容，其余部分尽量保留原文表述，不要无端重写全文；",
-  // 2026-11-16：源文可能带「【引用1】」等引用标记（旧稿/粘贴残留）——改写输出
+  // 源文可能带「【引用1】」等引用标记（旧稿/粘贴残留）——改写输出
   // 禁止沿用；写入层 stripCitationMarks 兜底，此处明确禁令降低模型沿用概率。
   "6. 正文一律不要出现「【引用1】」「引用1」「【引用】」等任何引用标记或引用编号字样。",
 ].join("\n");
@@ -329,7 +329,7 @@ export function modelTextToBlocks(text: string): { kind: string; text: string; l
   if (typeof text !== "string" || text.trim() === "") {
     throw new OfficialWritingError("ow/generation-empty", "模型未返回任何正文内容。");
   }
-  // 2026-11-16：模型仍可能违令写出「【引用1】」等标记——解析前先剥离，
+  // 模型仍可能违令写出「【引用1】」等标记——解析前先剥离，
   // 保证复检与落库正文均无引用标记（写入层 domain 再兜底一次）。
   const shapes: BlockShape[] = parseBlocks(stripCitationMarks(text));
   if (shapes.length < COMPOSE_MIN_BLOCKS) {

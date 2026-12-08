@@ -7,7 +7,7 @@ import type { KbDocument } from 'workdsh-contracts/knowledge';
 const byCodePoint = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
 
 /**
- * 文件清单与目录统计（M2 优化一）。
+ * 文件清单与目录统计。
  *
  * 用户要拿这份清单去和本地原始文件夹逐一比对「有没有漏传」。所以它是**纯函数**：
  * 输入文档列表，输出可下载的 CSV 与按目录聚合的统计，不碰 DOM、不查服务。

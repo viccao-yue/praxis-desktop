@@ -386,14 +386,11 @@ interface ToolAuthorizationState {
  * 进程身份由载体钉死（企业客户端、Desktop 单机、Web 门层起的成员 Host），
  * 因此进程内新建的会话属主必然是进程自己，可以自动补建绑定。
  *
- * 判据是「进程 = 成员」，不是「牌子叫 enterprise」。Web 的成员 Host 用的是
- * `workdsh-provider-identity-local`（门层补丁写 `organizationKind: 'team'`、
- * `principalId` 为该成员），语义完全一致，所以在这里。
+ * 判据是「进程 = 成员」：Web 成员 Host 用 `workdsh-identity-local`（门层补丁写
+ * `organizationKind: 'team'`、`principalId` 为该成员），因此也在这里。
  *
- * **新载体接入时把自己 provider 的 id 加进来。** 漏加的症状不是启动报错，而是
- * 那个进程里**每一次工具调用**都被 `tools/pre-execute` 判成
- * `access/runtime-unbound`（2026-12-08 Web 上就是这么中的：门层补丁 `team` +
- * `autoBindFixedMemberSessions: true` 都齐了，只差这一行白名单）。
+ * **新载体接入时把自己 provider 的 id 加进来。** 漏加不会启动报错，而是那个进程里
+ * 每一次工具调用都被 `tools/pre-execute` 判成 `access/runtime-unbound`。
  */
 export const FIXED_MEMBER_IDENTITY_PROVIDERS: readonly string[] = [
   'workdsh-enterprise-process',
@@ -414,9 +411,8 @@ export interface AutoBindDecisionInput {
 export type AutoBindBlocked = 'access/auto-bind-disabled' | 'access/fixed-member-provider-unlisted';
 
 /**
- * 唯一判定：`SessionAccessBridge`（会话列表/读取）与 `ToolAccessBridge`
- * （`tools/pre-execute`）此前各写一份，Web 成员 Host 只在其中一份里被判死，
- * 于是出现「页面能建库、模型调不动任何工具」。现在两份都调这里。
+ * `SessionAccessBridge`（会话列表/读取）与 `ToolAccessBridge`（`tools/pre-execute`）
+ * 共用的唯一判定。
  *
  * - 个人组织（Desktop 单人 Home）：进程即用户，本人可以补建。
  * - 团队组织：只允许「固定成员 Host」——开关显式打开 **且** 身份提供方在白名单里；
@@ -433,6 +429,23 @@ export function sessionAutoBindBlocked(input: AutoBindDecisionInput): AutoBindBl
   if (profile.organization.kind !== 'team') return 'access/auto-bind-disabled';
   if (!FIXED_MEMBER_IDENTITY_PROVIDERS.includes(input.identityProviderId)) return 'access/fixed-member-provider-unlisted';
   return undefined;
+}
+
+const warnedUnlistedProviders = new Set<string>();
+
+/** 开关开了但提供方不在白名单：只可能是新载体接漏了，每个提供方喊一次，别让它静默变哑。 */
+function warnUnlistedFixedMemberProvider(ctx: Context, where: string): void {
+  const id = ctx.workdshIdentity.id;
+  if (warnedUnlistedProviders.has(id)) return;
+  warnedUnlistedProviders.add(id);
+  ctx.logger('workdsh-access').warn(
+    '%s: autoBindFixedMemberSessions is on, but identity provider %s is not in '
+    + 'FIXED_MEMBER_IDENTITY_PROVIDERS (%s). Every tool call in this Host is denied '
+    + 'with access/runtime-unbound.',
+    where,
+    id,
+    FIXED_MEMBER_IDENTITY_PROVIDERS.join(', '),
+  );
 }
 
 export interface ToolAccessBridgeConfig {
@@ -550,26 +563,9 @@ export class SessionAccessBridge extends Service {
       autoBindFixedMemberSessions: this.config.autoBindFixedMemberSessions === true,
     });
     if (blocked === undefined) return true;
-    if (blocked === 'access/fixed-member-provider-unlisted') this.warnUnlistedFixedMemberProvider('workdshSessionAccess');
+    if (blocked === 'access/fixed-member-provider-unlisted') warnUnlistedFixedMemberProvider(this.ctx, 'workdshSessionAccess');
     return false;
   }
-
-  /** 开关开了但提供方不在白名单：只可能是新载体接漏了，喊一次别让它静默变哑。 */
-  private warnUnlistedFixedMemberProvider(where: string): void {
-    const id = this.ctx.workdshIdentity.id;
-    if (this.warnedUnlistedProviders.has(id)) return;
-    this.warnedUnlistedProviders.add(id);
-    this.ctx.logger('workdsh-access').warn(
-      '%s: autoBindFixedMemberSessions is on, but identity provider %s is not in '
-      + 'FIXED_MEMBER_IDENTITY_PROVIDERS (%s). Sessions of this Host get no owner '
-      + 'binding, so every tool call is denied with access/runtime-unbound.',
-      where,
-      id,
-      FIXED_MEMBER_IDENTITY_PROVIDERS.join(', '),
-    );
-  }
-
-  private readonly warnedUnlistedProviders = new Set<string>();
 
   private assertPrivateSessionOwner(actor: ActorContext, sessionId: string): void {
     const owner = this.ctx.workdshAccess.sessionOwner(sessionId);
@@ -661,22 +657,6 @@ export class ToolAccessBridge extends Service {
     await this.ctx.workdshAudit.flush();
   }
 
-  /** 同 `SessionAccessBridge`：开关开了但提供方不在白名单，喊一次。 */
-  private warnUnlistedFixedMemberProvider(): void {
-    const id = this.ctx.workdshIdentity.id;
-    if (this.warnedUnlistedProviders.has(id)) return;
-    this.warnedUnlistedProviders.add(id);
-    this.ctx.logger('workdsh-access').warn(
-      'workdshToolAccess: autoBindFixedMemberSessions is on, but identity provider %s is not in '
-      + 'FIXED_MEMBER_IDENTITY_PROVIDERS (%s). Every tool call in this Host is denied with '
-      + 'access/runtime-unbound until the provider is registered there.',
-      id,
-      FIXED_MEMBER_IDENTITY_PROVIDERS.join(', '),
-    );
-  }
-
-  private readonly warnedUnlistedProviders = new Set<string>();
-
   private async authorizeTool(exec: ToolExecution, next: () => Promise<PreToolDecision>): Promise<PreToolDecision> {
     if (!exec.agent) return next();
     const sessionId = String(exec.agent.id);
@@ -684,8 +664,6 @@ export class ToolAccessBridge extends Service {
     try {
       actor = await this.ctx.workdshIdentity.resolve({ sessionId }, exec.signal);
       if (!this.ctx.workdshAccess.sessionOwner(sessionId)) {
-        // 与 `SessionAccessBridge` 同一份判定（此前这里另写一份、且不含固定成员
-        // 提供方白名单，正是 Web 上「每个工具都被拒」的另一半原因）。
         const blocked = sessionAutoBindBlocked({
           identityProviderId: this.ctx.workdshIdentity.id,
           profile: this.ctx.workdshIdentity.profile(),
@@ -694,7 +672,7 @@ export class ToolAccessBridge extends Service {
           autoBindFixedMemberSessions: this.autoBindFixedMemberSessions,
         });
         if (blocked !== undefined) {
-          if (blocked === 'access/fixed-member-provider-unlisted') this.warnUnlistedFixedMemberProvider();
+          if (blocked === 'access/fixed-member-provider-unlisted') warnUnlistedFixedMemberProvider(this.ctx, 'workdshToolAccess');
           throw new GovernanceContractError('access/runtime-unbound', 'Session has no trusted owner binding.');
         }
         await this.ctx.workdshAccess.bindSession(actor, { sessionId }, exec.signal);

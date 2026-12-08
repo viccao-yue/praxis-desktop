@@ -1,4 +1,4 @@
-// OW-10 页面桥（Host 侧）单测（issue-010）：/api/workdsh-official-writing 全端点
+// OW-10 页面桥（Host 侧）单测：/api/workdsh-official-writing 全端点
 // 往返同一业务服务（无第二状态真源）、actor 由服务端身份派生（拒绝客户端伪造）、
 // 错误映射（400 领域码 / 500 ow/internal）、路由注册经 ctx.effect 拥有且卸载可
 // 完整撤销、dispose 后可重新装配（不泄漏）。装配经 src/index.ts 的 apply() 全链路。
@@ -243,7 +243,7 @@ test("OW-10 装配：7 工具 + 页面桥路由；29 端点往返同一服务（
     assert.equal(bases.status, 400);
     assert.equal((await bases.json()).error.code, "ow/knowledge-unavailable");
 
-    // ---- 资料库来源（2026-11-02）：资料库缺席时明确失败，不返回空候选冒充检索成功。
+    // ---- 资料库来源：资料库缺席时明确失败，不返回空候选冒充检索成功。
     const librarySearch = await call("materials.librarySearch", { query: "值班" });
     assert.equal(librarySearch.status, 400);
     assert.equal((await librarySearch.json()).error.code, "ow/library-unavailable");
@@ -267,7 +267,7 @@ test("OW-10 装配：7 工具 + 页面桥路由；29 端点往返同一服务（
     assert.equal(composeBadInstruction.status, 400);
     assert.equal((await composeBadInstruction.json()).error.code, "ow/invalid-request");
 
-    // 引用绑定端点已随引用面板下线（2026-10-27）：citations.bind → ow/invalid-request。
+    // 引用绑定端点已随引用面板下线：citations.bind → ow/invalid-request。
     const bound = await call("citations.bind", { draftId, expectedRevision: 3, citations: [CITE_B] });
     assert.equal(bound.status, 400);
     assert.equal((await bound.json()).error.code, "ow/invalid-request");

@@ -6,7 +6,7 @@ import type { KbCitation } from "./knowledge.js";
 export type { KbCitation };
 
 /**
- * 公文文种（OW-04，方案 §7）：已知子集 + 开放字符串。
+ * 公文文种：已知子集 + 开放字符串。
  * 已知子集只是「首版已登记文种」的便捷字面量，取值真源是 official-writing 插件
  * `src/domain/doc-type.ts` 的静态登记表；未登记键经开放字符串进入本契约，但会被
  * 插件以领域错误明确拒绝（`ow/doc-type-unknown`），不静默接受。
@@ -25,9 +25,9 @@ export type OfficialDocType =
   | (string & {});
 
 /**
- * 写作会话（方案 §7）：公文类型 + 主题（事由）的一等工作对象。
+ * 写作会话：公文类型 + 主题（事由）的一等工作对象。
  * `subject` 由 official-writing 插件拥有并持久化（存储域接线见 OW-05）；
- * `owner` 携带组织与所有权，供跨组织拒绝与授权检查复用（OW-05+）。
+ * `owner` 携带组织与所有权，供跨组织拒绝与授权检查复用。
  * 时间字段为 ISO 8601 字符串。
  */
 export interface WritingSession {
@@ -51,7 +51,7 @@ export interface OutlineSection {
 }
 
 /**
- * 提纲（方案 §7，OW-05 落库）：会话内由 `proposeOutline`（OW-06）产出并按对象存为
+ * 提纲（方案 §7，OW-05 落库）：会话内由 `proposeOutline`产出并按对象存为
  * `Outline` 修订。`revision` 与草稿同语义——单调递增、只追加不改写。
  */
 export interface Outline {
@@ -75,7 +75,7 @@ export interface Draft {
   readonly content: string;
   readonly citations: readonly KbCitation[];
   readonly normReport?: NormReport;
-  /** 优化来源稿号（2026-11-16）：本版本由该稿号版本优化生成时记录，其他生成路径缺省。 */
+  /** 优化来源稿号：本版本由该稿号版本优化生成时记录，其他生成路径缺省。 */
   readonly optimizedFrom?: number;
   readonly createdAt: string;
 }

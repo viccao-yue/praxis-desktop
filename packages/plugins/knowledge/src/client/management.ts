@@ -3,7 +3,7 @@ import type { LibraryTreeEntry } from 'workdsh-contracts/library';
 import type { IngestRule, KbAnswer, KbCitation, KbChunkConfig, KbDocument, KbIngestStatus, KbSession, KbTaskReference, KnowledgeBase } from 'workdsh-contracts/knowledge';
 
 /**
- * Knowledge page data client (KB-06).
+ * Knowledge page data client.
  *
  * The Web Client never touches the Host `KnowledgeService` directly; it goes
  * through the plugin's own HTTP bridge, exactly like the OCR/library clients.
@@ -24,52 +24,14 @@ export interface KbCredentialInfo {
   readonly writable: boolean;
 }
 
-/** 库列表应答（IA-09）：附服务端解析的受信主体 id，页面据此做「我的/组织/共享」分区。 */
+/** 库列表应答：附服务端解析的受信主体 id，页面据此做「我的/组织/共享」分区。 */
 export interface KbBasesPage {
   readonly principalId: string;
-  /** 治理栈可选化（governance-optional §4.3）：当前运行模式，页面据此呈现单人模式徽标并隐藏授权面板。 */
+  /** 治理栈可选化：当前运行模式，页面据此呈现单人模式徽标并隐藏授权面板。 */
   readonly mode?: 'governed' | 'single-user';
-  /** library-optional（2026-11-05）：资料库插件是否在场，页面据此隐藏「从资料库登记」入口。 */
+  /** library-optional：资料库插件是否在场，页面据此隐藏「从资料库登记」入口。 */
   readonly libraryAvailable?: boolean;
   readonly bases: readonly KnowledgeBase[];
-}
-
-/** 授权面板（IA-09）的库切片：服务端从 base 记录投影，页面不自拼 owner。 */
-export interface KbGrantBaseView {
-  readonly id: string;
-  readonly title: string;
-  readonly scope: 'personal' | 'organization';
-  readonly ownerPrincipalId: string;
-  readonly organizationId: string;
-}
-
-export type KbGrantAction = 'read' | 'edit' | 'manage';
-
-/** 一条 grant 的页面视图：`revision` 原样带回，作为下一次 put/revoke 的冲突检测输入。 */
-export interface KbGrantView {
-  readonly id: string;
-  readonly subjectPrincipalId: string;
-  readonly actions: readonly KbGrantAction[];
-  readonly revision: string;
-}
-
-export interface KbGrantMemberView {
-  readonly principalId: string;
-  readonly role: 'owner' | 'admin' | 'member';
-}
-
-/**
- * `grants.list` 应答。`manageable=false` 表示宿主缺少授权枚举能力（携带
- * `diagnostic`）；`membersError` 独立呈现成员目录的失败（单人身份提供方没有
- * 目录，或调用方不是 owner/admin）——两者都是响亮诊断，绝不静默降级为空表。
- */
-export interface KbGrantsSnapshot {
-  readonly base: KbGrantBaseView;
-  readonly manageable: boolean;
-  readonly diagnostic?: string;
-  readonly members?: readonly KbGrantMemberView[];
-  readonly membersError?: string;
-  readonly grants: readonly KbGrantView[];
 }
 
 /**
@@ -158,21 +120,18 @@ export function createKnowledgeClient(_ctx: Context, lifetime?: AbortSignal) {
       }, lifetime);
     },
     /**
-     * 页面「设置」（v11 补）：改名称/描述，与模型工具同一个服务端 `updateBase`。
-     * 改名时服务端同步重命名映射的资料库文件夹；只传实际要改的字段。
+     * 页面「设置」：改名称/描述，与模型工具同一个服务端 `updateBase`；只传实际要改的字段。
      */
     updateBase: (kbId: string, patch: { readonly title?: string; readonly description?: string }) =>
       invoke<KnowledgeBase>('bases.update', { kb_id: kbId, ...patch }, lifetime),
     /**
-     * 页面「删除」：服务端归档（AGENTS.md 删除即归档），仅改状态，库内文档与
-     * 资料库源文件全部保留，因此可恢复。
+     * 页面「删除」：服务端归档，仅改状态，库内文档全部保留，可恢复。
      */
     archiveBase: (kbId: string) => invoke<KnowledgeBase>('bases.archive', { kb_id: kbId }, lifetime),
-    /** 恢复归档（v9 补）：只把状态改回 active、解除只读，不重建文件夹也不重跑入库。 */
+    /** 恢复归档：只把状态改回 active、解除只读，不重跑入库。 */
     restoreBase: (kbId: string) => invoke<KnowledgeBase>('bases.restore', { kb_id: kbId }, lifetime),
     /**
-     * 彻底删除（2026-11-09 用户指令）：库 + 全部文档 + 资料库对应目录与文档，
-     * 不可恢复。仅归档分组行暴露；客户端二次确认后调用。
+     * 彻底删除：库 + 全部文档，不可恢复。仅归档分组行暴露；客户端二次确认后调用。
      */
     purgeBase: async (kbId: string): Promise<void> => {
       await invoke<{ ok: boolean }>('bases.purge', { kb_id: kbId }, lifetime);
@@ -199,7 +158,7 @@ export function createKnowledgeClient(_ctx: Context, lifetime?: AbortSignal) {
           kb_id: kbId,
           text,
           ...(topK === undefined ? {} : { top_k: topK }),
-          // 元数据过滤（2026-11-11）：全键精确匹配；text 同时命中元数据值。
+          // 元数据过滤：全键精确匹配；text 同时命中元数据值。
           ...(metadata === undefined || Object.keys(metadata).length === 0 ? {} : { metadata }),
         },
         lifetime,
@@ -211,15 +170,15 @@ export function createKnowledgeClient(_ctx: Context, lifetime?: AbortSignal) {
         lifetime,
       ),
     listSessions: (kbId: string) => invoke<readonly KbSession[]>('sessions.list', { kb_id: kbId }, lifetime),
-    /** 会话勾选（v9）：composer 勾选的知识库，随 Harness 会话持久化。 */
+    /** 会话勾选：composer 勾选的知识库，随 Harness 会话持久化。 */
     taskSelection: (sessionId: string) => invoke<readonly KbTaskReference[]>('selection.get', { session_id: sessionId }, lifetime),
     setTaskSelection: (sessionId: string, kbIds: readonly string[]) =>
       invoke<readonly KbTaskReference[]>('selection.set', { session_id: sessionId, kb_ids: kbIds }, lifetime),
-    /** 默认问答库（M2 优化二）：按主体持久化，新对话自动带入。 */
+    /** 默认问答库：按主体持久化，新对话自动带入。 */
     defaultSelection: () => invoke<readonly KbTaskReference[]>('default.get', {}, lifetime),
     setDefaultSelection: (kbIds: readonly string[]) =>
       invoke<readonly KbTaskReference[]>('default.set', { kb_ids: kbIds }, lifetime),
-    /** 已入库文档的分块预览（v8）：只读，不产生入库与索引。 */
+    /** 已入库文档的分块预览：只读，不产生入库与索引。 */
     previewDocument: (kbId: string, documentId: string, overrides?: Partial<KbChunkConfig>) =>
       invoke<KbPreviewResult>(
         'documents.preview',
@@ -259,7 +218,7 @@ export function createKnowledgeClient(_ctx: Context, lifetime?: AbortSignal) {
     removeDocument: (kbId: string, documentId: string) =>
       invoke<void>('documents.remove', { kb_id: kbId, document_id: documentId }, lifetime),
     /**
-     * 下载原件（M2 优化一/三）：Host 回 canonical base64 + 文件名 + 媒体类型，
+     * 下载原件：Host 回 canonical base64 + 文件名 + 媒体类型，
      * 浏览器据此拼 Blob 直接下载。原件在共享存储里，别人的上传同样可取。
      */
     downloadDocument: (kbId: string, documentId: string) =>
@@ -276,42 +235,11 @@ export function createKnowledgeClient(_ctx: Context, lifetime?: AbortSignal) {
     credentialSet: (engine: 'embedding' | 'rerank', value: string) => invoke<KbCredentialInfo>('credential.set', { engine, value }, lifetime),
     credentialUnset: (engine: 'embedding' | 'rerank') => invoke<KbCredentialInfo>('credential.unset', { engine }, lifetime),
     /**
-     * 保存前探测（KB-06 补）：把设置表单的草稿端点/协议/模型/Key 交给服务端，
+     * 保存前探测：把设置表单的草稿端点/协议/模型/Key 交给服务端，
      * 用与真实检索完全相同的适配器实测一次。返回成功即代表真的连通，页面才写配置；
      * 失败抛出带 `code` 的 Error（KB_PARSE_FAILED / KB_RETRIEVAL_*），页面原样展示。
      */
     probeSettings: (payload: KbProbeInput) => invoke<KbProbeResult>('settings.probe', payload, lifetime),
-    // ── 成员授权面板（IA-09）：全部落在官方 workdshAccess grant 契约方法上。 ──
-    /** 授权快照：面板可见性即本调用结果（manage 持有者才拿得到 manageable=true）。 */
-    listGrants: (kbId: string) => invoke<KbGrantsSnapshot>('grants.list', { kb_id: kbId }, lifetime),
-    /** 授权：同一主体复用同一条 grant 记录（服务端确定性 id），带当前 revision 做冲突检测。 */
-    putGrant: (kbId: string, subjectPrincipalId: string, actions: readonly KbGrantAction[], expectedRevision?: string) =>
-      invoke<KbGrantView>(
-        'grants.put',
-        {
-          kb_id: kbId,
-          subject_principal_id: subjectPrincipalId,
-          actions,
-          ...(expectedRevision === undefined ? {} : { expected_revision: expectedRevision }),
-        },
-        lifetime,
-      ),
-    /** 撤权：未命中幂等成功；带当前 revision 做冲突检测。 */
-    revokeGrant: (kbId: string, grantId: string, expectedRevision?: string) =>
-      invoke<{ readonly revoked: boolean }>(
-        'grants.revoke',
-        { kb_id: kbId, grant_id: grantId, ...(expectedRevision === undefined ? {} : { expected_revision: expectedRevision }) },
-        lifetime,
-      ),
-    // ── ADR-0039 账号级对外 MCP 令牌：状态只回哈希指纹；轮换经官方 authorization
-    // flow 回明文；2026-11-18 修订后 `reveal` 可再取本人明文（密文留存）。──
-    mcpTokenStatus: () => invoke<
-      | { readonly applicable: false; readonly endpoint: string; readonly diagnostic: string; readonly mode?: 'single-user' }
-      | { readonly applicable: true; readonly endpoint: string; readonly token?: { readonly fingerprint: string; readonly createdAt: string; readonly copyable: boolean } }
-    >('mcp.token.status', {}, lifetime),
-    mcpTokenRotate: () => invoke<{ readonly token: string; readonly endpoint: string }>('mcp.token.rotate', {}, lifetime),
-    mcpTokenReveal: () => invoke<{ readonly endpoint: string; readonly token?: string }>('mcp.token.reveal', {}, lifetime),
-    mcpTokenRevoke: () => invoke<{ readonly endpoint: string; readonly revoked: boolean }>('mcp.token.revoke', {}, lifetime),
   };
 }
 export type KnowledgeClient = ReturnType<typeof createKnowledgeClient>;

@@ -1,9 +1,9 @@
 /**
- * Rerank engine adapter (D17 / P1-13, KB-05; plan §3.3).
+ * Rerank engine adapter.
  *
  * `POST {endpoint}/rerank` `{ query, documents, topN? }` → `{ scores }`.
  *
- * Deliberate contract difference from the embedding adapter (issue-006): a
+ * Deliberate contract difference from the embedding adapter: a
  * rerank service that is UNREACHABLE maps to `KB_RETRIEVAL_FAILED`, not
  * `KB_RETRIEVAL_UNAVAILABLE` — a rerank outage must fail the search loud
  * rather than being read as "the retrieval kernel is not configured". There

@@ -1,4 +1,4 @@
-// OW-07 语言规范化服务单测（issue-007）：真实存储栈上的 normalize / applyFixes /
+// OW-07 语言规范化服务单测：真实存储栈上的 normalize / applyFixes /
 // 导出闸门。覆盖验收：normalize 落新修订（内容逐字节不变、报告绑定新修订、输入
 // 修订不改写）；无问题空报告；applyFixes 只应用 fixable 且被请求的规则、复检落
 // 新修订、修订冲突拒绝；未覆盖文种提示；P0 阻断导出（结构化拒绝）、P1 不阻断、

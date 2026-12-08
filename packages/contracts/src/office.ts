@@ -100,14 +100,12 @@ export type OfficeOperation =
 export type OfficeOpenInput =
   | { source: "new"; title: string; operationId: string }
   | { source: "existing"; documentId: string }
-  | { source: "import"; title: string; operationId: string; blocks: OfficeBlockInput[]; layout?: OfficeDocumentLayout };
+  | { source: "import"; title: string; operationId: string; blocks: OfficeBlockInput[] };
 
 /**
  * 公文/固定版式页面参数（GB/T 9704）。**单位**：页面几何用毫米，排版用磅。
  *
- * 落在 contracts 而不是某个插件里，是因为它的两个消费方分属不同包：
- * 处置侧（写作插件）按国标参数产出版式，生成侧（文档渲染器）按同一份参数写
- * OOXML。任何一侧私有一份都会让两壳的 Word 版式悄悄分叉。
+ * 与 `OfficeBlockInput` 同处 office 契约；目前由公文写作插件自带的 docx 导出消费。
  */
 export interface OfficeLayoutFont {
   readonly eastAsia: string;

@@ -1,5 +1,5 @@
 /**
- * Chunking service front-end (D17 / P1-13, KB-04; plan §7.2/§7.4).
+ * Chunking service front-end.
  *
  * Wires the pure `chunkMarkdown` engine into the service surface:
  *
@@ -13,13 +13,13 @@
  *     with the local-file preview entry: bytes → markdown conversion is owned
  *     by the library ingest pipeline alone.
  *   - `kbChunkIndexText` is the single composition rule for the per-chunk
- *     indexing input (plan §6 / KB-04): `documentName + "\n" + indexText()`
+ *     indexing input: `documentName + "\n" + indexText()`
  *     with `indexText() = contextHeader ? contextHeader + "\n\n" + content :
  *     content`. The ingest run composes index input through THIS helper
  *     so the breadcrumb stays out of `content` and the offset invariant
  *     (`end - start == codePointLength(content)`) is never broken by indexing.
  *
- * ADR-0019: library/governance contract types are imported `type`-only; the
+ * library/governance contract types are imported `type`-only; the
  * runtime error mapping (`mapConversionFailure`, `KbError`) lives in
  * `../domain/values.js`.
  */

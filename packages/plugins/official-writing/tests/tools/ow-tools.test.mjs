@@ -1,4 +1,4 @@
-// OW-06 模型工具单测（issue-006）：四工具经官方 dsh-tools 注册进入 prompt 组装，
+// OW-06 模型工具单测：四工具经官方 dsh-tools 注册进入 prompt 组装，
 // prepare/save 两阶段全链路（提纲→初稿→续写→改写）、复检报告经工具层可见、
 // 受信身份解析（无匿名兜底）、重名拒绝与 dispose 全量注销后可重新挂载。
 import { test } from "node:test";
@@ -78,7 +78,7 @@ async function boot(root, { identity: identityStub } = {}) {
   await ctx.plugin(JsonStorage, { root });
   await ctx.plugin(StorageDomain, { backend: "json" });
   // 治理栈可选化：identity 桩必须在服务 init 之前 provide——模式在 [Service.init]
-  // 装配期一次性探测（reflect 快照），后提供不切模式（母方案 §4.3）。
+  // 装配期一次性探测（reflect 快照），后提供不切模式。
   if (identityStub !== undefined) ctx.provide("workdshIdentity", identityStub);
   await ctx.plugin(OfficialWritingService);
   return ctx;

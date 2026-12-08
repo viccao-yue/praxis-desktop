@@ -1,5 +1,5 @@
 /**
- * OW-03 通用规则（issue-003）：移植 `gongwen-skill@2.15.0` rules/official/_common.yaml（MIT, (c) 2026 Jose AI）
+ * OW-03 通用规则：移植 `gongwen-skill@2.15.0` rules/official/_common.yaml（MIT, (c) 2026 Jose AI）
  * 中可在结构化文本块上表达的**语言规范化**规则，并为上游仅有 FIX 动作（无 CHK 断言）的文本清理补配断言。
  * 只移植声明式数据与提示文案；断言执行由 engine.ts 以纯 TS 实现，不复制上游 Python 代码。
  *
@@ -118,12 +118,12 @@ export const COMMON_RULES: readonly NormRule[] = [
   // | CHK-C006, C032~C033, C035, C037, C049 | 行距 33pt | 版式属性；33pt 与「22 行撑满版心」不自洽，OW-02 取 29pt 并校验，不采纳上游值 |
   // | CHK-C012~C013, C021~C022, C025, C027, C036, C038, C050 | 缩进/对齐/加粗类 | 对齐、缩进、加粗均为版式属性，由 office 契约 layout 与 OW-02 负责 |
   // | CHK-C016~C017, C026, C028, C039~C041, C043~C046 | 署名/日期/主送/抄送/导语/过渡/会议日期段的字体对齐加粗 | 同上（其中 CHK-C041 的文本层投影已并入 CHK-OW005） |
-  // | CHK-C023~C024, C029 | 页码字体/位置/字号 | 页码由 office 契约 pageNumber（OW-01）与 OW-02 参数拥有，块模型不可达 |
+  // | CHK-C023~C024, C029 | 页码字体/位置/字号 | 页码由 office 契约 pageNumber与 OW-02 参数拥有，块模型不可达 |
   // | CHK-C030 | 正文加粗范围 | 加粗为版式属性 |
   // | CHK-C042 | 导语段首句加粗 | 加粗为版式属性 |
   // | CHK-C047~C048 | 四级标题字体/字号 | 版式属性 |
   // | CHK-C051~C058 | 表格样式（表头/表体/单元格边距） | 块模型首版无表格块 |
-  // | CHK-TBX001 | 文本框内容非空（红头/发文字号） | docx 结构层检查，结构化块模型不可达；版头属后置范围（方案 §14.1） |
+  // | CHK-TBX001 | 文本框内容非空（红头/发文字号） | docx 结构层检查，结构化块模型不可达；版头属后置范围 |
   // | CHK-R002（request.yaml） | 一文一事 | 语义判断超出声明式断言能力，交由模型与人工审查 |
   // | title_spec / blank_line_rules / doc_title 等模板配置 | 标题字数上限、空行插入、字体字号配置 | 属模板配置与写作约束，非检查规则（标题生成由写作流程负责） |
   // | FIX 规则中 set_font/set_size/set_alignment/set_page_margins/set_page_number/set_table_style 等 | 版式修复 | 版式由 OW-02 参数表与 office 契约负责，不在语言层修 |

@@ -1,5 +1,5 @@
 /**
- * OW-05 领域错误（issue-005）：提纲/草稿/引用/报告与存储访问的统一错误模型。
+ * OW-05 领域错误：提纲/草稿/引用/报告与存储访问的统一错误模型。
  * 与 issue-004 的 `WritingSessionError`（会话专用）并存：本类覆盖 OW-05 起的
  * 对象与存储访问错误码，工具与页面统一按 `code` 分支处理，不解析文案。
  */
@@ -16,7 +16,7 @@ export type OfficialWritingErrorCode =
   | "ow/model-failed"
   | "ow/generation-empty"
   | "ow/generation-invalid"
-  // 改写/检查（2026-10-27）：输入正文与优化方向校验
+  // 改写/检查：输入正文与优化方向校验
   | "ow/content-empty"
   | "ow/content-invalid"
   | "ow/content-too-long"
@@ -24,7 +24,7 @@ export type OfficialWritingErrorCode =
   // 公文记录（2026-10-27 第四轮需求④）：改写/检查结果落库与回看
   | "ow/record-invalid"
   | "ow/record-not-found"
-  // 生成任务（2026-11-02 第十轮）：服务端任务不存在 / 已结束不可取消
+  // 生成任务：服务端任务不存在 / 已结束不可取消
   | "ow/task-not-found"
   | "ow/task-finished"
   // 知识库协作（OW-08：只走公开契约 KnowledgeService，不读知识库数据表）

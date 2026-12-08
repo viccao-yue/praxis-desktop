@@ -29,9 +29,10 @@
 
 ## Web 快速启动
 
-- 一键：根目录 `start-web.bat`（Windows）/ `start-web.sh`（macOS/Linux）。四档：无参起门并开浏览器、`check` 只查环境、`build` 先重建 bundle、`desktop` 走 `pnpm dev`。**脚本必须纯 ASCII**——非 UTF-8 控制台下 cmd 会错位重解析自己的批处理并死循环。`start-web.sh` 只写过、未在 macOS 实机验证。
+- 一键：根目录 `start-web.bat`（Windows）/ `start-web.sh`（macOS/Linux）。四档：无参起门并开浏览器、`check` 只查环境、`build` 先重建 bundle、`desktop` 走 `pnpm dev`（根目录 `start-desktop.bat` 是它的快捷方式）。**脚本必须纯 ASCII**——非 UTF-8 控制台下 cmd 会错位重解析自己的批处理并死循环。`start-web.sh` 只写过、未在 macOS 实机验证。
 - 手动等价：`pnpm install --frozen-lockfile` → `pnpm --filter workdsh-web run start --port 39077 --bind 127.0.0.1`（`pnpm web` 是别名）。给脚本传参**不要**加 `--`。
 - 门只认一个安装根：`apps/desktop/build/workdsh-runtime/profiles/kaiwu`。缺它时按 `pnpm run build:packages` → `node apps/desktop/scripts/pack-workdsh-profile.mjs packages` → `pnpm --filter dsh-plugin-desktop run prepare:workdsh-runtime` 生成一次，且 `pack` 的输出目录必须是全新的。
+- 改了 kaiwu 包之后更新安装根：`build:packages` → `pack-workdsh-profile.mjs packages <新目录>` → 把旧发布目录的 `enterprise-plugins/` 拷进新目录 → `WORKDSH_RELEASE_DIRECTORY=<新目录> pnpm --filter dsh-plugin-desktop run prepare:workdsh-runtime`。只有自有包变了、且依赖声明不变时原地替换（秒级，校验照跑）；官方版本、目录包或依赖声明变了自动全量重装（十几分钟）。`WORKDSH_PREPARE_FULL=1` 强制全量。门开着时安装根被占用，先停门。
 - 实例目录默认 `.praxis-web`（已 gitignore）：首次启动由进程播种 `owner` 并把一次性口令打到控制台、写进 `<instance>/bootstrap.txt`（没有 `/setup`，页面不发所有权）；用它登录后必须先设自己的密码。之后成员用「账号 + 口令」登录，新账号由 owner/admin 在 `/admin` 签发一次性口令。
 - 判断门活着：`GET http://127.0.0.1:39077/health` 返回 200 且带 `dshVersion` / `bundles`；`/admin/self` 的 200 与 403 是「我能否管理」的权威探针。
 - 前端快回路（改 `packages/bundle`、`packages/ui`、`packages/plugins/workbench` 的客户端代码）：`pnpm --filter workdsh-bundle build` → 重启门。成员 Host 冷启动要几十秒，热着时改完立刻可见；门重启会连带结束所有成员 Host。

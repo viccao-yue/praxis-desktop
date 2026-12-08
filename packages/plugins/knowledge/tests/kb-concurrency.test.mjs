@@ -4,7 +4,7 @@
 process.env.DSH_HOME = `${process.env.TEMP ?? process.env.TMPDIR ?? '/tmp'}/kb-test-${process.pid}`;
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -128,7 +128,7 @@ test('读路径会看到别的进程刚写的记录（不做整进程缓存）',
   }
 });
 
-test('锁不会永久卡死：残留的过期 lockfile 被夺锁，未过期的明确报错', async () => {
+test('锁不会永久卡死：残留的过期 lockfile 被夺锁', async () => {
   const root = mkdtempSync(join(tmpdir(), 'kb-lock-'));
   try {
     const store = openKnowledgeStore(root, () => {});
@@ -138,8 +138,6 @@ test('锁不会永久卡死：残留的过期 lockfile 被夺锁，未过期的�
     // 1) 一个「已经死了的持有者」留下的锁：时间戳设为很早以前，写操作必须能夺锁成功。
     writeFileSync(lockPath, '999999 1\n', 'utf8');
     const longAgo = new Date(Date.now() - 60_000);
-    // utimesSync 需要 import；用 fs 的 utimes 同步版本保持依赖最小。
-    const { utimesSync } = await import('node:fs');
     utimesSync(lockPath, longAgo, longAgo);
     await store.documents.put('doc-stale-lock', {
       id: 'doc-stale-lock', kbId: 'kb-shared', assetId: 'standalone:doc-stale-lock', revisionId: 'r1',
@@ -149,6 +147,30 @@ test('锁不会永久卡死：残留的过期 lockfile 被夺锁，未过期的�
     });
     assert.equal(store.documents.get('doc-stale-lock')?.name, 'stale.md', '过期锁被夺走，写入成功');
     assert.equal(readdirSync(join(root, 'locks')).includes('documents.lock'), false, '写完后锁已释放');
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 50 });
+  }
+});
+
+test('同一进程内并发写排队：整表写不互相覆盖，也不删别人的锁', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-inproc-'));
+  try {
+    const store = openKnowledgeStore(root, () => {});
+    const at = new Date().toISOString();
+    await Promise.all(Array.from({ length: 20 }, (_, index) => store.selections.put(`s-${index}`, {
+      sessionId: `s-${index}`, kbIds: ['kb'], organizationId: 'org', principalId: 'alice', selectedAt: at,
+    })));
+    assert.equal(store.selections.size, 20, '20 个并发整表写全部落盘');
+
+    // 别人的新锁：等待者不得把它当成自己的删掉。
+    const lockPath = join(root, 'locks', 'selections.lock');
+    writeFileSync(lockPath, 'someone-else', 'utf8');
+    const pending = store.selections.delete('s-0');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(readFileSync(lockPath, 'utf8'), 'someone-else', '等待期间锁仍归原持有者');
+    rmSync(lockPath);
+    assert.equal(await pending, true);
+    assert.equal(readdirSync(join(root, 'locks')).length, 0, '释放后不留锁与墓碑');
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 30, retryDelay: 50 });
   }

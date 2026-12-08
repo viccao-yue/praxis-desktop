@@ -1,30 +1,30 @@
 /**
- * Knowledge-base model tools (D17 / P1-13, KB-06; plan §9).
+ * Knowledge-base model tools.
  *
  * Six model-facing tools — `kb_create` / `kb_upload` / `kb_status` /
  * `kb_retry` / `kb_search` / `kb_ask` — over the single `KnowledgeService`
  * (never a second state source). Registration goes through `defineTool` so each
  * tool is picked up by the official prompt assembly automatically; the plugin
- * never injects a `systemPrompt` section for them (issue-007 AC1). The
+ * never injects a `systemPrompt` section for them. The
  * `listBases`/`getBase`/`getRule`/`listDocuments`/`listSessions`/`previewDocument`
- * service reads stay page-Remote-only (plan §9) — the Harness-side model gets
+ * service reads stay page-Remote-only — the Harness-side model gets
  * its kbId from `kb_create`'s receipt or the page context.
  *
- * Tool-layer input mapping (plan §9): tools never receive raw bytes. The
+ * Tool-layer input mapping: tools never receive raw bytes. The
  * `kb_upload` schema accepts `{ kb_id, ref: { asset_id? | host_path? },
  * name, metadata? }` — `ref.asset_id` becomes a `KbUploadInput.attach`
  * registration (no byte copy), `ref.host_path` is resolved to bytes through the
  * official `ctx.fs` before constructing `KbUploadInput`. The schema has NO
- * `parent_id`: the KB→library folder mapping is server-held (plan §7.1).
+ * `parent_id`: the KB→library folder mapping is server-held.
  * `kb_ask` has NO `session_id` parameter — the server merges asks from the
  * same Harness session via `ActorContext.sessionId` (contract §ask).
  *
  * Caller identity follows the OCR tools pattern: resolve the ActorContext from
  * the calling Session via `ctx.workdshIdentity.resolve({ sessionId })`. The
  * access plugin's `ToolAccessBridge` centrally binds/authorizes the actor on
- * `tools/pre-execute`; this module only declares `inject` (issue-007 AC5).
+ * `tools/pre-execute`; this module only declares `inject`.
  *
- * Every tool declares the three-layer result split (issue-007 AC4): the
+ * Every tool declares the three-layer result split: the
  * canonical JSON (`output.schema`), the domain receipt text (`output.render`)
  * and a replayable UI presentation (`output.presentationMeta` + `presentResult`).
  * Oversized search/ask results truncate to a summary plus chunk reference
@@ -54,7 +54,7 @@ import {
   DEFAULT_SEPARATORS,
 } from '../services/rule.js';
 
-/** Re-exported for existing importers (tests / MCP endpoint); the single source is domain/values. */
+/** Re-exported for tests; the single source is domain/values. */
 export { KB_UPLOAD_READ_CEILING };
 
 /** Every model-facing tool this module owns; exported so tests can assert the exact set. */
@@ -105,9 +105,9 @@ const EXCERPT_OVERFULL_NOTE = '引用过多已截断：以下仅保留每条引�
  */
 export interface PresentCitation {
   /**
-   * 引用编号（v14）：会话轮次内全局编号——同一轮多次检索/问答连续编号，同一
+   * 引用编号：会话轮次内全局编号——同一轮多次检索/问答连续编号，同一
    * chunk 复用同号；正文 [n]、render 回执与 `presentationMeta.sources[].index`
-   * 三方同源。`numbering` 未注入时退回 per-call 序号（MCP/服务层直调语义）。
+   * 三方同源。`numbering` 未注入时退回 per-call 序号（服务层直调语义）。
    */
   readonly index: number;
   readonly document_id: string;
@@ -120,7 +120,7 @@ export interface PresentCitation {
 
 /**
  * `numbering`：第 ordinal 条（1 起）引用应使用的编号，由轮次级注册表分配
- * （v14）；省略时保持 per-call 1..n。
+ *；省略时保持 per-call 1..n。
  */
 export function presentCitations(
   citations: readonly KbCitation[],
@@ -148,7 +148,7 @@ function citationValue(citation: KbCitation, excerptLimit: number, index: number
   };
 }
 
-/** The `kb_create`/`kb_upload`-adjacent base receipt. Shared with the external MCP endpoint for identical semantics. */
+/** The `kb_create`/`kb_upload`-adjacent base receipt. */
 export function baseValue(base: { id: string; title: string; status: string; ingestRuleId: string; createdAt: string }) {
   return {
     kb_id: base.id,
@@ -268,7 +268,7 @@ const presentDocumentList = (args: unknown, value: unknown): ToolResultView => (
 /**
  * UI 来源显示框的投影：编号、文档名、位置、chunk 定位与片段。
  *
- * `index` 直接透传 citation 的轮次全局编号（v14）：客户端不再重排，正文 [n]
+ * `index` 直接透传 citation 的轮次全局编号：客户端不再重排，正文 [n]
  * 与来源框【n】由同一编号保证一致；`presentationMeta.numbering === 'turn'`
  * 标记新语义，无标记的历史 meta 由客户端走原重排路径。
  *
@@ -279,7 +279,7 @@ const presentDocumentList = (args: unknown, value: unknown): ToolResultView => (
 function citationSources(citations: readonly PresentCitation[], kbId: string) {
   return citations.map((citation) => ({
     index: citation.index,
-    // 原件直连（M2 优化三）：页面拿这两个 id 能直接调 documents.download。
+    // 原件直连：页面拿这两个 id 能直接调 documents.download。
     kb_id: kbId,
     document_id: citation.document_id,
     document_name: citation.document_name,
@@ -328,7 +328,7 @@ export function registerKbTools(ctx: Context): void {
     if (ctx.tools.get(toolName)) throw new Error(`KB tool name already registered: ${toolName}`);
   }
 
-  // 轮次级引用编号（v14）：官方 `agent/inbox/claimed`（agent-loop 每轮领取用户
+  // 轮次级引用编号：官方 `agent/inbox/claimed`（agent-loop 每轮领取用户
   // 消息时派发，载荷含 turn）触发重置；disposer 由本 effect 拥有。事件未达时
   // 注册表惰性建状态，退化为会话内单调编号（正文与来源框仍一致）。
   const citationRegistry = new CitationRegistry();
@@ -388,7 +388,7 @@ export function registerKbTools(ctx: Context): void {
 
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'kb_upload',
-    description: '把一个文件纳入知识库并返回文档回执。不接收原始字节：ref.asset_id 引用资料库已有资产（登记式入库，不复制正文，推荐）；ref.host_path 引用工作站可读的逐字文件路径（对话文件 / Agent 产物）。两者必须且只能提供其一。metadata 提供该库规则要求的必填元数据键值。同一 operation_id 重复提交幂等返回原文档。入库是异步的：返回 pending 后用 kb_status 轮询，失败可用 kb_retry。格式/大小/命名/元数据不符会立刻被拒绝（KB_FORMAT_REJECTED / KB_TOO_LARGE / KB_NAME_INVALID / KB_METADATA_MISSING）。',
+    description: '把一个文件纳入知识库并返回文档回执。不接收原始字节：ref.asset_id 引用资料库已有资产（登记式入库，原件复制进共享知识库，推荐）；ref.host_path 引用工作站可读的逐字文件路径（对话文件 / Agent 产物）。两者必须且只能提供其一。metadata 提供该库规则要求的必填元数据键值。同一 operation_id 重复提交幂等返回原文档。入库是异步的：返回 pending 后用 kb_status 轮询，失败可用 kb_retry。格式/大小/命名/元数据不符会立刻被拒绝（KB_FORMAT_REJECTED / KB_TOO_LARGE / KB_NAME_INVALID / KB_METADATA_MISSING）。',
     parameters: {
       kb_id: KB_ID_PARAM,
       name: { type: 'string', required: true, description: '文档显示名，需符合该库命名规则。' },
@@ -423,7 +423,7 @@ export function registerKbTools(ctx: Context): void {
           }
         }
         // Attach mode: a registration-only ingest of the library asset — the
-        // service never copies the bytes (plan §9 "登记式入库").
+        // service never copies the bytes.
         const document = await ctx.workdshKnowledge.upload(current, args.kb_id, {
           name: args.name,
           bytes: new Uint8Array(),
@@ -602,7 +602,7 @@ export function registerKbTools(ctx: Context): void {
         ...(args.top_k === undefined ? {} : { topK: args.top_k }),
         ...(args.metadata === undefined || typeof args.metadata !== 'object' || args.metadata === null || Object.keys(args.metadata as Record<string, unknown>).length === 0 ? {} : { metadata: args.metadata as Record<string, string> }),
       }, exec.signal);
-      // 轮次全局编号（v14）：同一轮内与 kb_ask 连续、同一 chunk 复用同号；无
+      // 轮次全局编号：同一轮内与 kb_ask 连续、同一 chunk 复用同号；无
       // 会话键（不应发生于 Harness 会话）时退回 per-call 序号。
       const sessionId = sessionKeyOf(exec);
       const numbering = sessionId === undefined
@@ -681,7 +681,7 @@ export function registerKbTools(ctx: Context): void {
     presentResult: presentCitationsResult('KB 问答', '问答', 'KB 问答失败。'),
     async execute(args, exec) {
       const current = await actor(ctx, exec);
-      // 轮次全局编号（v14）：编号随 citations 在 assembleAnswer 内分配（context
+      // 轮次全局编号：编号随 citations 在 assembleAnswer 内分配（context
       // 与 sources 同号），ask 返回后按同 chunkKey 再取一次（幂等）写入投影。
       const sessionId = sessionKeyOf(exec);
       const numbering = sessionId === undefined

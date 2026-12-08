@@ -32,7 +32,7 @@ export interface OfficialWritingSlotHost {
   };
 }
 
-/** Components + the `main` panel's injected face, supplied by the client wiring (OW-10). */
+/** Components + the `main` panel's injected face, supplied by the client wiring. */
 export interface OfficialWritingSlotParts {
   panel: unknown;
   navigation: unknown;

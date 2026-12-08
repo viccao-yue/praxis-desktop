@@ -1,5 +1,5 @@
 /**
- * 页面桥接层（OW-10）：浏览器侧对 `/api/workdsh-official-writing` 的唯一通道。
+ * 页面桥接层：浏览器侧对 `/api/workdsh-official-writing` 的唯一通道。
  *
  * - 与工具层对应同一 Host 业务服务（OfficialWritingService），无第二套状态真源；
  * - wire 协议与 knowledge/ocr 一致：请求 `{ endpoint, payload }`，回包 `{ ok, value }` 或
@@ -31,7 +31,7 @@ export interface OutlineGuideView {
 }
 
 /** 材料引用框的知识库条目（`materials.bases`；仅可见 active 库）。 */
-/** 跨库检索回执（M2 优化二）：合并后的候选 + 失败库清单。 */
+/** 跨库检索回执：合并后的候选 + 失败库清单。 */
 export interface MaterialSearchView {
   readonly citations: readonly (KbCitation & { readonly kbId?: string; readonly kbTitle?: string })[];
   readonly failures: readonly {
@@ -60,7 +60,7 @@ export interface CreateWritingSessionInputView {
   readonly subject: string;
 }
 
-/** 改写/检查输入（2026-10-27）：粘贴正文或上传 docx（fileName + fileBase64），二选一。 */
+/** 改写/检查输入：粘贴正文或上传 docx（fileName + fileBase64），二选一。 */
 export interface DocSourceInputView {
   readonly text?: string;
   readonly fileName?: string;
@@ -202,19 +202,19 @@ export interface OfficialWritingClient {
   ): Promise<Draft>;
   draftsUpdate(draftId: string, expectedRevision: number, content: string): Promise<Draft>;
   draftsOptimize(draftId: string, expectedRevision: number, direction: string, signal?: AbortSignal, thinking?: boolean): Promise<Draft>;
-  /** 页面导出草稿正文为 docx（OW-11）：不做规范闸门，字节以 base64 回传。 */
+  /** 页面导出草稿正文为 docx：不做规范闸门，字节以 base64 回传。 */
   draftsExport(draftId: string): Promise<WritingDocumentExportView>;
   /**
-   * 跨库合并检索（M2 优化二）。
+   * 跨库合并检索。
    *
    * 发送选中的全部 kbIds，Host 并发检索后按 citationKey 去重、按 score 降序合并；
    * 失败的库以 `failures` 带回（不阻断其余库的结果）。
    */
   citationsSearch(kbIds: readonly string[], query: string, topK?: number): Promise<MaterialSearchView>;
   materialsBases(): Promise<readonly MaterialBaseView[]>;
-  /** 材料引用来源可用性（2026-11-11）：知识库/资料库插件在场检测。 */
+  /** 材料引用来源可用性：知识库/资料库插件在场检测。 */
   materialsAvailability(): Promise<MaterialsAvailabilityView>;
-  /** 资料库材料检索（2026-11-02）：候选与知识库同为 `KbCitation` 形态，共用选定与绑定链路。 */
+  /** 资料库材料检索：候选与知识库同为 `KbCitation` 形态，共用选定与绑定链路。 */
   materialsLibrarySearch(query: string): Promise<readonly KbCitation[]>;
   rewritesRun(
     input: DocSourceInputView & { readonly direction: string; readonly recordId?: string; readonly thinking?: boolean },
@@ -227,13 +227,13 @@ export interface OfficialWritingClient {
   recordsList(): Promise<readonly WritingRecordSummaryView[]>;
   recordsGet(recordId: string): Promise<WritingRecordView>;
   recordsDelete(recordId: string): Promise<void>;
-  /** 页面导出改写结果 / 检查报告为 docx（OW-11）：检查导出的是报告而非原文。 */
+  /** 页面导出改写结果 / 检查报告为 docx：检查导出的是报告而非原文。 */
   recordsExport(recordId: string): Promise<WritingDocumentExportView>;
-  /** 读页面输入快照（2026-11-02 第九轮）：`sessionId` 缺省读空白页快照；未保存过返回 null。 */
+  /** 读页面输入快照：`sessionId` 缺省读空白页快照；未保存过返回 null。 */
   inputsGet(sessionId?: string): Promise<SessionInputSnapshotView | null>;
   /** 覆盖式保存页面输入快照（自动保存用；同一会话/空白页只有一份最新编辑态）。 */
   inputsSave(sessionId: string | undefined, snapshot: SessionInputSnapshotViewInput): Promise<SessionInputSnapshotView>;
-  /** 启动后台生成任务（2026-11-02 第十轮）：立即返回 running 投影，页面轮询读状态。 */
+  /** 启动后台生成任务：立即返回 running 投影，页面轮询读状态。 */
   tasksStart(input: GenerationTaskStartView): Promise<GenerationTaskView>;
   tasksGet(taskId: string): Promise<GenerationTaskView>;
   /** 当前主体可见任务（新→旧）：页面重进时据此恢复进行中/失败任务。 */
@@ -272,7 +272,7 @@ export interface SessionInputSnapshotView extends SessionInputSnapshotViewInput 
 }
 
 /**
- * 生成任务投影（2026-11-02 第十轮）：服务的任务状态 + 输入快照 + 结果回执。
+ * 生成任务投影：服务的任务状态 + 输入快照 + 结果回执。
  * 结果正文不在此处——成功后用 `resultDraftId`/`resultRecordId` 取既有对象。
  */
 export interface GenerationTaskView {
@@ -345,7 +345,7 @@ export interface WritingDocumentExportView {
   readonly blocks: number;
 }
 
-/** 创建页面客户端（OW-10）。`signal` 归 Client 侧 AbortController 生命周期（`ctx.effect` 拥有）。 */
+/** 创建页面客户端。`signal` 归 Client 侧 AbortController 生命周期（`ctx.effect` 拥有）。 */
 export function createOfficialWritingClient(_ctx: Context, signal?: AbortSignal): OfficialWritingClient {
   const call = (endpoint: string, payload: Record<string, unknown>, timeoutMs?: number, callSignal?: AbortSignal) =>
     callOfficialWriting(signal, endpoint, payload, timeoutMs, callSignal);

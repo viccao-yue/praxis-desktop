@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-// 共享转换包冒烟测试：断言与 library 既有转换用例同源，保证「同一实现」承诺
-// （library 的 src/services/converters.ts 只是本包的 re-export）。
+// 共享转换包冒烟测试：library 与 knowledge 都直接用本包，转换实现只有一份。
 import { convertToMarkdown } from '../dist/index.js';
 
 test('convertToMarkdown passes markdown through and rejects unknown kinds', async () => {

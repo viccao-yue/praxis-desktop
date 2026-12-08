@@ -1,7 +1,5 @@
 /**
- * OW-02 参数映射（issue-002）：把 GB/T 9704 参数产出为 office 契约的 `OfficeDocumentLayout`
- * （OW-01 已落地的契约，`packages/contracts/src/office.ts`），字段与方案 §4.2 一一对应。
- * 本插件只产参数，docx 生成仍由 office 插件唯一拥有。
+ * 把 GB/T 9704 参数映射为 office 契约的 `OfficeDocumentLayout`，供 `src/export/docx.ts` 生成 docx。
  */
 import type { OfficeDocumentLayout } from "workdsh-contracts/office";
 import type { Gb9704Params } from "./gb9704.js";

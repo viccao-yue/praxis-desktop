@@ -23,7 +23,7 @@ export const KB_SETTINGS_LABEL = '知识库';
 export const KB_SOURCES_TAIL_ID = 'workdsh-knowledge-sources';
 
 /**
- * 流程图卡片的 list-entry id（M2 优化四）。
+ * 流程图卡片的 list-entry id。
  *
  * 与来源框同一个官方 `conversation.chat.turnTail` 槽位，靠不同 id 并存——顺序由
  * 注册顺序决定：先来源、后流程图。没有 mermaid 代码块时组件返回 null。
@@ -61,7 +61,7 @@ export interface KnowledgeSlotParts {
   turnSources?: unknown;
   /** 来源框的 inject 面（M2：需要 management 才能下载原件）。 */
   turnSourcesInject?: () => Record<string, unknown>;
-  /** 流程图卡片（M2 优化四）；缺省则不注册该 list entry。 */
+  /** 流程图卡片；缺省则不注册该 list entry。 */
   mermaidTail?: unknown;
 }
 
@@ -69,7 +69,7 @@ export interface KnowledgeSlotParts {
  * Register the knowledge `main` panel, its paired `sidebar.panellist` entry,
  * the `settings.section` entry and the answer-tail source box. Each
  * registration is owned by `ctx.effect`, so unloading the plugin fully revokes
- * all of them (issue-007 AC9).
+ * all of them.
  */
 export function registerKnowledgeSlots(ctx: KnowledgeSlotHost, parts: KnowledgeSlotParts): void {
   ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register(

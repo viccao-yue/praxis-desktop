@@ -1,4 +1,4 @@
-// OW-04 写作会话业务服务单测（issue-004）：createWritingSession 的登记键/别名解析、
+// OW-04 写作会话业务服务单测：createWritingSession 的登记键/别名解析、
 // 主题拒绝（空/超长）、所有权校验、会话构造；sessionLayoutCheck 证明版式参数唯一来自
 // src/layout/gb9704.ts。esbuild 打包后以 node:test 运行。
 import { test } from "node:test";

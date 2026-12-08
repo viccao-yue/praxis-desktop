@@ -3,7 +3,7 @@
 // per-pid DSH_HOME is both isolated and realistic (it is the Desktop single-user layout).
 process.env.DSH_HOME = `${process.env.TEMP ?? process.env.TMPDIR ?? '/tmp'}/kb-test-${process.pid}`;
 /**
- * KB-06 model-tool tests (issue-007). The six `kb_*` tools must reach prompt
+ * KB-06 model-tool tests. The six `kb_*` tools must reach prompt
  * assembly purely by registering with the official `ctx.tools` registry (never
  * an injected systemPrompt section), map tool-layer inputs onto the single
  * `KnowledgeService` (no raw bytes: ref.asset_id → attach, ref.host_path →
@@ -85,7 +85,7 @@ const identity = {
     return actor(owner[0], owner[1], input?.sessionId);
   },
   profile() { throw new Error('not used by tool tests'); },
-  // KB-07 MCP registration probes this capability at boot (ADR-0034); never
+  // KB-07 MCP registration probes this capability at boot; never
   // invoked by these tool tests.
   async authenticate() { throw new Error('not used by tool tests'); },
   membership(organizationId, principalId) { return membershipDirectory.get(`${organizationId}:${principalId}`); },
@@ -155,9 +155,6 @@ async function bootWithTools(root) {
     await ctx.plugin(Tools);
     ctx.provide('connection', { fetch: { register: () => () => {} } });
     ctx.provide('credentials', { resolve: async () => undefined });
-    // KB-07 MCP scope carrier: the external `/knowledge/mcp` endpoint registers
-    // on the official webServer seam; tool-level tests never invoke it.
-    ctx.provide('webServer', { register: () => () => {} });
     await ctx.plugin(Storage);
     await ctx.plugin(JsonStorage, { root: join(root, 'storage') });
     await ctx.plugin(StorageDomain, { backend: 'json' });
@@ -239,7 +236,7 @@ test('kb tools register six names via the composition, auto-join prompt assembly
     h = await bootWithTools(root);
     const { ctx } = h;
 
-    // AC1: exactly the six model-facing tools exist, and they reached prompt
+    // exactly the six model-facing tools exist, and they reached prompt
     // assembly by registering with `ctx.tools` — never via an explicit section.
     for (const toolName of TOOL_NAMES) assert.ok(ctx.tools.get(toolName), `${toolName} must be registered`);
     assert.equal(h.sections.size, 0, 'the plugin must not inject a systemPrompt section for its tools');
@@ -358,7 +355,7 @@ test('kb tools register six names via the composition, auto-join prompt assembly
       askIndices,
       'source indices share the citation index one-to-one',
     );
-    // 来源显示框（alpha.10）：片段随 meta 持久化，客户端才能默认显示三行并可展开。
+    // 来源显示框：片段随 meta 持久化，客户端才能默认显示三行并可展开。
     assert.deepEqual(
       askMeta.sources.map((source) => source.excerpt),
       ask1.citations.map((citation) => citation.excerpt),
@@ -379,13 +376,13 @@ test('kb tools register six names via the composition, auto-join prompt assembly
     assert.notEqual(askC.session_id, ask1.session_id, 'a different Harness session gets its own KB session');
     await assert.rejects(ctx.tools.get('kb_ask').execute({ kb_id: kbId, text: '苹果' }, exec('session-b')), withCode('KB_UNAUTHORIZED'));
 
-    // Session isolation (AC7): listSessions filters by principal, and an
+    // Session isolation: listSessions filters by principal, and an
     // explicit session pointer that is not the caller's fails loud.
     const sessionsA = await ctx.workdshKnowledge.listSessions(actor('owner-a'), kbId);
     assert.equal(sessionsA.length, 2, 'owner-a sees exactly the two auto sessions');
     assert.ok(sessionsA.every((session) => session.principalId === 'owner-a'));
     assert.ok(sessionsA.every((session) => typeof session.id === 'string' && !('messages' in session)), 'sessions carry no message bodies');
-    // 共享实例（B2-001）：成员能猎取这个库，但列出来的**会话**仍然只有自己的（会话归属不共享）。
+    // 共享实例：成员能猎取这个库，但列出来的**会话**仍然只有自己的（会话归属不共享）。
     assert.deepEqual(await ctx.workdshKnowledge.listSessions(actor('member-a'), kbId), []);
     // 跨组织仍是响铃式拒绝。
     await assert.rejects(ctx.workdshKnowledge.listSessions(actor('owner-b', 'organization-b'), kbId), withCode('KB_UNAUTHORIZED'));

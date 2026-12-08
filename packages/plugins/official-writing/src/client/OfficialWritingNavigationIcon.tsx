@@ -1,5 +1,5 @@
 /**
- * 公文写作导航图标（OW-10）：`sidebar.panellist` Slot 的 icon 呈现。
+ * 公文写作导航图标：`sidebar.panellist` Slot 的 icon 呈现。
  *
  * 内联 SVG（24 视框、1.7 描边），随导航主题 `currentColor`；不引入 workdsh-ui 运行时依赖。
  * 语义：公文纸张 + 标题/正文行。

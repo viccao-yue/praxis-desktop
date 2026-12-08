@@ -1,7 +1,7 @@
 import { controlsCss, modalCss } from 'workdsh-ui';
 
 /**
- * Knowledge panel styles (KB-06). Token-driven, following the shared UI-DESIGN
+ * Knowledge panel styles. Token-driven, following the shared UI-DESIGN
  * convention: every colour is a `--dsw-alias-*` semantic token so the panel
  * inherits light/dark and never ships a second visual language (the OCR panel
  * is the structural precedent; class prefix differs so the two never collide).
@@ -22,7 +22,7 @@ ${controlsCss}
 .wd-kb-item:hover,.wd-kb-item.selected{background:var(--dsw-alias-interactive-bg-hover)}
 .wd-kb-item strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wd-kb-item small{color:var(--dsw-alias-label-tertiary)}
-/* 已归档分组（v9）：归档库从正常列表收进独立目录，行内提供「恢复」 */
+/* 已归档分组：归档库从正常列表收进独立目录，行内提供「恢复」 */
 .wd-kb-group{display:grid;gap:4px;margin-top:10px;border-top:1px solid var(--dsw-alias-border-l2);padding-top:8px}
 .wd-kb-group>summary{display:flex;align-items:center;gap:8px;padding:6px 12px;cursor:pointer;list-style:none;font-size:12px;color:var(--dsw-alias-label-tertiary)}
 .wd-kb-group>summary::-webkit-details-marker{display:none}
@@ -49,7 +49,7 @@ ${controlsCss}
 .wd-kb-tabs button.active{background:var(--dsw-alias-interactive-bg-selected);border-color:var(--dsw-alias-border-l1)}
 .wd-kb-head{display:flex;align-items:center;gap:12px;margin-bottom:18px}
 .wd-kb-head span{margin-right:auto;color:var(--dsw-alias-label-tertiary)}
-/* 库描述（v11）：内容头下方的库元数据，弱化展示，不参与检索 */
+/* 库描述：内容头下方的库元数据，弱化展示，不参与检索 */
 .wd-kb-desc{margin:-10px 0 18px;padding:10px 14px;border-left:2px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);font-size:13px;white-space:pre-wrap;word-break:break-word;max-width:860px}
 .wd-kb-actions{display:flex;gap:8px;margin-bottom:18px;flex-wrap:wrap}
 .wd-kb-actions button{cursor:pointer;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);border-radius:7px;padding:7px 13px;color:inherit}
@@ -69,7 +69,7 @@ ${controlsCss}
 .wd-kb-answer{border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-1);padding:18px;white-space:pre-wrap;word-break:break-word;margin-bottom:14px}
 .wd-kb-state{max-width:640px;margin:40px auto;padding:32px;border:1px dashed var(--dsw-alias-border-l2);border-radius:12px;text-align:center;color:var(--dsw-alias-label-tertiary)}
 .wd-kb-error{padding:11px 16px;border-radius:8px;background:#452424;color:#ffb0b0;margin-bottom:16px}
-/* 可关闭提示条（2026-11-18 用户指令）：提示文字与 × 同行，长文案自动换行 */
+/* 可关闭提示条：提示文字与 × 同行，长文案自动换行 */
 .wd-kb-notice{display:flex;align-items:flex-start;gap:10px;margin-bottom:16px}
 .wd-kb-notice-text{flex:1 1 auto;min-width:0;white-space:pre-wrap;word-break:break-word}
 .wd-kb-notice-close{flex:none;cursor:pointer;border:0;background:none;padding:0 2px;font:inherit;font-size:15px;line-height:1.2;color:inherit;opacity:.75}
@@ -92,28 +92,8 @@ ${controlsCss}
 .wd-kb-ok{color:#4bbf82;font-size:12px}
 .wd-kb-muted{color:var(--dsw-alias-label-tertiary);font-size:12px}
 .wd-kb-hint{display:grid;gap:4px;padding:10px 12px;border:1px dashed var(--dsw-alias-border-l2);border-radius:8px;color:var(--dsw-alias-label-tertiary);font-size:12px;margin-bottom:12px}
-/* 单人模式 MCP 接入信息（2026-11-05 用户指令）：端点/鉴权/工具/指纹键值行 + 主按钮样式 */
-.wd-kb-mcp-info{display:grid;gap:8px;margin:0}
-.wd-kb-mcp-row{display:grid;grid-template-columns:72px 1fr;gap:8px;align-items:start}
-.wd-kb-mcp-row dt{font-size:12px;color:var(--dsw-alias-label-secondary);padding-top:2px}
-.wd-kb-mcp-row dd{margin:0;font-size:12px;color:var(--dsw-alias-label-primary);min-width:0}
-.wd-kb-mcp-row code{background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l2);border-radius:5px;padding:1px 6px;font-size:11px}
-.wd-kb-mcp-endpoint{word-break:break-all;display:inline-block;max-width:100%}
-/* 可复制行（alpha.18 用户指令）：值 + 复制小按钮同行 */
-.wd-kb-mcp-copyable{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
-.wd-kb-mcp-copy{flex:none;cursor:pointer;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);border-radius:6px;padding:3px 10px;color:inherit;font:inherit;font-size:12px}
-.wd-kb-mcp-copy:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
-.wd-kb-mcp-copy:disabled{opacity:.5;cursor:default}
-.wd-kb-mcp-tools{display:flex;flex-wrap:wrap;gap:6px}
-.wd-kb-mcp-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.wd-kb-mcp-rotate{justify-self:start;cursor:pointer;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);border-radius:7px;padding:7px 16px;color:inherit;font:inherit;font-size:13px}
-.wd-kb-mcp-rotate:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
-.wd-kb-mcp-rotate:disabled{opacity:.6;cursor:default}
-.wd-kb-mcp-revoke{cursor:pointer;border:1px solid var(--dsw-alias-border-l2);background:transparent;border-radius:7px;padding:7px 16px;color:inherit;font:inherit;font-size:13px}
-.wd-kb-mcp-revoke:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
-.wd-kb-mcp-revoke:disabled{opacity:.6;cursor:default}
 .wd-kb-form{display:flex;gap:8px;margin-bottom:16px;max-width:640px}
-/* 必填元数据输入与元数据过滤行（alpha.36-39）：按钮行下方的弱化辅助行，
+/* 必填元数据输入与元数据过滤行：按钮行下方的弱化辅助行，
    控件与 .wd-kb-field 同一令牌语言（边框/圆角/背景/字号），不再内联样式突兀呈现；
    不换行（2026-11-11 用户指令）：过滤时「填写元数据/清除过滤」与控件保持同一水平线 */
 .wd-kb-meta{display:flex;align-items:center;flex-wrap:nowrap;gap:8px;margin:-6px 0 16px}
@@ -130,7 +110,7 @@ ${controlsCss}
 .wd-kb-meta-modal .wd-kb-field span{display:flex;align-items:center;gap:8px}
 .wd-kb-meta-badge{font-style:normal;font-size:11px;border-radius:9px;padding:0 7px;line-height:17px;color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-3);border:1px solid var(--dsw-alias-border-l2)}
 .wd-kb-meta-badge.required{color:var(--dsw-alias-status-danger-label,#b3261e);border-color:currentColor}
-/* 文档行元数据 chip：与 wd-kb-status / wd-kb-grants-badge 徽标同语言 */
+/* 文档行元数据 chip：与 wd-kb-status 徽标同语言 */
 .wd-kb-meta-tag{flex:none;font-style:normal;font-size:11px;color:var(--dsw-alias-label-secondary);border:1px solid var(--dsw-alias-border-l2);border-radius:10px;padding:1px 8px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 侧栏建库/设置/删除按钮行（v11 三按钮）：与列表左右内边距对齐，建库按钮略宽 */
 .wd-kb-sidebar>.wd-kb-form{padding:0 10px;margin-bottom:8px;max-width:none}
@@ -140,7 +120,7 @@ ${controlsCss}
 .wd-kb-form button{cursor:pointer;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);border-radius:7px;padding:7px 13px;color:inherit;white-space:nowrap}
 .wd-kb-form button:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .wd-kb-form button:disabled{opacity:.6;cursor:default}
-/* 批量上传进度（v12）：条 + 计数文案，沿用表单宽度与令牌色；不再伪造字节级进度 */
+/* 批量上传进度：条 + 计数文案，沿用表单宽度与令牌色；不再伪造字节级进度 */
 .wd-kb-progress{display:grid;gap:6px;max-width:640px;margin-bottom:12px}
 .wd-kb-progress-bar{height:6px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);overflow:hidden}
 .wd-kb-progress-bar>i{display:block;height:100%;border-radius:999px;background:var(--dsw-alias-label-primary);transition:width .2s ease}
@@ -171,7 +151,7 @@ ${controlsCss}
 .wd-kb-modal-row button:disabled{opacity:.5;cursor:not-allowed}
 .wd-kb-modal-row input{flex:1;min-width:0;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);padding:8px 10px;font:inherit}
 .wd-kb-modal-row input:disabled{opacity:.6}
-/* 登记选择器（v10）：保留资料库目录层级 + 文件复选 + 批量登记。
+/* 登记选择器：保留资料库目录层级 + 文件复选 + 批量登记。
    文件夹行用 disclosure + 级联复选；文件行是 label，整行可点选。 */
 .wd-kb-picker{width:min(640px,calc(100vw - 32px));max-height:min(680px,calc(100vh - 48px))}
 .wd-kb-picker-bar{display:flex;align-items:center;gap:12px;padding:8px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-2)}
@@ -192,14 +172,6 @@ ${controlsCss}
 .wd-kb-restore.wd-kb-danger:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2)}
 .wd-kb-danger:hover:not(:disabled){background:#452424}
 .wd-kb-danger:disabled{cursor:not-allowed}
-/* 成员授权面板（IA-09）：成员行 + 权限勾选，沿用列表行的令牌与圆角语言 */
-.wd-kb-grants{display:grid;gap:8px;max-width:860px}
-.wd-kb-grants-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-1);padding:8px 12px}
-.wd-kb-grants-name{margin-right:auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wd-kb-grants-name small{display:block;color:var(--dsw-alias-label-tertiary)}
-.wd-kb-grants-row label{display:flex;align-items:center;gap:5px;font-size:13px;white-space:nowrap;color:var(--dsw-alias-label-primary)}
-.wd-kb-grants-row input:disabled{cursor:not-allowed}
-.wd-kb-grants-badge{flex:none;font-style:normal;font-size:12px;color:var(--dsw-alias-label-secondary);border:1px solid var(--dsw-alias-border-l2);border-radius:10px;padding:1px 8px}
-.wd-kb-grants-note{color:var(--dsw-alias-label-tertiary);font-size:12px}
+/* 成员授权面板：成员行 + 权限勾选，沿用列表行的令牌与圆角语言 */
 @media(max-width:760px){.wd-kb{grid-template-columns:1fr}.wd-kb-sidebar{display:none}.wd-kb-nav-toggle{display:block}}
 `;

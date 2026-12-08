@@ -1,5 +1,5 @@
 /**
- * OW-03 通知（notice）专属规则（issue-003）。
+ * OW-03 通知（notice）专属规则。
  * 移植自 `gongwen-skill@2.15.0` rules/official/notice.yaml（MIT, (c) 2026 Jose AI）：
  * 3 条 check_rules 全量移植，ID/严重级/提示文案保持一致；断言以本引擎的类型化期望表达。
  * 上游 FIX-N001（ref CHK-N001 → normalize_headings）为配置错误，不移植（见 NOTICE）。

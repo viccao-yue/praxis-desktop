@@ -18,7 +18,7 @@ import { inputStyle } from "../ui.js";
 export const citationKey = (citation: KbCitation): string =>
   `${citation.documentId}|${citation.revisionId}|${citation.chunkId}`;
 
-/** 材料来源（2026-11-02）：知识库（D17）或资料库（P1-06），候选同形、选定共用。 */
+/** 材料来源：知识库或资料库，候选同形、选定共用。 */
 export type MaterialSource = "knowledge" | "library";
 
 export interface MaterialReferencePanelProps {
@@ -40,7 +40,7 @@ export interface MaterialReferencePanelProps {
   readonly disabled: boolean;
   /** 自动检索词（宿主按会话主题、缺省回退提纲标题组装；空 → 禁用自动检索）。 */
   readonly autoQuery: string;
-  /** 清空检索内容（2026-11-04 需求）：复位检索词与候选列表。 */
+  /** 清空检索内容：复位检索词与候选列表。 */
   readonly onClearSearch: () => void;
   /** 材料引用说明（需求③）：告知模型如何使用材料；空 = 未填写。 */
   readonly materialInstruction: string;
@@ -108,7 +108,7 @@ const styles = {
     whiteSpace: "pre-wrap",
   } as const,
   selectedChip: { fontSize: 11, padding: "1px 8px", borderRadius: 8, background: "#eef4ff", border: "1px solid #c7d7fe", color: "#1d4ed8" } as const,
-  // 摘要展开/收起（2026-11-04 需求）：轻链样式，不抢勾选焦点。
+  // 摘要展开/收起：轻链样式，不抢勾选焦点。
   expand: { alignSelf: "flex-start", fontSize: 12, color: "#1d4ed8", cursor: "pointer", userSelect: "none" } as const,
   selectedRow: { display: "flex", gap: 6, alignItems: "center", minWidth: 0 } as const,
   roleName: { flex: "1 1 auto", minWidth: 0, fontSize: 12, color: "#1f2329", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const,
@@ -122,7 +122,7 @@ export function MaterialReferencePanel(props: MaterialReferencePanelProps): Reac
   // 检索中/错误提示是纯 UI 瞬态，不随会话保存（来源/库/检索词由宿主受控持有）。
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
-  // 2026-11-04 需求：候选摘要默认只展示前 4 行，点「展开」看全部、再点收起（纯 UI 瞬态）。
+  // 候选摘要默认只展示前 4 行，点「展开」看全部、再点收起（纯 UI 瞬态）。
   const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(new Set());
 
   // 会话切换（自动检索词变化）时清空错误提示（检索词由快照恢复，不在这里清）。
@@ -157,7 +157,7 @@ export function MaterialReferencePanel(props: MaterialReferencePanelProps): Reac
   };
 
   const fromLibrary = source === "library";
-  // 来源可用性（2026-11-11）：undefined = 未探测（保持完整 UI）；否则按在场性隐藏。
+  // 来源可用性：undefined = 未探测（保持完整 UI）；否则按在场性隐藏。
   const availability = props.availability;
   const knowledgeAvailable = availability === undefined || availability.knowledge;
   const libraryAvailable = availability === undefined || availability.library;
@@ -348,7 +348,7 @@ export function MaterialReferencePanel(props: MaterialReferencePanelProps): Reac
         </span>
       ) : undefined}
       {activeCandidates === undefined ? undefined : (
-        // 候选列表（2026-11-04 需求）：默认可视高度约 5 条，超出部分容器内滚动，不再整页撑长。
+        // 候选列表：默认可视高度约 5 条，超出部分容器内滚动，不再整页撑长。
         <div
           style={{
             display: "flex",
@@ -363,7 +363,7 @@ export function MaterialReferencePanel(props: MaterialReferencePanelProps): Reac
           {(activeCandidates ?? []).map((citation) => {
             const key = citationKey(citation);
             const picked = selectedKeys.has(key);
-            // 摘要折叠（2026-11-04 需求）：默认前 4 行；超过 4 行显示「展开/收起」。
+            // 摘要折叠：默认前 4 行；超过 4 行显示「展开/收起」。
             const lines = citation.excerpt.split(/\r?\n/);
             const collapsed = lines.length > 4 && !expandedKeys.has(key);
             const shown = collapsed ? lines.slice(0, 4).join("\n") : citation.excerpt;

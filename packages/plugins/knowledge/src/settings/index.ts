@@ -1,5 +1,5 @@
 /**
- * Knowledge retrieval settings (KB-06, plan §9), following the official
+ * Knowledge retrieval settings, following the official
  * live-configuration cookbook and the OCR-08 precedent: every field of the
  * exported `Config` schema is declared `.volatile()`, the loader projects them
  * into the `workdsh-knowledge` namespace and hands `apply` a live `Volatile<T>`

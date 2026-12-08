@@ -1,5 +1,5 @@
 /**
- * OW-02 版式引擎公开入口（issue-002）：组合参数解析 → 校验 → office 契约映射。
+ * OW-02 版式引擎公开入口：组合参数解析 → 校验 → office 契约映射。
  * `checkLayout` 语义可独立调用（方案 §7 `LayoutCheck` 的纯函数形态）：
  * 服务层与工具层都可直接使用，后续 WritingService.checkLayout 即包装本函数。
  */
@@ -13,7 +13,7 @@ export * from "./gb9704.js";
 export * from "./validate.js";
 export * from "./toOfficeLayout.js";
 
-/** 版式校验结论（方案 §7）：ok 为 false 时 violations 非空且每条含规则名与可读原因。 */
+/** 版式校验结论：ok 为 false 时 violations 非空且每条含规则名与可读原因。 */
 export interface LayoutCheck {
   readonly ok: boolean;
   /** 解析并覆盖后的参数，映射为 office 契约的 `OfficeDocumentLayout`。 */

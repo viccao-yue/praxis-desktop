@@ -3,7 +3,7 @@
 // per-pid DSH_HOME is both isolated and realistic (it is the Desktop single-user layout).
 process.env.DSH_HOME = `${process.env.TEMP ?? process.env.TMPDIR ?? '/tmp'}/kb-test-${process.pid}`;
 /**
- * KB-06 client-surface tests (issue-007): the URL lifecycle, the paired
+ * KB-06 client-surface tests: the URL lifecycle, the paired
  * `main`/`sidebar.panellist`/`settings.section` slot registrations, the
  * settings form validation helpers, the settings-page credential bridge
  * (presence facts only — no plaintext ever travels back), the page-Remote
@@ -70,7 +70,7 @@ const cleanup = (root) => rm(root, { recursive: true, force: true, maxRetries: 2
 const membershipDirectory = new Map([
   ['organization-a', 'owner-a', 'owner', 'active'],
   ['organization-a', 'member-a', 'member', 'active'],
-  // IA-09：非 active 主体用于验证授予被官方契约拒绝（access/inactive-subject）。
+  // 非 active 主体用于验证授予被官方契约拒绝（access/inactive-subject）。
   ['organization-a', 'gone-a', 'member', 'suspended'],
   ['organization-b', 'owner-b', 'owner', 'active'],
 ].map(([organizationId, principalId, role, state]) => [
@@ -85,7 +85,7 @@ const remoteIdentity = {
   id: 'test-identity',
   async resolve() { throw new Error('not used by page-remote tests'); },
   profile() { return remoteIdentityState.profile; },
-  // KB-07 MCP registration probes this capability at boot (ADR-0034); never
+  // KB-07 MCP registration probes this capability at boot; never
   // invoked by these page-remote tests.
   async authenticate() { throw new Error('not used by page-remote tests'); },
   membership(organizationId, principalId) { return membershipDirectory.get(`${organizationId}:${principalId}`); },
@@ -448,9 +448,6 @@ async function bootRemote(root, { resolveCredential } = {}) {
       async set(ref, value) { credentialStore.set(String(ref), value); },
       async unset(ref) { credentialStore.delete(String(ref)); },
     });
-    // KB-07 MCP scope carrier: the external `/knowledge/mcp` endpoint registers
-    // on the official webServer seam; page-remote tests never invoke it.
-    ctx.provide('webServer', { register: () => () => {} });
     await ctx.plugin(Storage);
     await ctx.plugin(JsonStorage, { root: join(root, 'storage') });
     await ctx.plugin(StorageDomain, { backend: 'json' });
@@ -481,13 +478,13 @@ test('page remote: every endpoint fronts the single service with the shared enve
   try {
     h = await bootRemote(root);
     const { ctx, call } = h;
-    assert.equal(KB_REMOTE_ENDPOINTS.length, 30, 'the endpoint surface is fixed (v12 adds mcp.token.status/rotate; 2026-11-18 revision re-adds mcp.token.reveal over the sealed copy and mcp.token.revoke)');
+    assert.equal(KB_REMOTE_ENDPOINTS.length, 27, 'the endpoint surface is fixed');
 
     const empty = await call('bases.list');
     assert.equal(empty.status, 200);
     assert.deepEqual(empty.body, { ok: true, value: { principalId: 'owner-a', mode: 'governed', libraryAvailable: true, bases: [] } });
 
-    // 页面建库（v8 补）：与模型 kb_create 同一个服务端 createBase；标题是唯一必填
+    // 页面建库：与模型 kb_create 同一个服务端 createBase；标题是唯一必填
     // 字段，省略 rule 时由服务端默认规则补齐，库同时出现在 bases.list 与 library.nodes。
     const created = await call('bases.create', { title: '页面建库', description: '页面建库描述' });
     assert.equal(created.status, 200);
@@ -502,13 +499,11 @@ test('page remote: every endpoint fronts the single service with the shared enve
     assert.equal((await call('bases.create', { title: '坏规则', rule: 'not-an-object' })).status, 400, 'a non-object rule is a client error');
     assert.equal((await call('bases.create', { title: '描述太长', description: 'x'.repeat(1025) })).status, 400, 'an over-long description is a client error');
 
-    // 页面「设置」（v11）：改名称/描述 → bases.update；改名同步资料库文件夹。
+    // 页面「设置」：改名称/描述 → bases.update。
     const renamed = await call('bases.update', { kb_id: created.body.value.id, title: '页面改名库', description: '改后的描述' });
     assert.equal(renamed.status, 200);
     assert.equal(renamed.body.value.title, '页面改名库');
     assert.equal(renamed.body.value.description, '改后的描述');
-    const renamedNodes = await call('library.nodes', {});
-    assert.ok(renamedNodes.body.value.some((node) => node.name === '页面改名库'), 'a rename keeps the mapped library folder in sync');
     const descOnly = await call('bases.update', { kb_id: created.body.value.id, description: '' });
     assert.equal(descOnly.body.value.title, '页面改名库', 'a description-only patch keeps the title');
     assert.equal(descOnly.body.value.description, '', 'an empty description clears the field');
@@ -528,7 +523,7 @@ test('page remote: every endpoint fronts the single service with the shared enve
     assert.ok(stillListed.body.value.bases.some((entry) => entry.id === created.body.value.id), 'an archived base stays in the owner list');
     assert.equal((await call('bases.archive', {})).status, 400, 'a missing kb_id is a client error');
 
-    // 恢复（v9）：归档 → active，解除只读；幂等；缺 kb_id 为客户端错误。
+    // 恢复：归档 → active，解除只读；幂等；缺 kb_id 为客户端错误。
     const restored = await call('bases.restore', { kb_id: created.body.value.id });
     assert.equal(restored.status, 200);
     assert.equal(restored.body.value.status, 'active');
@@ -621,10 +616,8 @@ test('page remote: every endpoint fronts the single service with the shared enve
     assert.equal((await call('documents.preview', { kb_id: kbId, document_id: 'd-missing' })).body.error.code, 'KB_NOT_FOUND');
     assert.equal((await call('documents.preview', { kb_id: kbId })).status, 400, 'a missing document_id is a client error');
 
-    // library.nodes is the attach-picker seam: the KB folder shows up in the listing.
-    const nodes = await call('library.nodes');
-    assert.equal(nodes.status, 200);
-    assert.ok(nodes.body.value.some((node) => node.kind === 'folder' && node.name === '远端测试库'));
+    // library.nodes is the attach-picker seam onto the caller's own library.
+    assert.equal((await call('library.nodes')).status, 200);
     assert.equal((await call('library.nodes', { parent_id: '' })).status, 400, 'an empty parent_id is a client error');
 
     // documents.attach registers a library asset WITHOUT copying bytes: the
@@ -637,7 +630,7 @@ test('page remote: every endpoint fronts the single service with the shared enve
     assert.equal(attached.body.value.revisionId, imported.revision.id);
     assert.equal((await call('documents.attach', { kb_id: kbId, asset_id: imported.asset.id })).status, 400, 'a missing name is a client error');
 
-    // 会话勾选（v9）：composer 勾选随 Harness 会话持久化；读取按库当前标题解析；
+    // 会话勾选：composer 勾选随 Harness 会话持久化；读取按库当前标题解析；
     // 归档库从结果中剔除；跨主体不可见；缺字段为客户端错误。
     const pageSession = 'harness-session-1';
     const selected = await call('selection.set', { session_id: pageSession, kb_ids: [kbId] });
@@ -732,37 +725,7 @@ test('page remote: documents.upload decodes canonical base64 into the bytes-mode
   }
 });
 
-// ── 5b2. 成员授权面板（IA-09）：grants.list/put/revoke 落在官方 workdshAccess 契约上 ──
-
-test('page remote: 授权面板在共享实例下不可管理（B2-001）', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'workdsh-kb-grants-'));
-  let h;
-  try {
-    h = await bootRemote(root);
-    const { ctx, call } = h;
-    const orgBase = await ctx.workdshKnowledge.createBase(actor('owner-a'), '组织共享库', ruleInput(), undefined, { scope: 'organization' });
-    const kbId = orgBase.id;
-
-    // 全员本就平等读写，没有 grant 可发——面板必须如实告诉用户，而不是假装能管理。
-    const listed = await call('grants.list', { kb_id: kbId });
-    assert.equal(listed.status, 200);
-    assert.equal(listed.body.value.manageable, false);
-    assert.equal(listed.body.value.base.id, kbId);
-    assert.deepEqual(listed.body.value.grants, []);
-    assert.ok(typeof listed.body.value.diagnostic === 'string' && listed.body.value.diagnostic.length > 0);
-
-    // 发授与撤销都明确拒绝，不静默成功。
-    const put = await call('grants.put', { kb_id: kbId, subject_principal_id: 'member-a', actions: ['read'] });
-    assert.equal(put.status, 400);
-    const revoke = await call('grants.revoke', { kb_id: kbId, grant_id: 'grant-x' });
-    assert.equal(revoke.status, 400);
-  } finally {
-    if (h) await h.ctx.fiber.dispose();
-    await cleanup(root);
-  }
-});
-
-// ── 5c. settings.probe: the save-time reachability gate (KB-06 补) ───────────
+// ── 5c. settings.probe: the save-time reachability gate ───────────
 
 async function listen(server) {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

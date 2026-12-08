@@ -1,6 +1,6 @@
 import {
-  closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync,
-  renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync,
+  existsSync, linkSync, mkdirSync, readFileSync, readdirSync,
+  renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { rename, unlink, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
@@ -41,8 +41,8 @@ import {
  * 2. **写路径**：拿 lockfile → **在锁内重新读盘** → 只改这一条 → 同目录临时文件
  *    `rename` 原子替换 → 释放锁。两个人的并发上传因此是「各自读最新、各加一条」，
  *    不是互相覆盖。
- * 3. **锁不会永久卡死**：lockfile 记录 `pid` 与获取时间，超过 `STALE_MS` 视为持有
- *    者已死并夺锁；等待超过 `TIMEOUT_MS` 明确抛错，不无限挂起。
+ * 3. **锁不会永久卡死**：持有者持续刷新 mtime，超过 `STALE_MS` 未刷新即夺锁；
+ *    等待超过 `TIMEOUT_MS` 明确抛错。
  *
  * 布局（全部在 `storageRoot` 之下）：
  * ```
@@ -53,8 +53,10 @@ import {
  * ```
  */
 
-/** 持有超过这个时长即认为进程已死（正常写操作为毫秒级）。 */
+/** mtime 超过这个时长没刷新即认为持有者已死。 */
 const STALE_MS = 10_000;
+/** 持有者刷新 mtime 的间隔。 */
+const HEARTBEAT_MS = 2_000;
 /** 等锁上限；超时明确失败，不静默跳过写入。 */
 const TIMEOUT_MS = 15_000;
 /** 轮询间隔（带抖动，避免同步抢锁）。 */
@@ -87,12 +89,36 @@ const fingerprintOf = (path: string): string => {
 
 const temporaryFor = (path: string): string => `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
 
+/** Windows 上目标文件正被其他进程（杀毒、索引、并发读者）短暂占用时 rename 会报这些码，重试即可。 */
+const TRANSIENT_RENAME = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const RENAME_ATTEMPTS = 10;
+const transient = (error: unknown): boolean => TRANSIENT_RENAME.has((error as NodeJS.ErrnoException).code ?? '');
+const pause = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+
+const renameRetrySync = (from: string, to: string): void => {
+  for (let attempt = 1; ; attempt += 1) {
+    try { renameSync(from, to); return; } catch (error) {
+      if (!transient(error) || attempt >= RENAME_ATTEMPTS) throw error;
+      pause(attempt * 5);
+    }
+  }
+};
+
+const renameRetry = async (from: string, to: string): Promise<void> => {
+  for (let attempt = 1; ; attempt += 1) {
+    try { await rename(from, to); return; } catch (error) {
+      if (!transient(error) || attempt >= RENAME_ATTEMPTS) throw error;
+      await sleep(attempt * 5);
+    }
+  }
+};
+
 /** 同目录临时文件 + rename：读者要么看到旧内容，要么看到新内容，绝无半截 JSON。 */
 const writeAtomicSync = (path: string, content: string): void => {
   const temporary = temporaryFor(path);
   writeFileSync(temporary, content, 'utf8');
   try {
-    renameSync(temporary, path);
+    renameRetrySync(temporary, path);
   } catch (error) {
     try { unlinkSync(temporary); } catch { /* best effort */ }
     throw error;
@@ -103,7 +129,7 @@ const writeAtomic = async (path: string, content: string): Promise<void> => {
   const temporary = temporaryFor(path);
   await writeFile(temporary, content, 'utf8');
   try {
-    await rename(temporary, path);
+    await renameRetry(temporary, path);
   } catch (error) {
     try { await unlink(temporary); } catch { /* best effort */ }
     throw error;
@@ -113,40 +139,37 @@ const writeAtomic = async (path: string, content: string): Promise<void> => {
 /**
  * 跨进程文件锁。
  *
- * 用 `open(..., 'wx')` 的排他创建做互斥原语（Windows 与 POSIX 行为一致）；锁文件
- * 内容只用于诊断，不参与互斥判定。
+ * - 互斥原语是 `wx` 排他创建；锁文件内容是持有者 token。
+ * - 持有期间每 `HEARTBEAT_MS` 刷新 mtime，慢操作不会被误判过期。
+ * - 夺锁先把过期锁 rename 成唯一墓碑名（只有一个等待者能成功），再核对墓碑仍是过期的；
+ *   若抢到的其实是刚建的新锁，用 `link` 原样放回。
+ * - 释放只删 token 仍是自己的锁，绝不删别人的。
+ * - 同一进程内的并发调用先在 `tail` 上排队，不会两个异步写同时以为自己持锁。
  */
 export class FileLock {
-  private held = false;
+  private token?: string;
+  private heartbeat?: ReturnType<typeof setInterval>;
+  private tail: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly path: string) {}
 
-  async acquire(): Promise<void> {
-    if (this.held) return;
+  private async acquire(): Promise<void> {
     mkdirSync(join(this.path, '..'), { recursive: true });
+    const token = `${process.pid}.${randomBytes(8).toString('hex')}`;
     const deadline = Date.now() + TIMEOUT_MS;
     for (;;) {
       try {
-        const handle = openSync(this.path, 'wx');
-        try {
-          writeSync(handle, `${process.pid} ${Date.now()}\n`);
-        } finally {
-          closeSync(handle);
-        }
-        this.held = true;
+        writeFileSync(this.path, token, { flag: 'wx' });
+        this.token = token;
+        this.heartbeat = setInterval(() => {
+          try { const now = new Date(); utimesSync(this.path, now, now); } catch { /* 下次释放时核对 token */ }
+        }, HEARTBEAT_MS);
+        this.heartbeat.unref();
         return;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       }
-      // 过期夺锁：持有者崩在中途时锁文件会永远留着。
-      try {
-        if (Date.now() - statSync(this.path).mtimeMs > STALE_MS) {
-          rmSync(this.path, { force: true });
-          continue;
-        }
-      } catch {
-        continue; // 锁刚被释放，立刻重试
-      }
+      if (this.breakIfStale(token)) continue;
       if (Date.now() > deadline) {
         throw new Error(`knowledge/store-lock-timeout: 等待 ${this.path} 超过 ${TIMEOUT_MS}ms`);
       }
@@ -154,19 +177,43 @@ export class FileLock {
     }
   }
 
-  release(): void {
-    if (!this.held) return;
-    this.held = false;
-    rmSync(this.path, { force: true });
+  /** 返回 true 表示锁已不在（被释放或被夺），可以立刻重试。 */
+  private breakIfStale(token: string): boolean {
+    let mtime: number;
+    try { mtime = statSync(this.path).mtimeMs; } catch { return true; }
+    if (Date.now() - mtime <= STALE_MS) return false;
+    const grave = `${this.path}.${token}.stale`;
+    try { renameSync(this.path, grave); } catch { return true; }
+    try {
+      if (Date.now() - statSync(grave).mtimeMs <= STALE_MS) {
+        try { linkSync(grave, this.path); } catch { /* 已有新持有者 */ }
+        return false;
+      }
+      return true;
+    } finally {
+      rmSync(grave, { force: true });
+    }
   }
 
-  async withLock<T>(body: () => Promise<T> | T): Promise<T> {
-    await this.acquire();
+  private release(): void {
+    clearInterval(this.heartbeat);
     try {
-      return await body();
-    } finally {
-      this.release();
-    }
+      if (readFileSync(this.path, 'utf8') === this.token) unlinkSync(this.path);
+    } catch { /* 已不在 */ }
+    this.token = undefined;
+  }
+
+  withLock<T>(body: () => Promise<T> | T): Promise<T> {
+    const run = this.tail.then(async () => {
+      await this.acquire();
+      try {
+        return await body();
+      } finally {
+        this.release();
+      }
+    });
+    this.tail = run.catch(() => undefined);
+    return run;
   }
 }
 
@@ -202,7 +249,7 @@ interface RecordEnvelope<V> { readonly key: string; readonly value: V }
 export class RecordJsonTable<K extends string, V> implements KnowledgeTable<K, V> {
   private readonly directory: string;
   private readonly fileOf: (key: K) => string;
-  private readonly cache = new Map<string, { fingerprint: string; value: V }>();
+  private readonly cache = new Map<string, { fingerprint: string; key: K; value: V }>();
   private readonly lock: FileLock;
   private listingFingerprint = 'absent';
   private listing: string[] = [];
@@ -229,18 +276,18 @@ export class RecordJsonTable<K extends string, V> implements KnowledgeTable<K, V
     return this.listing;
   }
 
-  private readOne(path: string): V | undefined {
+  private readOne(path: string): { key: K; value: V } | undefined {
     const fingerprint = fingerprintOf(path);
     if (fingerprint === 'absent') {
       this.cache.delete(path);
       return undefined;
     }
     const cached = this.cache.get(path);
-    if (cached && cached.fingerprint === fingerprint) return cached.value;
-    let parsed: V;
+    if (cached && cached.fingerprint === fingerprint) return cached;
+    let entry: { fingerprint: string; key: K; value: V };
     try {
       const envelope = JSON.parse(readFileSync(path, 'utf8')) as RecordEnvelope<unknown>;
-      parsed = this.parse(envelope.value);
+      entry = { fingerprint, key: envelope.key as K, value: this.parse(envelope.value) };
     } catch (error) {
       this.log(`knowledge-store: ${this.name} 记录 ${path} 校验失败，已隔离（${error instanceof Error ? error.message : String(error)}）`);
       quarantine(path);
@@ -248,27 +295,19 @@ export class RecordJsonTable<K extends string, V> implements KnowledgeTable<K, V
       this.listingFingerprint = 'absent';
       return undefined;
     }
-    this.cache.set(path, { fingerprint, value: parsed });
-    return parsed;
+    this.cache.set(path, entry);
+    return entry;
   }
 
   get(key: K): V | undefined {
-    return this.readOne(this.fileOf(key));
+    return this.readOne(this.fileOf(key))?.value;
   }
 
   entries(): IterableIterator<[K, V]> {
     const pairs: [K, V][] = [];
     for (const entry of this.refreshListing()) {
-      const path = join(this.directory, entry);
-      const value = this.readOne(path);
-      if (value === undefined) continue;
-      let key: string;
-      try {
-        key = (JSON.parse(readFileSync(path, 'utf8')) as RecordEnvelope<unknown>).key;
-      } catch {
-        continue; // readOne 已把坏文件隔离，这里只是不重复报错
-      }
-      pairs.push([key as K, value]);
+      const record = this.readOne(join(this.directory, entry));
+      if (record) pairs.push([record.key, record.value]);
     }
     return pairs.values();
   }
@@ -285,7 +324,7 @@ export class RecordJsonTable<K extends string, V> implements KnowledgeTable<K, V
     await this.lock.withLock(async () => {
       const path = this.fileOf(key);
       await writeAtomic(path, JSON.stringify({ key, value } satisfies RecordEnvelope<V>));
-      this.cache.set(path, { fingerprint: fingerprintOf(path), value });
+      this.cache.set(path, { fingerprint: fingerprintOf(path), key, value });
       this.listingFingerprint = 'absent';
     });
   }
@@ -321,11 +360,11 @@ export class RecordJsonTable<K extends string, V> implements KnowledgeTable<K, V
       const path = this.fileOf(key);
       // 锁内重读：另一进程可能刚写过这条，必须基于最新值合并。
       this.cache.delete(path);
-      const current = this.readOne(path);
+      const current = this.readOne(path)?.value;
       if (current === undefined) throw new Error(`knowledge/store-missing-key: ${this.name}/${String(key)}`);
       const next = fn(current);
       await writeAtomic(path, JSON.stringify({ key, value: next } satisfies RecordEnvelope<V>));
-      this.cache.set(path, { fingerprint: fingerprintOf(path), value: next });
+      this.cache.set(path, { fingerprint: fingerprintOf(path), key, value: next });
       this.listingFingerprint = 'absent';
       return next;
     });
@@ -492,7 +531,7 @@ export class ObjectStore {
     const temporary = temporaryFor(target);
     await writeFile(temporary, bytes);
     try {
-      await rename(temporary, target);
+      await renameRetry(temporary, target);
     } catch (error) {
       try { await unlink(temporary); } catch { /* best effort */ }
       throw error;

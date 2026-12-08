@@ -1,4 +1,4 @@
-// OW-08 知识库材料辅助引用服务单测（issue-008）：真实存储栈 + KnowledgeService 桩。
+// OW-08 知识库材料辅助引用服务单测：真实存储栈 + KnowledgeService 桩。
 // 覆盖验收：正常引用（search → KbCitation 绑定落新修订）、历史修订引用保持原样、
 // 重复去重不落空修订、无授权拒绝（ow/kb-unauthorized）、跨组织掩码拒绝（ow/kb-not-found，
 // 错误信息区分不存在与无权限）、知识库不可用明确失败（ow/knowledge-unavailable）、

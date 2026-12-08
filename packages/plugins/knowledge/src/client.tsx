@@ -24,7 +24,7 @@ import { KnowledgeTurnSources } from './client/KnowledgeTurnSources.js';
 import { KnowledgeMermaidTail } from './client/MermaidTail.js';
 
 /**
- * Knowledge Web Client (KB-06). Registers the addressable `main` panel
+ * Knowledge Web Client. Registers the addressable `main` panel
  * `workdsh-knowledge` paired with its `sidebar.panellist` entry (same id) and
  * the `settings.section` entry. Every slot injection and the page data
  * lifetime are owned by `ctx.effect`, so unloading the plugin revokes all
@@ -70,9 +70,9 @@ export function apply(ctx: Context): void {
     turnSources: KnowledgeTurnSources,
     mainInject: () => ({ management, focusBase, toggleNavigation: () => ctx.layout.toggleSidebar() }),
     settingsInject: () => ({ form, management }),
-    // 来源框要能直连原件（M2 优化三）：只注入下载这一个能力，不把整个客户端交出去。
+    // 来源框要能直连原件：只注入下载这一个能力，不把整个客户端交出去。
     turnSourcesInject: () => ({ downloadDocument: management.downloadDocument }),
-    // 流程图卡片（M2 优化四）：同一个 turnTail 槽位的第二个 entry。
+    // 流程图卡片：同一个 turnTail 槽位的第二个 entry。
     mermaidTail: KnowledgeMermaidTail,
   });
 

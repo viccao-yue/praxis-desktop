@@ -1,5 +1,5 @@
 /**
- * OW-07 语言规范化投影与导出闸门（issue-007，方案 §4.4/§7）。
+ * OW-07 语言规范化投影与导出闸门。
  *
  * 职责边界：本模块只做**纯投影与纯判定**（无 IO、无修订写入、无鉴权）——
  * 修订纪律、所有权与乐观并发由 `WritingStore` 拥有；normalize/applyFixes 的
@@ -60,13 +60,13 @@ export type NormExportBlockReason =
   | "layout-invalid";
 
 /**
- * 导出被阻断的结构化拒绝（issue-007 + issue-009 AC4）：`code` 为 `ow/export-blocked`，
+ * 导出被阻断的结构化拒绝：`code` 为 `ow/export-blocked`，
  * `reason` 给出可判定的原因码，`report` 携带当前报告，`layout` 携带版式校验结果。
  * 结构化原因同时暴露 `issues`（规范化问题）与 `violations`（版式违规）两个键，
  * 供工具与页面直接呈现，无需解析文案。
  *
  * OW-09 导出链路在导出前必须调用 {@link assertExportReady}（或服务层
- * `assertExportable`），不得以「格式已生成」冒充合规（方案 §6）。
+ * `assertExportable`），不得以「格式已生成」冒充合规。
  */
 export class NormExportBlockedError extends Error {
   readonly code = "ow/export-blocked";
@@ -132,7 +132,7 @@ export function assertExportAllowed(draft: Draft): void {
 }
 
 /**
- * 合并导出闸门（issue-009 AC4/AC6）：先判规范化（报告缺失/过期/P0），再判版式。
+ * 合并导出闸门：先判规范化（报告缺失/过期/P0），再判版式。
  * 两道闸门都通过才允许进入 office 导出链；任一不通过都抛出携带 `issues` 与
  * `violations` 的结构化拒绝（不产物、不降级）。
  */

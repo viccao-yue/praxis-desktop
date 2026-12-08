@@ -9,7 +9,7 @@ import { KnowledgeSelectionChips } from './KnowledgeSelectionChips.js';
 import { notifyKnowledgeSelectionChanged } from './knowledge-selection-events.js';
 
 /**
- * Composer 勾选知识库（v9）：与资料库同形的三件套。
+ * Composer 勾选知识库：与资料库同形的三件套。
  *
  *  1. `@` 触发器 source：候选为当前用户 `active` 知识库，勾选即写入本会话
  *     选择（服务端 `selections` 表）并插入一个可读引用 token。
@@ -56,7 +56,7 @@ export function registerKnowledgeComposer(ctx: Context, { management, focusBase 
     order: 31,
     showGroupTitle: false,
     /**
-     * 新会话自动带入默认问答库（M2 优化二）。
+     * 新会话自动带入默认问答库。
      *
      * 官方在每个会话 scope 诞生时调一次 `warm`（fire-and-forget），这是「新建对话」
      * 唯一可靠的时点。规则：本会话当前没有任何勾选时才带入——用户在这个会话里手动

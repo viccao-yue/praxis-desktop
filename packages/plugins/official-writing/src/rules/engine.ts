@@ -1,5 +1,5 @@
 /**
- * OW-03 规范化执行引擎（issue-003，方案 §4.4/§6）：定位、断言、fix 应用、severity 映射、docType 过滤。
+ * OW-03 规范化执行引擎：定位、断言、fix 应用、severity 映射、docType 过滤。
  * 纯函数、纯数据：无 spawn、无外部进程、无 IO；输入为结构化块（types.ts NormBlock），输出为报告与新块列表。
  * 断言语义与本文件的实现一一对应（types.ts NormExpectation/NormFixKind），规则数据只声明、不执行。
  */
@@ -23,7 +23,7 @@ import { SEVERITY_TO_LEVEL } from "./severity.js";
 // 规则注册表：按 docType 过滤（issue-003：未知文种只跑通用规则并明确提示）
 // ---------------------------------------------------------------------------
 
-/** 首批 3 类文种（方案 §14.4）：通知、报告、请示；其余文种按同一格式增量登记。 */
+/** 首批 3 类文种：通知、报告、请示；其余文种按同一格式增量登记。 */
 const DOC_TYPE_RULES: Readonly<Record<string, readonly NormRule[]>> = Object.freeze({
   notice: NOTICE_RULES,
   report: REPORT_RULES,

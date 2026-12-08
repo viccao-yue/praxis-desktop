@@ -5,15 +5,10 @@ import type { LibraryTreeEntry } from './library.js';
  * Knowledge-base service contract (subpath `workdsh-contracts/knowledge`).
  *
  * DTOs and the service surface only — no business implementation, no Cordis,
- * UI or storage dependency. The document body is OWNED by the library plugin:
- * uploads land through `LibraryService.importAsset` (or the attach-mode
- * registration for existing assets) and every chunk references the library
- * asset/revision as the single content source. This contract fixes the
- * knowledge-base objects, the ingest state machine and the retrieval/answer
- * shapes shared by the knowledge page, the Agent tools and the external MCP
- * endpoint.
- *
- * Plan reference: docs/design/knowledge/plan.md §6（契约草案 v6）.
+ * UI or storage dependency. Fixes the knowledge-base objects, the ingest state
+ * machine and the retrieval/answer shapes shared by the knowledge page and the
+ * Agent tools. Originals and converted text are owned by the knowledge store
+ * itself; a library asset is only an optional registration source.
  */
 
 export type KbIngestStatus = 'pending' | 'parsing' | 'indexing' | 'ready' | 'failed';
@@ -53,18 +48,18 @@ export interface IngestRule {
 }
 
 /**
- * 规则的可构造形态（v6 修正）：`IngestRule` 的 `id`/`kbId` 由服务端在建库时生成，
+ * 规则的可构造形态：`IngestRule` 的 `id`/`kbId` 由服务端在建库时生成，
  * 调用方在 `createBase` 阶段尚不持有 `kbId`，故入参一律用 `IngestRuleInput`——
  * 否则 `createBase(actor, title, rule)` 在类型上无法构造（循环依赖）。
  * `updateRule` 同样只接收可编辑字段，服务端保留原 `id`/`kbId`，调用方不得改写归属。
  */
 export type IngestRuleInput = Omit<IngestRule, 'id' | 'kbId'>;
 
-/** 文档元数据的值载体（v6 补）：必填键（`metadataRequired`）必须在此提供，缺键即 `KB_METADATA_MISSING`；选填键（`metadataKeys`）可缺省。 */
+/** 文档元数据的值载体：必填键（`metadataRequired`）必须在此提供，缺键即 `KB_METADATA_MISSING`；选填键（`metadataKeys`）可缺省。 */
 export type KbMetadata = Readonly<Record<string, string>>;
 
 /**
- * 知识库上传入参（v6 补）：`metadata` 是 `metadataRequired` 的唯一值载体
+ * 知识库上传入参：`metadata` 是 `metadataRequired` 的唯一值载体
  * （`LibraryImportInput` 无 metadata 字段，故不能直接复用为入参）；
  * 其余字段语义与 `LibraryImportInput` 对齐，服务端按白名单转发，不额外透传未声明字段。
  */
@@ -83,7 +78,7 @@ export interface KbUploadInput {
    */
   readonly attach?: { readonly assetId: string; readonly revisionId?: string };
   /**
-   * 上传时的目录相对路径（M2 优化一）。
+   * 上传时的目录相对路径。
    *
    * 浏览器文件夹上传的 `File.webkitRelativePath` 形如 `动物防疫/2026/预案.pdf`。
    * 服务端把它规范化后保存：`/` 分隔、去掉首尾与重复分隔符、拒绝 `..` 与绝对路径、
@@ -106,7 +101,7 @@ export interface KnowledgeBase {
   readonly id: string;
   readonly title: string;
   /**
-   * 知识库描述（v11 补）：建库时可选，之后可经 `updateBase` 修改；未填写为空字符串。
+   * 知识库描述：建库时可选，之后可经 `updateBase` 修改；未填写为空字符串。
    * 描述只是库的元数据，不参与检索与入库判定。
    */
   readonly description: string;
@@ -118,16 +113,16 @@ export interface KnowledgeBase {
 }
 
 /**
- * 知识库列表项（v7 补）：`KnowledgeBase` 加派生聚合 `documentCount`。
+ * 知识库列表项：`KnowledgeBase` 加派生聚合 `documentCount`。
  * 仅用于"枚举 + 计数"的单次调用；`createBase`/`getBase`/`archiveBase` 仍返回不带计数的 `KnowledgeBase`。
- * `canUpload`（2026-11-06）：当前主体对库执行 `knowledge.upload`（edit 级）授权是否允许——
+ * `canUpload`：当前主体对库执行 `knowledge.upload`（edit 级）授权是否允许——
  * 组织 owner 的 read 旁路只扩可见性，不授予上传，选择器据此过滤。
  */
 export interface KnowledgeBaseSummary extends KnowledgeBase {
   readonly documentCount: number;
   readonly canUpload: boolean;
   /**
-   * 库规则的元数据键切片（2026-11-11 v43）：入库选择器（OCR 入库等）据此在
+   * 库规则的元数据键切片：入库选择器（OCR 入库等）据此在
    * 选中库旁渲染必填/选填填写项，缺必填键在本地拦截而不是等 `KB_METADATA_MISSING`。
    */
   readonly metadataRequired?: readonly string[];
@@ -141,7 +136,7 @@ export interface KbDocument {
   readonly revisionId: string;
   readonly name: string;
   /**
-   * 目录相对路径（M2 优化一）：`/` 分隔、不含文件名本身，例如
+   * 目录相对路径：`/` 分隔、不含文件名本身，例如
    * `动物防疫/2026`。缺省表示根目录（历史数据与单文件上传）。
    */
   readonly relativePath?: string;
@@ -187,13 +182,13 @@ export interface KbSession {
 }
 
 /**
- * 会话选中项（v9 补）：composer 勾选的知识库，随该 Harness 会话持久化，
+ * 会话选中项：composer 勾选的知识库，随该 Harness 会话持久化，
  * 由 `system-prompt/assemble` 注入"本轮可用知识库"清单，模型据此调用 `kb_search`/`kb_ask`。
  * 只保存 `kbIds` 关系；`title`/`status` 读取时从 `bases` 表解析，不复制为第二份状态真源。
  */
 export interface KbTaskReference {
   /**
-   * 引用所属 Harness 会话。**默认问答库没有会话**（M2 优化二），因此可选：
+   * 引用所属 Harness 会话。**默认问答库没有会话**，因此可选：
    * 会话勾选一定带值，默认问答库一定不带值。
    */
   readonly sessionId?: string;
@@ -209,7 +204,7 @@ export interface KbQuery {
   readonly text: string;
   readonly topK?: number;                         // 默认 8，上限 50
   /**
-   * 元数据过滤（2026-11-11）：全部给定键精确匹配的文档才进入候选与结果；
+   * 元数据过滤：全部给定键精确匹配的文档才进入候选与结果；
    * 与 `text` 检索叠加（text 同时会命中元数据值）。
    */
   readonly metadata?: KbMetadata;
@@ -239,7 +234,7 @@ export interface KbCitation {
 
 export interface KbAnswer {
   readonly question: string;
-  /** 0.1 为检索拼装语义：服务侧不生成答案文本，返回带引用的可引用上下文；答案由调用方模型生成（Harness 会话模型或外部 MCP 调用方自有 LLM）。服务侧生成列为后续增强（通道可用性由 KB-01 ③ 探针定）。 */
+  /** 0.1 为检索拼装语义：服务侧不生成答案文本，返回带引用的可引用上下文；答案由调用方模型生成（Harness 会话模型）。服务侧生成列为后续增强（通道可用性由 KB-01 ③ 探针定）。 */
   readonly context: string;
   readonly citations: readonly KbCitation[];
   readonly sessionId: string;
@@ -261,17 +256,16 @@ export type KbErrorCode =
   | 'KB_INGEST_ACTIVE'            // 文档处于非终态摄取中（pending/parsing/indexing），拒绝删除等结构性变更
   | 'KB_LIBRARY_REQUIRED'        // 资料库插件未安装：attach 登记/资料库浏览不可用（library-optional 方案，2026-11-05）
   | 'KB_UNAUTHORIZED'            // 主体/组织授权不通过（含对外端点 401/403 体）
-  | 'KB_MCP_TOKEN_FAILED'        // ADR-0039 账号级 MCP 令牌签发/轮换失败（官方 authorization 通道异常）
   | 'KB_ORIGINAL_MISSING';       // 该文档没有留存原件（M2 之前的历史记录只保留了转换后的正文）
 
 export interface KnowledgeBaseOptions {
-  /** 归属范围（IA-08）：建库时固定，之后不可改写。默认 `personal`。 */
+  /** 归属范围：建库时固定，之后不可改写。默认 `personal`。 */
   readonly scope?: 'personal' | 'organization';
-  /** 描述（v11 补）：可选，最长 1024 字符；空白视为未填写。 */
+  /** 描述：可选，最长 1024 字符；空白视为未填写。 */
   readonly description?: string;
 }
 
-/** `updateBase` 的可编辑字段（v11 补）：`title`/`description` 均可选，至少给一个；空描述表示清空。 */
+/** `updateBase` 的可编辑字段：`title`/`description` 均可选，至少给一个；空描述表示清空。 */
 export interface KnowledgeBasePatch {
   readonly title?: string;
   readonly description?: string;
@@ -280,7 +274,7 @@ export interface KnowledgeBasePatch {
 export interface KnowledgeService {
   createBase(actor: ActorContext, title: string, rule: IngestRuleInput, signal?: AbortSignal, options?: KnowledgeBaseOptions): Promise<KnowledgeBase>;
   /**
-   * 修改库的名称/描述（v11 补）：只改元数据，不动文档、分块、索引与资料库内容。
+   * 修改库的名称/描述：只改元数据，不动文档、分块、索引与资料库内容。
    * 名称变更会同步重命名该库在资料库的服务端文件夹（同名冲突按 `名称 (n)` 消歧）。
    * 归档库只读，拒绝修改（`KB_NOT_FOUND`）；需要 `manage` 权限。
    */
@@ -288,14 +282,14 @@ export interface KnowledgeService {
   updateRule(actor: ActorContext, ruleId: string, rule: IngestRuleInput, signal?: AbortSignal): Promise<IngestRule>;
   listBases(actor: ActorContext, signal?: AbortSignal): Promise<readonly KnowledgeBase[]>;
   /**
-   * 枚举 + 计数（v7 补）：与 `listBases` 相同的可见性与排序，另附每个库的 `documentCount`。
-   * 供 MCP `kb_list` 单次调用取得 `document_count`，避免"每库一次 listDocuments"的 N+1 全表扫描与 N 条审计；
+   * 枚举 + 计数：与 `listBases` 相同的可见性与排序，另附每个库的 `documentCount`。
+   * 供 `kb_list` 单次调用取得 `document_count`，避免"每库一次 listDocuments"的 N+1 全表扫描与 N 条审计；
    * 计数在同一次读取内由服务层聚合（文档表仍由本服务唯一拥有），不新增状态真源。
    */
   summarizeBases(actor: ActorContext, signal?: AbortSignal): Promise<readonly KnowledgeBaseSummary[]>;
-  /** 单库读（v6 补）：页面与 MCP 均需按 kbId 取库元数据；不存在/不属于当前主体/跨组织 → `KB_NOT_FOUND`。 */
+  /** 单库读：页面与工具均需按 kbId 取库元数据；不存在/不属于当前主体/跨组织 → `KB_NOT_FOUND`。 */
   getBase(actor: ActorContext, kbId: string, signal?: AbortSignal): Promise<KnowledgeBase>;
-  /** 规则读（v6 补）：预览、规则编辑回显与重试前确认用。 */
+  /** 规则读：预览、规则编辑回显与重试前确认用。 */
   getRule(actor: ActorContext, ruleId: string, signal?: AbortSignal): Promise<IngestRule>;
   /**
    * 归档：仅把 `status` 改为 `archived`（资料库 folder、文档、chunks 与向量全部保留）。
@@ -303,19 +297,19 @@ export interface KnowledgeService {
    */
   archiveBase(actor: ActorContext, kbId: string, signal?: AbortSignal): Promise<KnowledgeBase>;
   /**
-   * 恢复归档（v9 补）：把 `archived` 反向改回 `active`，解除只读。
+   * 恢复归档：把 `archived` 反向改回 `active`，解除只读。
    * 归档是 metadata-only，因此恢复不重建 folder、不重跑入库、不消耗重试预算；
    * 幂等（未归档再调用返回当前记录）。需要 `manage` 权限。
    */
   restoreBase(actor: ActorContext, kbId: string, signal?: AbortSignal): Promise<KnowledgeBase>;
   /**
-   * 彻底删除（2026-11-09 用户指令）：不可恢复地删除知识库本体、全部文档
+   * 彻底删除：不可恢复地删除知识库本体、全部文档
    * （含分块/向量/standalone 直传正文）与摄取规则；library 在场时连同该库
    * 绑定的资料库目录（base.folderId）及其下全部文档一并删除。归档库也可
    * purge。幂等：库不存在时抛 KB_NOT_FOUND。需要 `manage` 权限。
    */
   purgeBase(actor: ActorContext, kbId: string, signal?: AbortSignal): Promise<void>;
-  /** 文档列表（v6 补）：页面文档状态列表与 MCP `kb_status` 无 documentId 时的批量查询；按 status 可选过滤，owner 过滤在服务层。 */
+  /** 文档列表：页面文档状态列表与 `kb_status` 无 documentId 时的批量查询；按 status 可选过滤，owner 过滤在服务层。 */
   listDocuments(actor: ActorContext, kbId: string, filter?: { readonly status?: KbIngestStatus }, signal?: AbortSignal): Promise<readonly KbDocument[]>;
   /** 幂等：同 operationId 返回已有 KbDocument。正文经 LibraryService.importAsset 落 library，本服务只登记关系与状态；`input.attach` 提供时走登记式入库（不复制正文）。 */
   upload(actor: ActorContext, kbId: string, input: KbUploadInput, signal?: AbortSignal): Promise<KbDocument>;
@@ -323,14 +317,14 @@ export interface KnowledgeService {
   /** 失败重试：attempts < maxAttempts 时置回 pending（按当前规则重跑）；超限返回当前 failed 文档 + 警告。ready 文档重试 = 显式重建（KB-05 代际迁移逐文档重嵌，不受失败预算约束）。 */
   retry(actor: ActorContext, kbId: string, documentId: string, signal?: AbortSignal): Promise<KbDocument>;
   /**
-   * 文档删除（v8 补）：仅终态（ready/failed）文档可删；非终态（pending/parsing/indexing）
+   * 文档删除：仅终态（ready/failed）文档可删；非终态（pending/parsing/indexing）
    * 拒绝 `KB_INGEST_ACTIVE`。删除移除本服务的文档记录、chunks 与向量索引数据；
    * 登记式/上传式入库的正文真源都在 library，源资产一律保留（资料归 library 所有）。
    * 归档库只读，拒绝删除。不回收已消费的 operationId（重放同一 operationId 仍为 `KB_DUPLICATE`）。
    */
   removeDocument(actor: ActorContext, kbId: string, documentId: string, signal?: AbortSignal): Promise<void>;
   /**
-   * 下载原件（M2 优化一）：返回该文档上传时的**原始字节**与文件名/媒体类型。
+   * 下载原件：返回该文档上传时的**原始字节**与文件名/媒体类型。
    *
    * 原件存放在共享存储根下（`<storageRoot>/objects/<docId>/<revId>/original.<ext>`），
    * 因此在共享实例里任何成员都能下载别人上传的文件。历史记录若无原件（早期版本
@@ -348,33 +342,33 @@ export interface KnowledgeService {
   previewDocument(actor: ActorContext, kbId: string, documentId: string, overrides?: Partial<KbChunkConfig>, signal?: AbortSignal):
     Promise<{ readonly chunks: readonly Omit<KbChunk, 'id' | 'documentId'>[]; readonly diagnostics: readonly string[] }>;
   /**
-   * 资料库节点枚举（v8 补）：页面「从资料库登记」选择器用。只读转发注入的 `LibraryService.list`，
+   * 资料库节点枚举：页面「从资料库登记」选择器用。只读转发注入的 `LibraryService.list`，
    * 授权与可见性由 library 服务按 actor 裁定；本方法不复制、不缓存 library 数据。
    */
   listLibraryNodes(actor: ActorContext, parentId?: string, signal?: AbortSignal): Promise<readonly LibraryTreeEntry[]>;
   search(actor: ActorContext, query: KbQuery, signal?: AbortSignal): Promise<readonly KbCitation[]>;
   createSession(actor: ActorContext, kbId: string, title?: string, signal?: AbortSignal): Promise<KbSession>;
   listSessions(actor: ActorContext, kbId: string, signal?: AbortSignal): Promise<readonly KbSession[]>;
-  /** sessionId 可选（v3）：显式传入走指定会话（页面历史分组）；省略时服务端按 actor 自动解析——Harness 内绑定 `ActorContext.sessionId`（同页同会话自动归并），对外 MCP 按传输会话自动建临时会话。模型工具与外部调用方因此无需预建会话。 */
+  /** sessionId 可选：显式传入走指定会话（页面历史分组）；省略时服务端按 actor 自动解析——Harness 内绑定 `ActorContext.sessionId`（同页同会话自动归并）。模型工具因此无需预建会话。 */
   ask(actor: ActorContext, query: KbQuery, sessionId?: string, signal?: AbortSignal): Promise<KbAnswer>;
   /**
-   * 会话勾选（v9 补）：整组覆盖写入当前 Harness 会话选中的知识库。
+   * 会话勾选：整组覆盖写入当前 Harness 会话选中的知识库。
    * 只接受本人可见的库（不存在/他主体 → `KB_NOT_FOUND`）；归档库仍可被勾选读取，
    * 但检索入口本身对归档库只读拦截，因此 UI 侧只列 `active` 库。
    * 上限 32 项；去重后按入参顺序保存，返回解析后的引用。
    */
   setTaskSelection(actor: ActorContext, sessionId: string, kbIds: readonly string[], signal?: AbortSignal): Promise<readonly KbTaskReference[]>;
-  /** 读取会话勾选（v9 补）：过滤掉已删除/已归档的库，`title` 取当前库标题。 */
+  /** 读取会话勾选：过滤掉已删除/已归档的库，`title` 取当前库标题。 */
   taskSelection(actor: ActorContext, sessionId: string, signal?: AbortSignal): Promise<readonly KbTaskReference[]>;
   /**
-   * 读取「默认问答库」（M2 优化二）：按主体持久化的一份偏好，新建对话时自动带入。
+   * 读取「默认问答库」：按主体持久化的一份偏好，新建对话时自动带入。
    *
    * 与 `taskSelection` 是两件事：那是「这一次会话选了哪几个库」，这是「我习惯用
    * 哪几个库」。返回时已过滤掉已删除/已归档的库，因此过期偏好不会把用户带进空检索。
    */
   defaultSelection(actor: ActorContext, signal?: AbortSignal): Promise<readonly KbTaskReference[]>;
   /**
-   * 写入「默认问答库」（M2 优化二）：整组覆盖，上限 32 项；空数组表示清除默认。
+   * 写入「默认问答库」：整组覆盖，上限 32 项；空数组表示清除默认。
    * 只接受当前主体可见的库（不存在/跨组织 → `KB_NOT_FOUND`）。
    */
   setDefaultSelection(actor: ActorContext, kbIds: readonly string[], signal?: AbortSignal): Promise<readonly KbTaskReference[]>;

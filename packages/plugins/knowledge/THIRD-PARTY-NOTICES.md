@@ -1,41 +1,15 @@
 # Third-party notices
 
-This package depends on:
+`dist/index.js` is a single self-contained bundle. It inlines these third-party packages:
 
-## @deepseek-ai/dsh-credentials
+| Package | Version | License | Use |
+| --- | --- | --- | --- |
+| `pdfjs-dist` | 5.4.624 | Apache-2.0 | PDF text extraction |
+| `jszip` | 3.10.1 | MIT (dual MIT / GPL-3.0, used under MIT) | DOCX / PPTX / XLSX unpacking |
+| `exceljs` (via `workdsh-tabular`) | see `workdsh-tabular` | MIT | CSV / XLSX text extraction |
+| `zod` | 4.6.6 | MIT | Record validation |
+| `@deepseek-ai/schemastery` | 3.19.0 | MIT | Settings schema |
 
-- Version: 0.1.7-alpha.1
-- License: MIT
-- Source: https://www.npmjs.com/package/@deepseek-ai/dsh-credentials
-- Use: Resolving the embedding and rerank API Keys through the official credential reference seam at retrieval time.
-
-## @deepseek-ai/schemastery
-
-- Version: 3.18.3
-- License: MIT
-- Source: https://www.npmjs.com/package/@deepseek-ai/schemastery
-- Use: Declaring the plugin's live `Config` schema for embedding and rerank settings.
-
-## @modelcontextprotocol/sdk
-
-- Version: 1.30.0
-- License: MIT
-- Source: https://www.npmjs.com/package/@modelcontextprotocol/sdk
-- Use: Streamable HTTP server and transport for the `/knowledge/mcp` external endpoint (KB-07).
-
-## zod
-
-- Version: 4.4.3
-- License: MIT
-- Source: https://www.npmjs.com/package/zod
-- Use: Runtime validation of base, rule, session, document, chunk and vector records persisted in the two storage domains.
-
-## Scope
-
-This package ships no embedding model assets and no model weights, so it carries no
-model license obligations. Only the plugin's own runtime dependencies are listed above.
-The two `@deepseek-ai/*` entries are official Harness packages installed as ordinary
-runtime dependencies of this plugin; the remaining official Harness/Cordis framework
-packages are peer dependencies owned by the Harness installation, not redistributed
-here. Embedding and rerank providers are reached over HTTP at runtime and are deployed
-and licensed by the operator; see `docs/design/knowledge/plan.md`.
+Official Harness and Cordis packages are peer dependencies of the installation and are not
+redistributed here. No model assets or weights are shipped; embedding and rerank services
+are reached over HTTP and licensed by the operator.

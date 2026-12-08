@@ -1,5 +1,5 @@
 /**
- * OW-03 请示（request）专属规则（issue-003）。
+ * OW-03 请示（request）专属规则。
  * 移植自 `gongwen-skill@2.15.0` rules/official/request.yaml（MIT, (c) 2026 Jose AI）。
  * CHK-R001/CHK-R003 移植；CHK-R002（一文一事）为语义判断，超出声明式断言能力，未移植（见 NOTICE）。
  */

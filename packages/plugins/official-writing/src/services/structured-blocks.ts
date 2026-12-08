@@ -1,5 +1,5 @@
 /**
- * OW-06 结构化块投影（issue-006）。
+ * OW-06 结构化块投影。
  *
  * 模型在官方会话内产出**结构化块**（kind + 文本 + heading 层级），本模块负责三件事：
  * 1. 校验并规范化模型声明的块（`normalizeGeneratedBlocks`）：kind 合法、heading 必带

@@ -20,7 +20,7 @@ export interface CreateDraftInput {
   readonly citations?: readonly KbCitationInput[];
   /** 伴随报告只带问题列表；draftId/draftRevision 由本构造以本草稿覆写（强绑定）。 */
   readonly normReport?: { readonly issues: readonly NormIssueInput[] };
-  /** 优化来源稿号（2026-11-16）：优化生成的版本记录其来源稿号，供页面展示来源。 */
+  /** 优化来源稿号：优化生成的版本记录其来源稿号，供页面展示来源。 */
   readonly optimizedFrom?: number;
   /** 草稿 ID；缺省生成 `ow-draft-<uuid>`（测试可注入固定值）。 */
   readonly id?: string;

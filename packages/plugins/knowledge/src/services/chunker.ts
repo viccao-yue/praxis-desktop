@@ -1,5 +1,5 @@
 /**
- * Recursive chunking engine (D17 / P1-13, KB-04; plan §7.2).
+ * Recursive chunking engine.
  *
  * Splits a CONVERTED markdown document (the library revision content — the
  * chunk offset coordinate system per plan §6) into chunks with WeKnora-aligned
@@ -33,7 +33,7 @@
  *     breadcrumb). It must NOT go into `content`: the header is not contiguous
  *     with the continuation rows, and prepending it would break the offset
  *     invariant. `contextHeader` participates in `indexText`, so retrieval
- *     still sees the header (plan §7.2 "防止跨块表格丢表头").
+ *     still sees the header.
  *
  * The engine is a pure function — no storage, no services, no I/O.
  */
@@ -560,7 +560,7 @@ function sliceSpan(scan: Scan, span: Span): string {
 /**
  * Chunk one converted markdown document. Throws `KB_CHUNK_LIMIT` when the
  * result would exceed `maxChunks` — an explicit failure, never a silent
- * truncation (plan §7.2).
+ * truncation.
  */
 export function chunkMarkdown(markdown: string, config: ChunkEngineConfig): ChunkEngineResult {
   const { size, overlap, separators, maxChunks } = config;

@@ -2,6 +2,7 @@ import * as React from 'react';
 import { useState } from 'react';
 import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client';
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
+import { saveDownloadedFile, type DownloadedFile } from './download.js';
 
 /**
  * 一轮回答结束后的「信息来源」显示框。
@@ -39,7 +40,7 @@ export interface KnowledgeSourceMeta {
   readonly count: number;
   readonly truncated: boolean;
   readonly query?: string;
-  /** `turn`＝index 是会话轮次内全局编号（v14），客户端不重排；缺省为历史 per-call 编号。 */
+  /** `turn`＝index 是会话轮次内全局编号，客户端不重排；缺省为历史 per-call 编号。 */
   readonly numbering?: 'turn';
   readonly sources: readonly KnowledgeSourceItem[];
 }
@@ -182,7 +183,7 @@ interface ToolRootLike {
 /**
  * 合并本轮所有知识库工具结果的来源。
  *
- * v14 起：工具结果 meta 带 `numbering: 'turn'` 时，`index` 已是会话轮次内
+ * 工具结果 meta 带 `numbering: 'turn'` 时，`index` 已是会话轮次内
  * 全局编号（Host 侧注册表分配：多次检索/问答连续、同一 chunk 复用同号），这
  * 里只按 chunk 去重并按 index 排序——正文 [n] 与来源框【n】由同一编号保证
  * 一致，客户端不再重排。
@@ -266,29 +267,12 @@ function sameView(left: TurnSourceView, right: TurnSourceView): boolean {
 
 /** 下载原件所需的客户端面（由 `client.tsx` 经 slot inject 注入）。 */
 export interface KnowledgeSourceHost {
-  downloadDocument?: (kbId: string, documentId: string) => Promise<{
-    readonly file_name: string;
-    readonly media_type: string;
-    readonly base64: string;
-  }>;
+  downloadDocument?: (kbId: string, documentId: string) => Promise<DownloadedFile>;
 }
 
-/** base64 → Blob → `<a download>`：不依赖任何 UI 组件，故障时只影响这一条。 */
 async function saveOriginal(host: KnowledgeSourceHost, source: KnowledgeSourceItem): Promise<void> {
   if (host.downloadDocument === undefined || source.kb_id === undefined || source.document_id === undefined) return;
-  const file = await host.downloadDocument(source.kb_id, source.document_id);
-  const binary = atob(file.base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  const url = URL.createObjectURL(new Blob([bytes], { type: file.media_type }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = file.file_name;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  // 交给浏览器接管下载后再回收，避免部分浏览器读到已吊销的 URL。
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  saveDownloadedFile(await host.downloadDocument(source.kb_id, source.document_id));
 }
 
 export const sourceCardCss = `

@@ -1,4 +1,4 @@
-// OW-09 人工编辑 / 导出 / 归档服务单测（issue-009）：真实存储栈 + 桩化的官方
+// OW-09 人工编辑 / 导出 / 归档服务单测：真实存储栈 + 桩化的官方
 // 协作面（office 工作副本、content_export 工具、fs、library）。覆盖验收：
 // updateDraft 乐观并发（冲突拒绝且不覆盖他人编辑）；export 格式收窄（pdf/md
 // 明确拒绝）；P0 阻断（结构化 reason/issues）；版式违规阻断（violations）；
@@ -6,7 +6,7 @@
 // （office import layout + content_export 复用 + fs 读字节 + library 归档）；
 // 归档同名冲突后缀重试（每次换 operationId）；带引用草稿导出引用完整；
 // office 缺席 loud 失败。docx 生成唯一经 office 插件，无 spawn/execFile/md2docx。
-// OW-11 页面导出（2026-11-02）：三页各自「对象 → 块投影 → office renderDocx」，
+// OW-11 页面导出：三页各自「对象 → 块投影 → office renderDocx」，
 // 写作页草稿**不做规范闸门**（用户明确纠正：草稿本就没有规范检查，直接导出）。
 import { test } from "node:test";
 import assert from "node:assert/strict";

@@ -222,12 +222,7 @@ export function instanceLayout(root) {
     memberHome: memberId => join(memberRoot(memberId), 'home'),
     memberLog: memberId => join(instanceRoot, 'logs', `${assertMemberId(memberId)}.log`),
     memberDocuments: memberId => join(memberRoot(memberId), 'home', 'documents'),
-    /**
-     * The instance-wide knowledge store. Every member host points its knowledge
-     * plugin here, so one member's upload is the next member's document. It is
-     * deliberately NOT under `members/`: a per-member root would reintroduce the
-     * private-home split this whole directory exists to remove.
-     */
+    /** Instance-wide knowledge store; deliberately outside `members/` so every member sees one copy. */
     sharedKnowledge: join(instanceRoot, 'shared', 'knowledge'),
   }
 }
@@ -282,13 +277,8 @@ export function doorPatch(layout, memberId, policy, role = 'member') {
     '# these services, so a member host without them boots with those plugins merely',
     '# pending — present in the composition and absent from the product.',
     '#',
-    '# `autoBindFixedMemberSessions` is what makes a team-organization member usable at all:',
-    '# this process IS one member (`identity-local` pins the principal, `organizationKind` is',
-    '# team), so a Session created here can safely be bound to that member as its owner.',
-    '# Without it every tool call is denied with `access/runtime-unbound` — the model becomes',
-    '# unable to search a knowledge base, run a shell or open a page, while the page UI (which',
-    '# never passes through tools/pre-execute) still looks perfectly healthy. Desktop writes',
-    '# the same two rows from its own installation patch.',
+    '# This process IS one member, so its Sessions may be bound to that member as owner;',
+    '# without `autoBindFixedMemberSessions` every tool call is denied (access/runtime-unbound).',
     '- insert:',
     '    - id: workdsh-audit',
     '      name: workdsh-plugin-audit',
@@ -313,10 +303,7 @@ export function doorPatch(layout, memberId, policy, role = 'member') {
     '# The organization owns the credential store; every member host reads it.',
     credentialsPatchRow(layout.credentialsFile).trimEnd(),
     '',
-    '# One knowledge base for the whole organization: every member host points its',
-    '# knowledge plugin at the same instance-wide store, so whoever uploads a file,',
-    '# every other member can list, search, preview and download it. Writes are made',
-    '# safe across member processes by the plugin own file lock + atomic replace.',
+    '# One instance-wide knowledge store shared by every member host (file lock + atomic replace).',
     '- id: workdsh-knowledge',
     "  name: 'workdsh-plugin-knowledge'",
     '  config:',
@@ -420,9 +407,7 @@ export function prepareMemberInstance(layout, memberId) {
   // The first-use Workspace root exists up front: the controller creates its leaf
   // directory lazily, but the root is this member's, never the host account's.
   mkdirSync(layout.memberDocuments(memberId), { recursive: true })
-  // The shared knowledge store must exist before the first member host opens it:
-  // the plugin creates it too, but doing it here means "whoever boots first" is
-  // never a question and the directory is visible in the instance layout.
+  // The shared knowledge store exists before any member host opens it.
   mkdirSync(layout.sharedKnowledge, { recursive: true })
   const profile = ensureSharedProfile(layout)
   const patch = doorComposition(layout, memberId)

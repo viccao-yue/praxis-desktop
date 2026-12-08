@@ -1,4 +1,3 @@
-import * as React from 'react';
 import { useCallback, useEffect, useState } from 'react';
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import type { KbTaskReference } from 'workdsh-contracts/knowledge';
@@ -6,7 +5,7 @@ import type { KnowledgeClient } from './management.js';
 import { listenForKnowledgeSelection, notifyKnowledgeSelectionChanged, requestKnowledgePicker } from './knowledge-selection-events.js';
 
 /**
- * Composer 已选知识库 chips（v9）。数据只来自服务端 `selection.get`（标题实时
+ * Composer 已选知识库 chips。数据只来自服务端 `selection.get`（标题实时
  * 由库表解析，归档库在服务端就被剔除），本组件不缓存任何库对象；移除即整组
  * 覆盖写回，因此不会出现"界面有、服务端没有"的第二份状态。
  */

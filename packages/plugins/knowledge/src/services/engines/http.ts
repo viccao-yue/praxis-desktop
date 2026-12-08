@@ -1,5 +1,5 @@
 /**
- * Transport for the retrieval engine adapters (KB-05).
+ * Transport for the retrieval engine adapters.
  *
  * Mirrors the OCR plugin's engine transport (packages/plugins/ocr/.../http.ts)
  * but maps to the knowledge error model: connection-layer failures (host

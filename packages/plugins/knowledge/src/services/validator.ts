@@ -1,5 +1,5 @@
 /**
- * Chunk quality validation (D17 / P1-13, KB-04; plan §7.3).
+ * Chunk quality validation.
  *
  * The five WeKnora-aligned checks run over the FINAL chunk list of one
  * document. Reconciliation note (documented for review): rule 2 ("oversized

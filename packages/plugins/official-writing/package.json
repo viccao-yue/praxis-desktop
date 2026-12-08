@@ -17,8 +17,6 @@
   },
   "files": [
     "dist",
-    "README.md",
-    "CHANGELOG.md",
     "NOTICE",
     "cordis.patch.yml",
     "resources/skills"
@@ -26,7 +24,7 @@
   "scripts": {
     "build": "pnpm --filter workdsh-contracts build && pnpm --filter workdsh-converters build && tsc -p tsconfig.json && node ../../../packages/tooling/scripts/build-official-writing.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "pnpm -r run build && node --test \"tests/**/*.test.mjs\""
+    "test": "pnpm run build && node --test \"tests/**/*.test.mjs\""
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.1.0",

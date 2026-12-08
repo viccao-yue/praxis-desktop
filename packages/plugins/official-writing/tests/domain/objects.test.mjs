@@ -1,4 +1,4 @@
-// OW-05 领域对象单测（issue-005）：Outline / Draft / CitationBinding / NormReport
+// OW-05 领域对象单测：Outline / Draft / CitationBinding / NormReport
 // 的纯构造与校验。覆盖：结构校验拒绝（空节/空正文/坏引用/坏问题）、summary 现算
 // 派生、报告与草稿修订强绑定。esbuild 打包后以 node:test 运行。
 import { test } from "node:test";

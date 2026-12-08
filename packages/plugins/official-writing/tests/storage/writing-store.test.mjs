@@ -1,4 +1,4 @@
-// OW-05 存储域单测（issue-005）：真实 Storage + JSON backend + StorageDomain 栈，
+// OW-05 存储域单测：真实 Storage + JSON backend + StorageDomain 栈，
 // 覆盖验收条件——对象创建/读取、修订只追加与单调递增、跨组织默认拒绝、伪造
 // actor 拒绝、sessionId 外键式绑定校验、重启持久化（effect 拥有 close）。
 // esbuild 打包插件源（node_modules 全部 external，保证 cordis/存储栈单一模块身份）。

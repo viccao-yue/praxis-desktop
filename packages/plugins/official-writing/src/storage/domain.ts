@@ -1,5 +1,5 @@
 /**
- * Storage layout for the official-writing plugin (OW-05, issue-005; plan §6).
+ * Storage layout for the official-writing plugin.
  *
  * ONE domain, `workdsh_official_writing`, `per-record` layout: draft content is
  * the large and growing part (every revision is a full document), so each record
@@ -76,7 +76,7 @@ export type StoredCitation = z.infer<typeof citationSchema>;
 
 /**
  * Stored normalization report, embedded on the draft revision it belongs to.
- * Structural invariants (plan §7「报告与草稿修订绑定」): the report's
+ * Structural invariants: the report's
  * `draftId`/`draftRevision` must equal the owning draft revision's identity —
  * a stale report can never masquerade as the current state; and `summary`
  * must equal the severity counts of `issues` (the service derives it, the
@@ -124,7 +124,7 @@ export const writingSessionRecordSchema = z.object({
   currentDraftId: bounded.optional(),
   createdAt: iso,
   updatedAt: iso,
-  /** Archive semantics (2026-10-27): deletion = archivedAt stamp; records and history stay on the medium. */
+  /** Archive semantics: deletion = archivedAt stamp; records and history stay on the medium. */
   archivedAt: iso.optional(),
 });
 
@@ -370,9 +370,9 @@ export const officialWritingDomainSpec = defineDomain({
     // 公文记录（2026-10-27 第四轮需求④）：加性新增表，版本线不变（per-record 后端
     // 按 <unit>/<table>/<key>.json 存储，既有表数据与版本均不受影响）。
     records: domainTable<string, WritingRecordRecord>(writingRecordSchema),
-    // 页面输入快照（2026-11-02 第九轮需求）：同样是加性新增表，版本线不变。
+    // 页面输入快照：同样是加性新增表，版本线不变。
     inputs: domainTable<string, SessionInputRecord>(sessionInputRecordSchema),
-    // 模型生成任务（2026-11-02 第十轮需求）：同样是加性新增表，版本线不变。
+    // 模型生成任务：同样是加性新增表，版本线不变。
     tasks: domainTable<string, WritingTaskRecord>(writingTaskRecordSchema),
   },
 });
@@ -414,5 +414,5 @@ export const inputKey = (sessionId: string) => keyPart(`input-${sessionId}`);
 export const blankInputKey = (organizationId: string, principalId: string) =>
   keyPart(`blank-${organizationId}-${principalId}`);
 
-/** 模型生成任务键（2026-11-02 第十轮）：任务 ID 即键。 */
+/** 模型生成任务键：任务 ID 即键。 */
 export const taskKey = (taskId: string) => keyPart(taskId);

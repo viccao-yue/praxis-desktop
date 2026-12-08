@@ -1,4 +1,4 @@
-// OW-04 页面入口 Slot 配对单测（issue-004）：main 面板与 sidebar.panellist 导航项
+// OW-04 页面入口 Slot 配对单测：main 面板与 sidebar.panellist 导航项
 // 同 key 配对；两项注册均由 ctx.effect 拥有且可完整撤销。Node 环境可测（无 React）。
 import { test } from "node:test";
 import assert from "node:assert/strict";

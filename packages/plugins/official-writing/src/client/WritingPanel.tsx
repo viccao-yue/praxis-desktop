@@ -196,10 +196,10 @@ export function WritingPanel(props: PropsRuntime<"main"> & WritingPanelFace): Re
   // 需求⑥：草稿默认只读展示，点「人工编辑」后才进入编辑态。
   const [manualEditing, setManualEditing] = useState(false);
   const [candidates, setCandidates] = useState<readonly KbCitation[] | undefined>(undefined);
-  // 2026-11-02：材料引用新增资料库来源（与知识库候选同形，共用选定与绑定链路）。
+  // 材料引用新增资料库来源（与知识库候选同形，共用选定与绑定链路）。
   const [libraryCandidates, setLibraryCandidates] = useState<readonly KbCitation[] | undefined>(undefined);
   const [materialBases, setMaterialBases] = useState<readonly MaterialBaseView[]>([]);
-  // 材料引用来源可用性（2026-11-11）：undefined = 尚未探测；探测后按在场性显示来源。
+  // 材料引用来源可用性：undefined = 尚未探测；探测后按在场性显示来源。
   const [materialAvailability, setMaterialAvailability] = useState<MaterialsAvailabilityView | undefined>(undefined);
   const [selectedMaterials, setSelectedMaterials] = useState<readonly KbCitation[]>([]);
   // 需求③：材料引用说明（告知模型如何使用材料——引用原文 or 风格仿写）。
@@ -208,9 +208,9 @@ export function WritingPanel(props: PropsRuntime<"main"> & WritingPanelFace): Re
   const [imitateInstruction, setImitateInstruction] = useState("");
   /** 详细内容（事由，2026-11-04）：主题装不下的完整背景说明，随快照实时保存。 */
   const [subjectDetail, setSubjectDetail] = useState("");
-  // 2026-11-02 第九轮：来源/所选库/检索词由面板提升到宿主受控，随输入快照自动保存。
+  // 来源/所选库/检索词由面板提升到宿主受控，随输入快照自动保存。
   const [materialSource, setMaterialSource] = useState<MaterialSource>("knowledge");
-  // 多库（M2 优化二）：选中的知识库列表，与检索失败的库。
+  // 多库：选中的知识库列表，与检索失败的库。
   const [materialKbIds, setMaterialKbIds] = useState<readonly string[]>([]);
   const [materialFailures, setMaterialFailures] = useState<MaterialSearchView["failures"]>([]);
   const [materialQuery, setMaterialQuery] = useState("");
@@ -537,7 +537,7 @@ export function WritingPanel(props: PropsRuntime<"main"> & WritingPanelFace): Re
         (fresh.currentDraftId ? draftList.find((item) => item.id === fresh.currentDraftId) : undefined) ?? draftList.at(-1);
       setDraft(preferredDraft);
       setOutlineId(outlineList.at(-1)?.id);
-      // 2026-11-02 第九轮：不再清空检索候选/已选材料——它们是用户输入，刷新服务端
+      // 不再清空检索候选/已选材料——它们是用户输入，刷新服务端
       // 派生视图（提纲/草稿）不应让用户重选材料。
       return { preferred: preferredDraft, draftList };
     },
@@ -557,7 +557,7 @@ export function WritingPanel(props: PropsRuntime<"main"> & WritingPanelFace): Re
     }).finally(() => {
       if (!alive.current) return;
       setLoading(false);
-      // 2026-11-02 第九轮：进入模块即恢复空白页未完成的输入（上次编辑未保存就离开
+      // 进入模块即恢复空白页未完成的输入（上次编辑未保存就离开
       // 页面时，回来继续写而不是重写）。会话内容仍只在点开该会话时恢复。
       void restoreInputs(undefined, navEpoch.current);
     });
@@ -569,7 +569,7 @@ export function WritingPanel(props: PropsRuntime<"main"> & WritingPanelFace): Re
    * actor 判定，不依赖会话）。此前经 writeRun 会中止进行中的生成（新会话创建后
    * 本 effect 立即触发），导致提纲/材料/草稿永远不显示——教训保留：任何后台
    * 加载禁止走可中止运行面。
-   * 2026-11-11：先探测知识库/资料库插件在场性——缺席的来源不加载、UI 隐藏；
+   * 先探测知识库/资料库插件在场性——缺席的来源不加载、UI 隐藏；
    * 两者皆缺时材料引用框只显示安装提示，不再把 unavailable 错误抛给用户。
    */
   useEffect(() => {
@@ -600,7 +600,7 @@ export function WritingPanel(props: PropsRuntime<"main"> & WritingPanelFace): Re
   /**
    * 重置服务端派生视图（新建/删除会话时）：只清提纲/草稿等由服务端派生的展示，
    * 用户手填内容（提纲编辑草稿、材料引用说明、选定材料、检索条件）保留——它们已
-   * 随输入快照迁移到新会话，清掉等于让用户重写（2026-11-02 第九轮）。
+   * 随输入快照迁移到新会话，清掉等于让用户重写。
    */
   const resetWorkspace = (): void => {
     setOutlines([]);
@@ -738,7 +738,7 @@ export function WritingPanel(props: PropsRuntime<"main"> & WritingPanelFace): Re
     setMaterialKbIds([]);
     setMaterialQuery("");
     void lightRun(async () => {
-      // 2026-11-16：currentDraftId 从服务端重读（点开时列表里的 target 可能是旧快照，
+      // currentDraftId 从服务端重读（点开时列表里的 target 可能是旧快照，
       // 上次优化的是旧版本时旧指针会选中错版本）。
       const [outlineList, draftList, sessionList] = await Promise.all([
         management.outlinesList(target.id),
@@ -863,7 +863,7 @@ export function WritingPanel(props: PropsRuntime<"main"> & WritingPanelFace): Re
         if (!alive.current) return;
         setManualEditing(false);
         setOptimizeDirection("");
-        // 2026-11-17：生成/优化完成后不在顶部显示提示文案（「草稿已生成：第X版。」
+        // 生成/优化完成后不在顶部显示提示文案（「草稿已生成：第X版。」
         // 与「优化完成：由第X版优化而来。」均由用户要求去除）。
         setNotice(undefined);
       });
@@ -1011,7 +1011,7 @@ export function WritingPanel(props: PropsRuntime<"main"> & WritingPanelFace): Re
 
   /**
    * 引用检索（searchMaterialsAcross 同一业务服务；与 ow_cite 检索候选共用）。
-   * 多库（M2 优化二）：一次带上全部选中的库，Host 合并去重后返回；失败库随结果
+   * 多库：一次带上全部选中的库，Host 合并去重后返回；失败库随结果
    * 带回，页面提示「哪些库没查到」，不阻断其余库的候选。
    * 走轻量异步面（不占用可中止写作运行面——后台加载禁止中止进行中的生成）。
    */
@@ -1023,7 +1023,7 @@ export function WritingPanel(props: PropsRuntime<"main"> & WritingPanelFace): Re
       setMaterialFailures(found.failures);
     });
 
-  /** 资料库材料检索（2026-11-02）：同一业务服务 searchLibraryMaterials，候选与
+  /** 资料库材料检索：同一业务服务 searchLibraryMaterials，候选与
    * 知识库同为 `KbCitation` 形态，选定后共用绑定与【引用N】编号链路。 */
   const searchLibraryCitations = (query: string): Promise<void> =>
     lightRun(async () => {
@@ -1043,7 +1043,7 @@ export function WritingPanel(props: PropsRuntime<"main"> & WritingPanelFace): Re
    * 会话一致时原地生成（历史会话上继续写作）；主题被修改或无会话时自动创建独立
    * 会话与骨架提纲。
    *
-   * 2026-11-02 第十轮：「建会话/建骨架提纲」是毫秒级前置准备，仍在页面侧完成；
+   * 「建会话/建骨架提纲」是毫秒级前置准备，仍在页面侧完成；
    * 模型生成改为服务端任务（`tasks.start`，kind=compose）——切页签/切模块/关闭
    * 或刷新浏览器都不中断，重进模块由 `tasks.list` 恢复「进行中」与结果。
    */

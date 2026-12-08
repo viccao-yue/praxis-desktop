@@ -1,5 +1,5 @@
 /**
- * Storage entry for the official-writing plugin (OW-05, issue-005).
+ * Storage entry for the official-writing plugin.
  *
  * `openOfficialWritingDomain` is the only sanctioned seam from a Host context
  * to the durable writing data: it opens the single official domain

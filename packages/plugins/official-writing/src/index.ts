@@ -1,5 +1,5 @@
 /**
- * Official-writing Host 插件入口（OW-10，方案 §6/§9）。
+ * Official-writing Host 插件入口。
  *
  * 装配（官方 Loader/Profile/Cordis，见 cordis.patch.yml）：
  * - `OfficialWritingService`：唯一业务服务（存储域 `workdsh_official_writing`）；
@@ -17,7 +17,6 @@ import type { ConnectionRpcResult, HostConnectionHandle } from "@deepseek-ai/dsh
 import type { ActorContext, IdentityService } from "workdsh-contracts";
 import type { KnowledgeService } from "workdsh-contracts/knowledge";
 import type { LibraryService } from "workdsh-contracts/library";
-import type { OfficeContentService } from "workdsh-contracts/office";
 import type { KbCitation, OutlineSection } from "workdsh-contracts/official-writing";
 import { OfficialWritingError } from "./domain/errors.js";
 import { decodeCanonicalBase64, DOCX_MAX_BYTES } from "./services/doc-text.js";
@@ -124,14 +123,13 @@ export async function apply(ctx: Context): Promise<void> {
     name: "workdsh-official-writing-governance-bridge",
     inject: ["workdshIdentity", "workdshOfficialWriting"],
     apply(bridge: Context): void {
-      console.log("[workdsh:official-writing] apply: workdshIdentity resolved via inject");
       const ow = (bridge as Context & { workdshOfficialWriting: OfficialWritingService }).workdshOfficialWriting;
       ow.attachGovernance((bridge as Context & { workdshIdentity: IdentityService }).workdshIdentity);
     },
   });
 
   // 2) 可选协作装配（见 attachCollaborator 注释；刻意不 await，缺席不阻塞装配）：
-  //    知识库材料引用（D17）、导出归档（P1-06）、官方模型运行时 + 组织默认模型
+  //    知识库材料引用、导出归档、官方模型运行时 + 组织默认模型
   //    （页面按钮生成初稿）。docx 生成不在此列——它是本插件自己的纯函数。
   attachCollaborator(ctx, "knowledge", ["workdshKnowledge"], (scope) => ({
     knowledge: (scope as Context & { workdshKnowledge?: KnowledgeService }).workdshKnowledge,
@@ -251,7 +249,7 @@ function parseInputSnapshot(value: unknown): SessionInputSnapshotInput | undefin
   const docType = text(item.docType, 128);
   const subject = text(item.subject, 256);
   const materialInstruction = text(item.materialInstruction, 4_000);
-  // 多库（M2 优化二）：新页面传 materialKbIds；只传 materialKbId 的旧页面退化为单库。
+  // 多库：新页面传 materialKbIds；只传 materialKbId 的旧页面退化为单库。
   const materialKbIds = Array.isArray(item.materialKbIds)
     ? item.materialKbIds.filter((raw): raw is string => typeof raw === "string" && raw.length <= 512)
     : undefined;
@@ -329,7 +327,7 @@ function parseDocSource(
 }
 
 /**
- * 挂载页面 Remote（OW-10）：`/api/workdsh-official-writing` 的 Host 半边。
+ * 挂载页面 Remote：`/api/workdsh-official-writing` 的 Host 半边。
  * 路由注册在官方 `connection.fetch` 精确路径表上，Host/Origin fencing 与浏览器
  * 认证由载体先行完成；actor 是当前登录主体档案（不接收客户端伪造）。
  * 注销归 `ctx.effect`：卸载 scope 即摘除路由，命名空间随之下线（404）。
@@ -455,14 +453,14 @@ export function registerOfficialWritingConnection(ctx: Context): void {
             ok(await ow.optimizeDraft(actor, payload.draftId, payload.expectedRevision, payload.direction, request.signal, payload.thinking === true)),
           );
         }
-        // 页面导出（OW-11）：草稿正文 → docx 字节（canonical base64 直下）。
+        // 页面导出：草稿正文 → docx 字节（canonical base64 直下）。
         // 刻意**不做规范闸门**——用户明确要求写作页草稿直接导出；见服务层注释。
         if (endpoint === "drafts.export" && isNonEmptyString(payload.draftId)) {
           return Response.json(ok(await ow.exportDraftDocument(actor, payload.draftId)));
         }
 
         // ---- 引用 ----
-        // 多库（M2 优化二）：`kbIds` 数组优先，`kbId` 单库保留兼容。应答形状统一为
+        // 多库：`kbIds` 数组优先，`kbId` 单库保留兼容。应答形状统一为
         // `{ citations, failures }`——失败库随结果带回，页面据此提示「哪些库没查到」，
         // 而不是把整次检索判死。
         if (
@@ -491,12 +489,12 @@ export function registerOfficialWritingConnection(ctx: Context): void {
         if (endpoint === "materials.bases") {
           return Response.json(ok(await ow.listMaterialBases(actor, request.signal)));
         }
-        // 材料引用来源可用性（2026-11-11 需求）：知识库/资料库插件在场检测，
+        // 材料引用来源可用性：知识库/资料库插件在场检测，
         // 前端据此显示/隐藏对应来源，两者皆缺时提示安装。
         if (endpoint === "materials.availability") {
           return Response.json(ok(ow.collaboratorAvailability()));
         }
-        // 资料库来源（2026-11-02 需求）：与知识库候选同形回传，前端共用选定/绑定链路。
+        // 资料库来源：与知识库候选同形回传，前端共用选定/绑定链路。
         if (endpoint === "materials.librarySearch" && isNonEmptyString(payload.query)) {
           return Response.json(ok(await ow.searchLibraryMaterials(actor, payload.query, request.signal)));
         }
@@ -532,7 +530,7 @@ export function registerOfficialWritingConnection(ctx: Context): void {
           await ow.deleteRecord(actor, payload.recordId);
           return Response.json(ok({ deleted: true }));
         }
-        // 页面导出（OW-11）：改写结果 / 检查报告 → docx 字节（canonical base64 直下）。
+        // 页面导出：改写结果 / 检查报告 → docx 字节（canonical base64 直下）。
         if (endpoint === "records.export" && isNonEmptyString(payload.recordId)) {
           return Response.json(ok(await ow.exportRecordDocument(actor, payload.recordId)));
         }

@@ -1,8 +1,8 @@
 /**
- * Ingest rule service (D17 / P1-13, KB-04).
+ * Ingest rule service.
  *
  * Owns the rule-side half of the ingest pipeline: the default rule, input
- * normalization with the WeKnora-aligned clamping semantics (plan §7.2) and
+ * normalization with the WeKnora-aligned clamping semantics and
  * the rule CRUD slice of `KnowledgeService` — `createBase` carries its rule
  * through `createForBase`, later edits go through `updateRule`, which is the
  * only mutation and requires the `manage` access action (plan "多用户管理";
@@ -13,31 +13,31 @@
  * Nothing else may open the domains (single-open per domain name is enforced
  * by the storage facility), so this class never touches `storageDomain`.
  *
- * ADR-0019: governance/library contract types are imported `type`-only; the
+ * governance/library contract types are imported `type`-only; the
  * runtime values (KbError, actionAccess, assertSameOrganization, …) come from
  * `../domain/values.js`.
  */
 import { randomUUID } from 'node:crypto';
-import type { KvTable } from '@deepseek-ai/dsh-storage-domain';
+import type { KnowledgeTable } from '../storage/shared-store.js';
 import type { AccessService, ActorContext, AuditOutcome, AuditService, ResourceOwner } from 'workdsh-contracts';
 import type { IngestRule, IngestRuleInput, KbChunkConfig, KbIndexingStrategy } from 'workdsh-contracts/knowledge';
 import type { KnowledgeBaseRecord, IngestRuleRecord } from '../storage/domain.js';
 import { baseKey, ruleKey } from '../storage/domain.js';
 import { actionAccess, assertActorContext, assertSameOrganization, KbError, KNOWLEDGE_RESOURCE_DOMAIN } from '../domain/values.js';
 
-/** Single-file ceiling aligned with the library (plan §7.1). */
+/** Single-file ceiling aligned with the library. */
 export const DEFAULT_MAX_BYTES = 50 * 1024 * 1024;
-/** WeKnora-aligned chunk defaults (plan §7.2). */
+/** WeKnora-aligned chunk defaults. */
 export const DEFAULT_CHUNK_SIZE = 512;
 export const DEFAULT_CHUNK_OVERLAP = 80;
 export const DEFAULT_SEPARATORS = Object.freeze(['\n\n', '\n', '。'] as const);
-/** Project-added runaway guard (plan §7.2): exceeding it fails KB_CHUNK_LIMIT. */
+/** Project-added runaway guard: exceeding it fails KB_CHUNK_LIMIT. */
 export const DEFAULT_MAX_CHUNKS = 5000;
 /** Absolute rune ceiling for one chunk — the engine force-splits beyond it. */
 export const ABSOLUTE_CHUNK_SIZE_CEILING = 7500;
 export const DEFAULT_RETRY_MAX_ATTEMPTS = 3;
 /**
- * Format whitelist default, aligned with the library (plan §7.1): dotted
+ * Format whitelist default, aligned with the library: dotted
  * lowercase, matching the library's `extensionKinds` keys (`'.md'`, `'.pdf'`,
  * …) and the file-extension comparison in admission.
  */
@@ -115,7 +115,7 @@ export function assertValidNamePattern(pattern: string): string {
  * 7500-rune absolute ceiling (rejected, matching the storage schema's
  * `superRefine` which stays the persistence backstop). `tokenLimit` only
  * widens the budget check at chunking time; `parentChild` stays a
- * contract-preserved field that 0.1 does not implement (plan §7.2).
+ * contract-preserved field that 0.1 does not implement.
  */
 export function normalizeChunkConfig(input: Partial<KbChunkConfig> | undefined): KbChunkConfig {
   const size = requireInt(input?.size ?? DEFAULT_CHUNK_SIZE, 'chunk.size', 1, ABSOLUTE_CHUNK_SIZE_CEILING);
@@ -144,11 +144,11 @@ export function normalizeChunkConfig(input: Partial<KbChunkConfig> | undefined):
   };
 }
 
-/** The only indexing shape 0.1 supports (plan §7.4): `keyword` always on, wiki/graph contract-pinned false. */
+/** The only indexing shape 0.1 supports: `keyword` always on, wiki/graph contract-pinned false. */
 export const DEFAULT_INDEXING = Object.freeze({ keyword: true, vector: false, wiki: false, graph: false } as const);
 
 /**
- * Validate the indexing switches (plan §7.4): the contract pins `keyword` to
+ * Validate the indexing switches: the contract pins `keyword` to
  * `true` and `wiki`/`graph` to `false`; only `vector` is caller-selectable.
  * A stored/typed input that violates this would produce a record the storage
  * schema rejects later — fail it here with the offending field instead.
@@ -243,8 +243,8 @@ export function recordFieldsFromInput(normalized: IngestRuleInput) {
 
 export interface IngestRuleServiceDeps {
   /** The two `bases`-domain tables, opened and owned by the KB-03 manager. */
-  readonly bases: KvTable<string, KnowledgeBaseRecord>;
-  readonly rules: KvTable<string, IngestRuleRecord>;
+  readonly bases: KnowledgeTable<string, KnowledgeBaseRecord>;
+  readonly rules: KnowledgeTable<string, IngestRuleRecord>;
   readonly access: AccessService;
   readonly audit: AuditService;
   /** Injectable clock (ms); tests fix it. */

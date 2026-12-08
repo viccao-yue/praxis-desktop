@@ -1,22 +1,8 @@
 /**
- * Governance adapter（治理栈可选化 / 单人模式降级，方案：
- * docs/design/governance-optional-official-writing.md §3、母方案 §4/§5）。
+ * 治理适配层：业务代码只调本 adapter，不直接碰 `ctx.workdsh*`。
  *
- * 公文插件仅硬依赖 identity（无 access / audit），因此模式判定规则为：
- * `workdshIdentity` 在场 → governed；缺失 → single-user（母方案 §4.3 的
- * "三服务全查"规则针对使用全部三服务的插件，公文无授权/审计面，不适用）。
- *
- * 模式在装配期一次性探测（`ctx.reflect.get(name, false)`，G-PROBE 六用例
- * 实证：兄弟插件服务可见、缺失返回 undefined、装配期快照稳定——后装底座
- * 不切模式，仅提示重启）。业务代码统一只调用 adapter，不再直接触碰
- * `ctx.workdsh*`（cordis 规则：未声明 inject 的属性读取会抛错，因此 governed
- * 路径也在探测时一次性捕获服务引用，而非逐点属性读取）。
- *
- * 这不新建第二套身份体系：governed 路径仍全部走官方 identity 服务，single-user
- * 是显式降级分支（固定 actor `local-owner`/`local`，非匿名兜底）。用户
- * 2026-10-29 指令对"禁止本地 owner 回退"硬约束的有条件豁免仅限治理栈完全
- * 缺失时生效（母方案 §3）。adapter 载体沿用 knowledge 已定案的插件本地同构
- * 类型模式（不入 contracts）。
+ * 公文只依赖 identity（无授权/审计面）：`workdshIdentity` 在场 → governed；缺席 →
+ * single-user（固定 actor `local-owner`/`local`）。身份服务晚到时由 index.ts 的治理桥补位。
  */
 import { randomUUID } from "node:crypto";
 import type { Context } from "@deepseek-ai/cordis";
@@ -24,7 +10,7 @@ import type { ActorContext, IdentityService } from "workdsh-contracts";
 
 export type GovernanceMode = "governed" | "single-user";
 
-/** 单人模式固定 actor 语义（母方案 §5 表）。 */
+/** 单人模式固定 actor 语义。 */
 export const SINGLE_USER_PRINCIPAL_ID = "local-owner";
 export const SINGLE_USER_ORGANIZATION_ID = "local";
 

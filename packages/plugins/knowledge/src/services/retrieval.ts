@@ -1,5 +1,5 @@
 /**
- * Retrieval service (D17 / P1-13, KB-05; plan §3.2/§3.3).
+ * Retrieval service.
  *
  * Hybrid ranking over one knowledge base's chunks:
  *
@@ -13,7 +13,7 @@
  *      OCR dispatcher precedent); any mismatch is a loud
  *      `KB_RETRIEVAL_UNAVAILABLE`.
  *
- * NO BM25 FALLBACK (issue-006): a missing embedding config on a
+ * NO BM25 FALLBACK: a missing embedding config on a
  * vector-enabled base fails the search even when zero vectors are stored —
  * boundary order is (config missing → UNAVAILABLE) BEFORE (empty store →
  * empty vector leg). The "empty store → empty vector leg" boundary only
@@ -29,7 +29,7 @@
  * bases return the result-set-max-normalized BM25 score in [0,1];
  * vector-enabled bases return the RRF fused score (upper bound 2/(60+1)).
  */
-import type { KvTable } from '@deepseek-ai/dsh-storage-domain';
+import type { KnowledgeTable } from '../storage/shared-store.js';
 import type { ActorContext } from 'workdsh-contracts';
 import type { IngestRule, KbCitation, KbQuery } from 'workdsh-contracts/knowledge';
 import { assertActorContext, KbError } from '../domain/values.js';
@@ -50,7 +50,7 @@ import {
 import { RerankClient, resolveRerankConfig, type RerankSettings } from './engines/rerank.js';
 import { documentKey, chunkKey, vectorKey, type IngestRuleRecord, type KbChunkRecord, type KbDocumentRecord, type KbVectorRecord, type KnowledgeBaseRecord } from '../storage/domain.js';
 
-/** Reciprocal Rank Fusion constant (plan §3.3). */
+/** Reciprocal Rank Fusion constant. */
 export const RRF_K = 60;
 /** Candidate pool: M = max(topK * POOL_FACTOR, POOL_MIN), capped at POOL_CAP. */
 export const POOL_FACTOR = 4;
@@ -78,9 +78,9 @@ export interface RetrievalConfig {
 }
 
 export interface RetrievalTables {
-  readonly documents: KvTable<string, KbDocumentRecord>;
-  readonly chunks: KvTable<string, KbChunkRecord>;
-  readonly vectors: KvTable<string, KbVectorRecord>;
+  readonly documents: KnowledgeTable<string, KbDocumentRecord>;
+  readonly chunks: KnowledgeTable<string, KbChunkRecord>;
+  readonly vectors: KnowledgeTable<string, KbVectorRecord>;
 }
 
 export interface RetrievalDeps {
@@ -153,10 +153,10 @@ export class RetrievalService {
     if (!Number.isInteger(topK) || topK < 1 || topK > MAX_TOP_K) {
       throw new KbError('KB_PARSE_FAILED', `topK 必须是 [1, ${MAX_TOP_K}] 内的整数。`, { field: 'topK' });
     }
-    // Candidate pool M: both legs are cut to M before fusion (§3.3).
+    // Candidate pool M: both legs are cut to M before fusion.
     const poolSize = Math.min(Math.max(topK * POOL_FACTOR, POOL_MIN), POOL_CAP);
 
-    // 元数据过滤门（2026-11-11）：query.metadata 全键精确匹配的文档才留在候选
+    // 元数据过滤门：query.metadata 全键精确匹配的文档才留在候选
     // 集；命中元数据的文本检索也叠加元数据命中排名（见 metaRanking）。
     const metadataFilter = query.metadata;
     const metadataAllowed =
@@ -182,7 +182,7 @@ export class RetrievalService {
     const maxBm25 = bm25Hits.length > 0 ? bm25Hits[0].score : 0;
     const config = this.deps.config();
 
-    // 元数据文本命中（2026-11-11）：任一元数据值含检索词（大小写不敏感）的
+    // 元数据文本命中：任一元数据值含检索词（大小写不敏感）的
     // ready 文档进入一条文档级排名，按 RRF 并入综合分——正文不含关键词但
     // 标签命中的文档也能被检索到。
     const metadataTextRanking = (): string[] => {
@@ -350,7 +350,7 @@ export class RetrievalService {
    * `remaining` is the surviving store used for the generation gate and the
    * ceiling (no second scan here).
    *
-   * Generation policy (KB-05): if the kb's remaining vectors are uniform and
+   * Generation policy: if the kb's remaining vectors are uniform and
    * match the live config, proceed. If they mismatch: a document that HAD
    * vectors is allowed through (the explicit per-document retry rebuild
    * transition — the store becomes mixed, and SEARCH fails loud until every

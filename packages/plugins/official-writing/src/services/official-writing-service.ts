@@ -1,5 +1,5 @@
 /**
- * OW-06 写作主链路服务（issue-006）：提纲、初稿、续写与改写。
+ * OW-06 写作主链路服务：提纲、初稿、续写与改写。
  *
  * 职责边界（方案 §2/§7，issue Scope）：模型负责正文产出与补写——调用走官方会话
  * 与模型路由（Agent 在 Session 内生成内容后经 `src/tools/ow-tools.ts` 提交），
@@ -79,7 +79,7 @@ import {
   selectMaterialsByBudget,
   type ComposeMaterial,
 } from "./compose.js";
-import { assertCodePointLimit, decodeCanonicalBase64, DOCX_MAX_BYTES } from "./doc-text.js";
+import { assertCodePointLimit, DOCX_MAX_BYTES } from "./doc-text.js";
 
 declare module "@deepseek-ai/cordis" {
   interface Context {
@@ -89,8 +89,8 @@ declare module "@deepseek-ai/cordis" {
 }
 
 /**
- * 可选协作插件的公开契约引用：knowledge（D17）/ officeContent（P1-01）/ library
- * （P1-06）/ llm + agentDefaultModel（官方模型运行时）。Cordis `provide` 把实现
+ * 可选协作插件的公开契约引用：knowledge / officeContent / library /
+ * llm + agentDefaultModel（官方模型运行时）。Cordis `provide` 把实现
  * 存进提供方 fiber 的 store，属性读取只沿祖先 fiber 链查找——兄弟插件提供的服务
  * 对裸读不可见；因此由 `src/index.ts` 的 attach scope 经 Cordis `inject`
  * （registry 全局通知，跨 bundle 可见）解析后注入。缺席保持 undefined，各懒解析
@@ -161,17 +161,6 @@ export interface WritingAgentDefaultModel {
   currentSelection(): { readonly provider: string; readonly model: string };
 }
 
-/**
- * 官方 settings 控制器（`@deepseek-ai/dsh-api-settings-controller` SettingsController）
- * 的最小使用面：单人版「关闭思考」自动登记 llm-pi-ai 模型推理等级用。admin 插件
- * 模型配置页走同一官方服务热写（唯一真源仍是官方 settings，本插件只补齐缺失的
- * reasoningEfforts/compat 字段，不抢注 provider）。
- */
-interface WritingSettingsController {
-  describe(): Promise<{ readonly namespaces: readonly { readonly ns: string; readonly value?: unknown }[] }>;
-  update(ns: string, patch: Record<string, unknown>): Promise<unknown>;
-}
-
 /** 初稿生成指引（prepare 返回：提纲 + 块规范 + 引用占位约定）。 */
 export interface DraftGuide {
   readonly session: WritingSession;
@@ -231,11 +220,11 @@ export interface ApplyFixesResult {
   readonly docTypeNotice?: string;
 }
 
-/** 导出格式（issue-009）：首期仅 docx——docx 生成链由 office 插件唯一拥有。 */
+/** 导出格式：首期仅 docx（由本插件 `src/export/docx.ts` 生成）。 */
 export type WritingExportFormat = "docx";
 
 /**
- * 生成任务启动载荷（2026-11-02 第十轮）：按 kind 只填对应字段。
+ * 生成任务启动载荷：按 kind 只填对应字段。
  * 改写/检查用 `source`（原文或 docx 字节），服务端解析成正文后入任务表。
  */
 export interface GenerationTaskInput {
@@ -271,7 +260,7 @@ const PROGRESS_EMIT_CHARS = 256;
 /** 任务投影里的进度正文上限：只留尾部，控制轮询载荷（页面展示尾部足够）。 */
 const PROGRESS_TEXT_CAP = 4000;
 
-/** 改写页输入（2026-10-27）：粘贴正文或上传 docx（fileName + bytes），二选一。 */
+/** 改写页输入：粘贴正文或上传 docx（fileName + bytes），二选一。 */
 export interface RewriteSourceInput {
   readonly text?: string;
   readonly fileName?: string;
@@ -305,11 +294,7 @@ export interface CheckResult {
 }
 
 /**
- * 导出回执（issue-009 AC3/AC7）：本插件自产的 docx 字节 + library 归档资产。
- *
- * 2026-12 起 docx 由本插件自己的 OOXML 生成器产出（`src/export/docx.ts`），不再
- * 经 office 工作副本 + `content_export` 工具往返——「块 → docx」是纯函数，
- * 调用方（Agent 工具或页面）拿到的就是最终字节。
+ * 导出回执：本插件 `src/export/docx.ts` 产出的 docx 字节 + 资料库归档资产（在装时）。
  */
 export interface WritingExportResult {
   readonly draftId: string;
@@ -372,12 +357,12 @@ export interface CiteFromOptions {
 export interface CiteResult {
   readonly draft: Draft;
   readonly added: readonly KbCitation[];
-  /** 跨库检索里失败但被降级处理的库（M2 优化二）；全成功时省略。 */
+  /** 跨库检索里失败但被降级处理的库；全成功时省略。 */
   readonly failures?: readonly MaterialSearchFailure[];
 }
 
 /**
- * 一条候选材料 + 它来自哪个库（M2 优化二）。
+ * 一条候选材料 + 它来自哪个库。
  *
  * `KbCitation` 本身不认识「库」这个概念（知识库插件一次只检索一个库），跨库合并
  * 之后要在卡片上标注「所属知识库」，所以这一层额外带上来源。绑定引用时这两个
@@ -607,7 +592,7 @@ export class OfficialWritingService extends Service {
 
   private store?: WritingStore;
 
-  /** 在跑任务的服务端取消句柄（2026-11-02 第十轮）：任务所有权在服务端，页面断开不 abort。 */
+  /** 在跑任务的服务端取消句柄：任务所有权在服务端，页面断开不 abort。 */
   private readonly taskRuns = new Map<string, AbortController>();
   /**
    * 流式进度正文（taskId → 最新部分文本，2026-11-03 流式显示）：仅运行中任务持有，
@@ -628,11 +613,6 @@ export class OfficialWritingService extends Service {
   /** 推理力度探测缓存（provider/model/开关 → 接受的等级；"" = 全被拒，退省略）。 */
   private readonly effortProbeCache = new Map<string, string>();
 
-  /**
-   * 单人版「关闭思考」自动登记（provider/model → 进行中的登记任务）：模型登记缺
-   * reasoningEfforts 时向官方 settings 热写补齐并验证，每进程每模型只做一次。
-   */
-  private readonly offRegistration = new Map<string, Promise<boolean>>();
 
   /** 当前治理 adapter（[Service.init] 探测完成；scope 装配晚于 init，可用）。 */
   get governance(): OwGovernanceAdapter {
@@ -652,19 +632,13 @@ export class OfficialWritingService extends Service {
     Object.assign(this.collaborators, parts);
   }
 
-  /**
-   * 治理桥接（2026-11-23 竞态修正，OCR 治理桥同款双通道之二）：index.ts 的非阻塞
-   * 子插件 `workdsh-official-writing-governance-bridge` 经官方 inject 解析
-   * workdshIdentity（inject 能跨兄弟插件 scope 解析，而 ctx.reflect.get 不能——
-   * 旧 reflect 宽限期轮询在团队部署下可能永远探不到 identity）。single-user 在场
-   * 时原位升级 governed（只升不降，不打断已开始的运行）；已 governed 时幂等。
-   */
+  /** 身份服务晚于本插件初始化时，由 index.ts 的治理桥补位为 governed（只升不降）。 */
   attachGovernance(identity: IdentityService): void {
     const current = this.governanceAdapter;
     if (current?.mode === "governed") return;
     if (current instanceof SingleUserOwAdapter) {
       current.upgradeTo(new GovernedOwAdapter(identity));
-      console.log("[workdsh:official-writing] governed mode attached via inject bridge");
+      this.ctx.logger.info("workdsh-official-writing: governed mode attached by the governance bridge.");
       return;
     }
     this.governanceAdapter = new GovernedOwAdapter(identity);
@@ -739,7 +713,7 @@ export class OfficialWritingService extends Service {
   }
 
   /**
-   * 删除会话（2026-10-27）= 存储层归档（archivedAt 盖戳，不物理删）：会话从列表
+   * 删除会话= 存储层归档（archivedAt 盖戳，不物理删）：会话从列表
    * 与读取面掩码消失（not-found），提纲/草稿/引用记录与历史修订全部保留在介质上
    * （历史引用不悬空、可审计）。缺失/已归档 → `ow/session-not-found`。
    */
@@ -757,12 +731,12 @@ export class OfficialWritingService extends Service {
     return this.requireStore().getDraft(actor, draftId, revision);
   }
 
-  /** 页面桥接读取（OW-10）：列出会话全部提纲（创建序）。与工具共用同一存储与服务，无第二套状态真源。 */
+  /** 页面桥接读取：列出会话全部提纲（创建序）。与工具共用同一存储与服务，无第二套状态真源。 */
   listOutlines(actor: Parameters<WritingStore["listOutlines"]>[0], sessionId: string) {
     return this.requireStore().listOutlines(actor, sessionId);
   }
 
-  /** 页面桥接读取（OW-10）：列出会话全部草稿头修订（稿号升序）。 */
+  /** 页面桥接读取：列出会话全部草稿头修订（稿号升序）。 */
   listDrafts(actor: Parameters<WritingStore["listDrafts"]>[0], sessionId: string) {
     return this.requireStore().listDrafts(actor, sessionId);
   }
@@ -872,7 +846,7 @@ export class OfficialWritingService extends Service {
     // 「进行中」；超时按失败收尾（保留输入，可重试）。
     const timeout = AbortSignal.timeout(GENERATION_TASK_TIMEOUT_MS);
     const signal = AbortSignal.any([controller.signal, timeout]);
-    // 流式进度（2026-11-03）：部分文本只进内存进度表，终态在 finally 清除。
+    // 流式进度：部分文本只进内存进度表，终态在 finally 清除。
     const onProgress = (partial: string): void => {
       this.taskProgress.set(task.id, partial);
     };
@@ -1301,7 +1275,7 @@ export class OfficialWritingService extends Service {
     });
   }
 
-  // ---- 规范化与修复（OW-07） -------------------------------------------------
+  // ---- 规范化与修复 -------------------------------------------------
 
   /**
    * 规范化检查（issue-007 `normalize`）：以**当前规则集**对头修订正文重新执行一次
@@ -1393,7 +1367,7 @@ export class OfficialWritingService extends Service {
   }
 
   /**
-   * 人工编辑（issue-009 AC1）：与 office `baseRevision` 同口径的乐观并发——
+   * 人工编辑：与 office `baseRevision` 同口径的乐观并发——
    * `expectedRevision` 不匹配时 fail-fast `ow/revision-conflict`，**永不覆盖他人
    * 编辑**（写入时存储层仍会复核；只追加，修订号服务端计算）。正文经
    * parseBlocks 复检并重新序列化（规范化报告绑定新修订）；既有引用自动沿用。
@@ -1430,11 +1404,7 @@ export class OfficialWritingService extends Service {
    * 导出（issue-009 AC3-AC7，方案 §7 `export`）：双闸门（规范化报告 + GB/T 9704
    * 版式）→ 本插件自己的 OOXML 生成器（`renderOfficialDocx`，版式来自
    * `toOfficeLayout`）→ docx 字节 → library 归档（在装时）。
-   *
-   * 2026-12 改造：不再经 office 工作副本 + 官方 `content_export` 工具往返。理由是
-   * 「块 → docx」本就是纯函数，走工具链要多三跳（open 工作副本 / 工具嵌套执行 /
-   * 经 fs 读回交付字节），而且把公文导出绑在了一个不在组合里的插件上。
-   * 失败路径仍然全部 loud：格式不支持 `ow/export-format-unsupported`，闸门拒绝
+   * 失败路径全部 loud：格式不支持 `ow/export-format-unsupported`，闸门拒绝
    * `ow/export-blocked`（含 issues 与 violations），块数超限 `ow/export-failed`。
    */
   async export(
@@ -1463,15 +1433,15 @@ export class OfficialWritingService extends Service {
       throw new OfficialWritingError("ow/export-failed", "草稿正文为空，没有可导出的内容。", { draftId });
     }
     const officeBlocks = toOfficeBlocks(blocks, resolveGb9704Params(options?.overrides ?? ORG_GB9704_OVERRIDES));
-    if (officeBlocks.length > OFFICE_IMPORT_BLOCK_LIMIT) {
+    if (officeBlocks.length > EXPORT_BLOCK_LIMIT) {
       throw new OfficialWritingError(
         "ow/export-failed",
-        `草稿块数 ${officeBlocks.length} 超过导出上限 ${OFFICE_IMPORT_BLOCK_LIMIT}，无法导出。`,
+        `草稿块数 ${officeBlocks.length} 超过导出上限 ${EXPORT_BLOCK_LIMIT}，无法导出。`,
         { draftId, blocks: officeBlocks.length },
       );
     }
     const session = await store.getSession(actor, head.sessionId);
-    const title = (session.subject.trim() || "公文").slice(0, OFFICE_TITLE_MAX_CHARS);
+    const title = (session.subject.trim() || "公文").slice(0, EXPORT_TITLE_MAX_CHARS);
     const rendered = await renderOfficialDocx({ title, blocks: officeBlocks, layout: layout.params });
     exec.signal.throwIfAborted();
     // 归档是加分项而不是交付前提：library 缺席时字节照样回给调用方。
@@ -1490,7 +1460,7 @@ export class OfficialWritingService extends Service {
   }
 
   /**
-   * 页面导出 · 写作页（OW-11）：草稿正文 → docx 字节（base64 直下）。
+   * 页面导出 · 写作页：草稿正文 → docx 字节（base64 直下）。
    *
    * **不做规范闸门**（用户 2026-11-02 明确纠正：「写作页的草稿不是没有进行规范
    * 检查吗？直接导出就可以了」）：不调 `assertExportReady`，只要草稿有正文即
@@ -1510,7 +1480,7 @@ export class OfficialWritingService extends Service {
       throw new OfficialWritingError("ow/export-failed", "草稿正文为空，没有可导出的内容。", { draftId });
     }
     const session = await store.getSession(actor, head.sessionId);
-    const title = (session.subject.trim() || "公文").slice(0, OFFICE_TITLE_MAX_CHARS);
+    const title = (session.subject.trim() || "公文").slice(0, EXPORT_TITLE_MAX_CHARS);
     const officeBlocks = toOfficeBlocks(blocks, resolveGb9704Params(options?.overrides ?? ORG_GB9704_OVERRIDES));
     return this.renderDocument(
       title,
@@ -1521,7 +1491,7 @@ export class OfficialWritingService extends Service {
   }
 
   /**
-   * 页面导出 · 改写页 / 检查页（OW-11）：按记录类型导出改写结果或检查报告。
+   * 页面导出 · 改写页 / 检查页：按记录类型导出改写结果或检查报告。
    *
    * 改写导出 `rewriteResult.content`（与结果卡正文一致）；检查导出报告——计数
    * 摘要 + 文种覆盖提示（有则含）+ 问题清单 + 模型审读意见，不导出被检查原文。
@@ -1541,7 +1511,7 @@ export class OfficialWritingService extends Service {
       }
       const officeBlocks = toOfficeBlocks(blocks, resolveGb9704Params());
       return this.renderDocument(
-        (record.subject.trim() || "公文改写").slice(0, OFFICE_TITLE_MAX_CHARS),
+        (record.subject.trim() || "公文改写").slice(0, EXPORT_TITLE_MAX_CHARS),
         officeBlocks,
         officeBlocks.length,
         checkLayoutOf().params,
@@ -1568,10 +1538,10 @@ export class OfficialWritingService extends Service {
     blockCount: number,
     layout: OfficeDocumentLayout | undefined,
   ): Promise<WritingDocumentExport> {
-    if (blockCount > OFFICE_IMPORT_BLOCK_LIMIT) {
+    if (blockCount > EXPORT_BLOCK_LIMIT) {
       throw new OfficialWritingError(
         "ow/export-failed",
-        `文档块数 ${blockCount} 超过上限 ${OFFICE_IMPORT_BLOCK_LIMIT}，无法导出。`,
+        `文档块数 ${blockCount} 超过上限 ${EXPORT_BLOCK_LIMIT}，无法导出。`,
         { blocks: blockCount },
       );
     }
@@ -1601,7 +1571,7 @@ export class OfficialWritingService extends Service {
   }
 
   /**
-   * library 归档（issue-009 AC7）：owner 与组织归属由 library 按 actor 记录。
+   * library 归档：owner 与组织归属由 library 按 actor 记录。
    * `library/name-conflict` 以 ` (n)` 后缀（扩展名前插入）重试，每次重试同时换
    * operationId（幂等键含 name，沿用会撞 `library/operation-conflict`）；其余
    * 错误原样抛出（不掩码、不降级）。
@@ -1639,7 +1609,7 @@ export class OfficialWritingService extends Service {
     }
   }
 
-  // ---- 知识库材料辅助引用（OW-08） -------------------------------------------
+  // ---- 知识库材料辅助引用 -------------------------------------------
 
   /**
    * 引用检索候选（只读）：经 D17 公开契约 `KnowledgeService.search` 取材料，
@@ -1674,7 +1644,7 @@ export class OfficialWritingService extends Service {
   }
 
   /**
-   * 跨库合并检索（M2 优化二）。
+   * 跨库合并检索。
    *
    * 并发向选中的每个库发起检索，然后：
    * 1. **按引用键去重**（`documentId|revisionId|chunkId`）——多个库里有同一份材料时
@@ -2034,13 +2004,13 @@ export class OfficialWritingService extends Service {
     const { llm, model } = this.prepareModel();
     signal?.throwIfAborted();
     const { text, truncated } = await this.streamCompletion(llm, model, prompt, signal, thinking, onProgress);
-    // 2026-11-16：改写结果与写作文稿同一口径——正文不保留「【引用1】」等引用标记
+    // 改写结果与写作文稿同一口径——正文不保留「【引用1】」等引用标记
     // （源文带标记时改写输出可能沿用，落库前剥离）。
     const cleanText = stripCitationMarks(text);
     if (cleanText === "") {
       throw new OfficialWritingError("ow/generation-empty", "模型未返回任何改写内容。");
     }
-    // 截断降级（2026-11-03）：finish=length 但正文非空时不再整体失败——告警随记录
+    // 截断降级：finish=length 但正文非空时不再整体失败——告警随记录
     // 落库并在页面 warnings 列表展示，用户可自行判断是否重试。
     const resultWarnings = truncated ? [...warnings, TRUNCATION_WARNING] : warnings;
     // 公文记录（2026-10-27 第四轮需求④）：成功结果落库；第十轮需求④——从历史
@@ -2106,7 +2076,7 @@ export class OfficialWritingService extends Service {
     if (review.trim() === "") {
       throw new OfficialWritingError("ow/generation-empty", "模型审读未返回任何内容。");
     }
-    // 截断降级（2026-11-03）：与改写同口径——告警随记录落库，不因截断整体失败。
+    // 截断降级：与改写同口径——告警随记录落库，不因截断整体失败。
     const resultWarnings = truncated ? [...warnings, TRUNCATION_WARNING] : warnings;
     // 公文记录（2026-10-27 第四轮需求④）：成功结果落库；第十轮需求④——从历史
     // 记录重跑时传 recordId，在原记录上原地更新而非新建条目。回执带 recordId
@@ -2244,9 +2214,9 @@ export class OfficialWritingService extends Service {
    * - `reasoningEffort`：深度思考开关映射官方公开参数——开/关均经
    *   `resolveSupportedEffort` 用官方 `resolveCallConfig` 探测模型实际接受的等级
    *   （关=off 优先、开=high 优先）后**显式**传入；省略参数会被运行时用适配器
-   *   默认等级补齐导致关思考仍在思考（2026-11-10 用户实测）。被拒时降档重试
+   *   默认等级补齐导致关思考仍在思考。被拒时降档重试
    *   （见 streamCompletion / resolveSupportedEffort）。
-   * - **不传 `maxTokens`**（2026-11-04 用户决定）：输出上限跟随「组织管理 → 模型配置」
+   * - **不传 `maxTokens`**：输出上限跟随「组织管理 → 模型配置」
    *   的提供方输出上限登记，业务代码不再硬编码覆盖——此前硬编码 4096/8192 导致
    *   开思考时推理+正文打满预算、正文 0 字失败；
    * - `reasoning-delta`：忽略思考内容但计数，供诊断；
@@ -2300,24 +2270,7 @@ export class OfficialWritingService extends Service {
     }
     const candidates: readonly ("off" | "minimal" | "low" | "medium" | "high" | "max")[] =
       thinking ? ["high", "max", "medium", "low"] : ["off", "minimal", "low"];
-    let resolved: "off" | "minimal" | "low" | "medium" | "high" | "max" | undefined = await this.probeEffort(
-      llm, model, candidates,
-    );
-    // 单人版「关闭思考」对齐团队版（2026-11-10 用户指令）：单人设置页手动录入的
-    // 模型不声明推理等级，off 被运行时拒绝 → 降档后端点仍思考。此时向官方
-    // settings 热写补齐 reasoningEfforts/compat（团队版部署补丁同款），登记生效
-    // 后重新探测——off 被接受即与团队版同速（约 20s）。governed 模式模型配置
-    // 归组织管理页管，绝不代写。
-    if (!thinking && resolved !== "off" && (await this.ensureSingleUserOffRegistration(llm, model))) {
-      this.effortProbeCache.delete(cacheKey);
-      resolved = await this.probeEffort(llm, model, candidates);
-    }
-    // 诊断（console 是唯一可观测通道，对齐 knowledge alpha.32 注记）：单人/团队
-    // 耗时差异排查的关键证据——模型登记了哪些等级、插件实际选择了哪一档。
-    console.log(
-      `[workdsh:official-writing] reasoning effort probe ${model.provider}/${model.model} thinking=${thinking}`
-        + `: selected=${resolved ?? "omit (all rejected)"} candidates=[${candidates.join(",")}]`,
-    );
+    const resolved = await this.probeEffort(llm, model, candidates);
     this.effortProbeCache.set(cacheKey, resolved ?? "");
     return resolved;
   }
@@ -2339,129 +2292,6 @@ export class OfficialWritingService extends Service {
       }
     }
     return undefined;
-  }
-
-  /**
-   * 单人版「关闭思考」自动登记：默认模型登记缺 reasoningEfforts 时，向官方
-   * settings（llm-pi-ai 用户层，admin 模型配置页同一官方写通道）热写补齐
-   * `reasoningEfforts: { off: null, high: high }`（off 留空 = 不发送
-   * reasoning_effort）+ Qwen 端点所需 compat（thinkingFormat/thinking 关闭语义、
-   * system 不用 developer 角色）。写入后经 resolveCallConfig 复核 off 已被接受，
-   * 再以一次极小真实流验证端点确实不再输出思考增量——任一不满足即整体回滚
-   * （重写原 models 数组），不留下半套配置。仅 single-user 模式执行，每进程每
-   * 模型一次；settingsController 缺席（极简装配）时静默跳过，退回降档策略。
-   */
-  private ensureSingleUserOffRegistration(
-    llm: WritingLlmRuntime,
-    model: { provider: string; model: string },
-  ): Promise<boolean> {
-    if (this.mode !== "single-user") return Promise.resolve(false);
-    const key = `${model.provider}/${model.model}`;
-    const pending = this.offRegistration.get(key);
-    if (pending !== undefined) return pending;
-    const task = this.ensureSingleUserOffRegistrationOnce(llm, model).catch((error: unknown) => {
-      console.log(
-        `[workdsh:official-writing] single-user off-effort registration failed for ${key}:`
-          + ` ${error instanceof Error ? error.message : String(error)}`,
-      );
-      return false;
-    });
-    this.offRegistration.set(key, task);
-    return task;
-  }
-
-  private async ensureSingleUserOffRegistrationOnce(
-    llm: WritingLlmRuntime,
-    model: { provider: string; model: string },
-  ): Promise<boolean> {
-    if (llm.resolveCallConfig === undefined) return false;
-    const settings = this.ctx.reflect.get("settingsController", false) as WritingSettingsController | undefined;
-    if (settings === undefined || typeof settings.describe !== "function" || typeof settings.update !== "function") {
-      return false;
-    }
-    const described = await settings.describe();
-    const view = described.namespaces.find((entry) => entry?.ns === "llm-pi-ai");
-    const providers = (recordOf(view?.value)?.["providers"] ?? undefined) as
-      | Record<string, Record<string, unknown>>
-      | undefined;
-    const route = providers?.[model.provider];
-    if (route === undefined) return false;
-    const models = Array.isArray(route["models"]) ? (route["models"] as Record<string, unknown>[]) : [];
-    const index = models.findIndex((entry) => entry?.["id"] === model.model);
-    if (index < 0) return false;
-    const entry = recordOf(models[index]);
-    if (entry === undefined) return false;
-    const declared = recordOf(entry["reasoningEfforts"]);
-    if (declared !== undefined && "off" in declared) return true; // 已登记，竞态无害
-
-    // 整组 models 数组先留档，回滚 = 原样重写（update 是对象合并，数组整体替换）。
-    const priorModels = structuredClone(models) as Record<string, unknown>[];
-    const priorCompat = recordOf(entry["compat"]) ?? {};
-    const registered: Record<string, unknown> = {
-      ...entry,
-      reasoningEfforts: { off: null, high: "high" },
-      compat: {
-        ...priorCompat,
-        // Qwen3 等端点「不明确关闭就会思考」：off 需要 thinking 关闭语义；推理
-        // 模型的 system 不发 developer 角色（团队版部署补丁同款）。
-        ...("supportsDeveloperRole" in priorCompat ? {} : { supportsDeveloperRole: false }),
-        ...("supportsFinishReason" in priorCompat ? {} : { supportsFinishReason: false }),
-        ...("thinkingFormat" in priorCompat ? {} : { thinkingFormat: "qwen-chat-template" }),
-      },
-    };
-    const nextModels = [...priorModels];
-    nextModels[index] = registered;
-    await settings.update("llm-pi-ai", { providers: { [model.provider]: { models: nextModels } } });
-
-    const reProbe = await this.probeEffort(llm, model, ["off"]).then((r) => r === "off").catch(() => false);
-    const nonThinking = reProbe && (await this.verifyNonThinking(llm, model).catch(() => false));
-    if (reProbe && nonThinking) {
-      console.log(
-        `[workdsh:official-writing] single-user off-effort registration applied for`
-          + ` ${model.provider}/${model.model} (reasoningEfforts + compat, verified non-thinking).`,
-      );
-      return true;
-    }
-    // 复核失败（登记未被运行时接受 / 端点仍思考 / 请求报错）：整体回滚，不留
-    // 半套配置；后续生成退回原有降档策略。
-    await settings.update("llm-pi-ai", { providers: { [model.provider]: { models: priorModels } } });
-    console.log(
-      `[workdsh:official-writing] single-user off-effort registration rolled back for`
-        + ` ${model.provider}/${model.model} (reProbe=${reProbe} nonThinking=${nonThinking}).`,
-    );
-    return false;
-  }
-
-  /**
-   * 极小真实流验证「关思考确实不思考」：首段思考增量出现 → 端点仍思考（失败）；
-   * 直出正文增量 → 不思考（成功）。15s 超时兜底，流终止后归还迭代器。
-   */
-  private async verifyNonThinking(llm: WritingLlmRuntime, model: { provider: string; model: string }): Promise<boolean> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15_000);
-    try {
-      const stream = llm.stream({
-        provider: model.provider,
-        model: model.model,
-        messages: [{ role: "user", content: [{ type: "text", text: "只回复两个字：收到" }] }],
-        reasoningEffort: "off",
-        signal: controller.signal,
-      });
-      try {
-        for await (const chunk of stream) {
-          if (chunk.type === "reasoning-delta" && typeof chunk.text === "string") return false;
-          if (chunk.type === "text-delta") return true;
-          if (chunk.type === "finish") return true;
-        }
-        return true;
-      } finally {
-        const iterator = (stream as AsyncIterable<unknown> as { return?: () => Promise<unknown> });
-        if (typeof iterator.return === "function") await iterator.return.call(stream).catch(() => {});
-        controller.abort();
-      }
-    } finally {
-      clearTimeout(timer);
-    }
   }
 
   private async streamCompletionOnce(
@@ -2541,7 +2371,7 @@ export class OfficialWritingService extends Service {
    * 生成/续写/改写/修复后的规则引擎复检（issue-003 `runNormalization`）。引擎报告
    * issues → 契约 NormIssueInput 的映射与空块 location 归一统一走
    * `normalize-service.ts` 的 `toIssueInputs`（issue-007 唯一实现）。docType 覆盖
-   * 提示属于引擎层信息，不进入持久报告，由服务返回值透出（OW-07）。
+   * 提示属于引擎层信息，不进入持久报告，由服务返回值透出。
    */
   private recheck(docType: string, blocks: readonly NormBlock[]): NormIssueInput[] {
     return toIssueInputs(runNormalization(blocks, { docType }).issues);
@@ -2560,13 +2390,6 @@ function reasoningEffortRejected(error: unknown): boolean {
   return (error as { code?: unknown } | null | undefined)?.code === "UNSUPPORTED_REASONING_EFFORT";
 }
 
-/** 窄化为对象记录（非对象返回 undefined），供 settings 视图取字段。 */
-function recordOf(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
 /** 修订写入必然携带报告；缺报告即存储层违约（防御式，不静默）。 */
 function requireReport(draft: Draft): NormReport {
   const report = draft.normReport;
@@ -2581,14 +2404,12 @@ function wrapNotice(notice: string | undefined): { docTypeNotice?: string } {
   return notice === undefined ? {} : { docTypeNotice: notice };
 }
 
-// ---- 导出与归档（issue-009） ------------------------------------------------
+// ---- 导出与归档 ------------------------------------------------
 
-/** office 工作副本 import 形态的块数上限（office zod：blocks 1..2000）。 */
-const OFFICE_IMPORT_BLOCK_LIMIT = 2000;
-/** office 标题长度上限（office zod：trim 后 1..160）。 */
-const OFFICE_TITLE_MAX_CHARS = 160;
-/** docx 交付字节复核上限（office 侧保证 docx ≤1 MiB，此处留余量复核）。 */
-const EXPORT_MAX_BYTES = 8 * 1024 * 1024;
+/** 单次导出的块数上限。 */
+const EXPORT_BLOCK_LIMIT = 2000;
+/** 导出文件标题长度上限。 */
+const EXPORT_TITLE_MAX_CHARS = 160;
 /** docx 资料的 library mediaType。 */
 const DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 /** 同名归档重试上限（与 projects 交付归档同一范式）。 */
@@ -2635,11 +2456,11 @@ function assetKindOf(fileName: string): LibraryAssetKind {
 /** 检查报告标题：`<记录主题>-检查报告`（主题已是原文首行，含被检查文种信息）。 */
 function checkReportTitle(subject: string): string {
   const base = subject.trim() || "公文";
-  return `${base.slice(0, OFFICE_TITLE_MAX_CHARS - 6)}-检查报告`.slice(0, OFFICE_TITLE_MAX_CHARS);
+  return `${base.slice(0, EXPORT_TITLE_MAX_CHARS - 6)}-检查报告`.slice(0, EXPORT_TITLE_MAX_CHARS);
 }
 
 /**
- * 公文记录读取投影（2026-11-16）：改写结果不保留「【引用1】」等引用标记——
+ * 公文记录读取投影：改写结果不保留「【引用1】」等引用标记——
  * 与草稿同一口径（正文一律无标记，引用只作 citations 元数据）。存量记录
  * （写入层剥离上线前落库）在回看展示与 records.export 导出统一读剥离值；
  * 存储保持只增不改，`sourceContent` 是用户原始输入，不剥。

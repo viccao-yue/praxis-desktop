@@ -1,17 +1,17 @@
 /**
- * OW-06 写作主链路工具（issue-006）：ow_outline / ow_draft / ow_continue / ow_rewrite。
- * OW-07 规范化工具（issue-007）：ow_normalize（检查 / 选择性修复两模式）。
- * OW-08 引用工具（issue-008）：ow_cite（知识库材料检索候选 / 绑定引用两模式）。
- * OW-09 导出工具（issue-009）：ow_export（双闸门 + office 交付 + library 归档）。
+ * OW-06 写作主链路工具：ow_outline / ow_draft / ow_continue / ow_rewrite。
+ * OW-07 规范化工具：ow_normalize（检查 / 选择性修复两模式）。
+ * OW-08 引用工具：ow_cite（知识库材料检索候选 / 绑定引用两模式）。
+ * OW-09 导出工具：ow_export（双闸门 + office 交付 + library 归档）。
  *
- * 模型协作范式（方案 §2）：模型调用走官方会话与模型路由——Agent 在 Session 内
+ * 模型协作范式：模型调用走官方会话与模型路由——Agent 在 Session 内
  * 按 SKILL.md 编排，先以缺省内容参数调用工具取得 prepare 指引（骨架来自文种
  * 登记表、块规范来自服务层），再生成内容并以完整参数回写。工具只做三件事：
  * 受信解析 actor（经业务服务 GovernanceAdapter：governed 走官方 workdshIdentity、
  * single-user 固定本地 actor）、委托 OfficialWritingService、
  * 以三层结果（canonical JSON / render 文本 / generic 卡片）返回。
  *
- * 注册纪律（与 OCR 同款）：每个工具经 `ctx.effect(() => ctx.tools.register(...))`
+ * 注册纪律：每个工具经 `ctx.effect(() => ctx.tools.register(...))`
  * 登记（effect 可完整撤销）；重名直接拒绝；执行时才解析 `workdshOfficialWriting`
  * （注册期服务可能尚未就绪）。结构化块的逐字段校验在服务层
  * （`normalizeGeneratedBlocks`），参数 schema 只保证形状宽松正确。
@@ -663,7 +663,7 @@ const owRewrite = defineTool({
 });
 
 /**
- * 规范化工具（issue-007，方案 §7/§9）：两种用法，入口统一为 ow_normalize。
+ * 规范化工具：两种用法，入口统一为 ow_normalize。
  * - 检查（只传 draft_id）：以当前规则集执行一次规范化检查，落新修订（内容不变）
  *   并返回绑定该修订的最新报告；未覆盖文种附 doc_type_notice。
  * - 修复（rule_ids + expected_revision）：只应用 fixable 且当前有违规的规则，
@@ -851,7 +851,7 @@ const owCite = defineTool({
     const actor = await resolveSessionActor(exec);
     const service = writing();
     if (args.citations === undefined) {
-      // 多库（M2 优化二）：kb_ids 优先，kb_id 只作旧参数兼容。
+      // 多库：kb_ids 优先，kb_id 只作旧参数兼容。
       const requested = Array.isArray(args.kb_ids)
         ? args.kb_ids.filter((id): id is string => typeof id === "string" && id.trim() !== "")
         : [];
@@ -917,7 +917,7 @@ const owCite = defineTool({
 });
 
 // ---------------------------------------------------------------------------
-// 导出（issue-009）：ow_export
+// 导出：ow_export
 // ---------------------------------------------------------------------------
 
 /**
@@ -935,7 +935,7 @@ const renderExported = (value: Record<string, unknown>) =>
     "草稿与历史修订只读保留；继续修改不影响已导出与归档的文件。",
   );
 
-/** 导出阻断的结构化展开（issue-009 AC4）：reason/issues/violations 逐条进入文案；
+/** 导出阻断的结构化展开：reason/issues/violations 逐条进入文案；
  *  以领域错误重抛保留 `ow/export-blocked` 领域码与 details 结构（不降级为裸 Error）。 */
 function describeExportBlocked(cause: unknown): unknown {
   const blocked = cause as

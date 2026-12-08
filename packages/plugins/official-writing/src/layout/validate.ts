@@ -1,5 +1,5 @@
 /**
- * OW-02 版式校验（issue-002）：纯函数，返回违规清单，不抛异常、不返回模糊成功。
+ * OW-02 版式校验：纯函数，返回违规清单，不抛异常、不返回模糊成功。
  * 三条规则（issue-002 Acceptance Criteria）：
  *  1. 版心反算：`宽 − 左 − 右`、`高 − 上 − 下` 与声明的版心一致（容差 ±1mm，对应国标天头/订口 ±1mm）；
  *  2. 行数 × 行距覆盖版心高度（容差 ±2mm）；
@@ -17,7 +17,7 @@ export interface LayoutViolation {
 
 /** 版心反算容差 ±1mm（国标 §5.2.1 天头/订口本身允许 ±1mm）。 */
 export const TEXT_AREA_TOLERANCE_MM = 1;
-/** 行数 × 行距覆盖版心高度的容差 ±2mm（issue-002）。 */
+/** 行数 × 行距覆盖版心高度的容差 ±2mm。 */
 export const LINE_COVERAGE_TOLERANCE_MM = 2;
 /** 纸张与 A4 等值比较的浮点容差（mm）。 */
 const PAPER_EPS_MM = 1e-6;

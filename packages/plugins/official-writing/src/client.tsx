@@ -1,5 +1,5 @@
 /**
- * Official-writing Web Client（OW-10）：官方 Client 插件入口（knowledge/OCR 先例）。
+ * Official-writing Web Client：官方 Client 插件入口（knowledge/OCR 先例）。
  *
  * - 页面经官方 `main` + `sidebar.panellist` Slot 配对贡献（`registerOfficialWritingSlots`）；
  * - 每次装配创建一个 AbortController 并由 `ctx.effect` 拥有，卸载时全量撤销；

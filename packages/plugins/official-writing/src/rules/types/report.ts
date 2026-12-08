@@ -1,5 +1,5 @@
 /**
- * OW-03 报告（report）专属规则（issue-003）。
+ * OW-03 报告（report）专属规则。
  * 移植自 `gongwen-skill@2.15.0` rules/official/report.yaml（MIT, (c) 2026 Jose AI）：
  * 3 条 check_rules 全量移植（上游 fix_rules 为空），ID/严重级/提示文案保持一致。
  */

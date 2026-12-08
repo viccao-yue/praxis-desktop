@@ -1,5 +1,5 @@
 /**
- * Embedding engine adapter (D17 / P1-13, KB-05; plan §3.3).
+ * Embedding engine adapter.
  *
  * Thin adapter over the two 0.1 protocols, mirroring the OCR plugin's engine
  * adapters (live config, per-call credential resolution, loud failure):
@@ -13,7 +13,7 @@
  * availability fault). Callers L2-normalize vectors through `l2Normalize` so
  * a plain dot product IS the cosine similarity.
  *
- * `embeddingModelFingerprint` is the generation key (KB-05): vectors written
+ * `embeddingModelFingerprint` is the generation key: vectors written
  * under a different protocol/endpoint/model are a different GENERATION; the
  * retrieval layer refuses to mix them (`KB_RETRIEVAL_UNAVAILABLE`, no BM25
  * fallback) and demands an explicit per-document rebuild.

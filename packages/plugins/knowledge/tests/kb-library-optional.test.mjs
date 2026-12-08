@@ -3,7 +3,7 @@
 // per-pid DSH_HOME is both isolated and realistic (it is the Desktop single-user layout).
 process.env.DSH_HOME = `${process.env.TEMP ?? process.env.TMPDIR ?? '/tmp'}/kb-test-${process.pid}`;
 /**
- * library-optional（用户 2026-11-05 指令）测试：不装 library 插件时 knowledge
+ * library-optional测试：不装 library 插件时 knowledge
  * 完整激活——直传 markdown 落自有存储、摄取/预览/检索照常；attach 登记与
  * 资料库浏览明确拒绝（KB_LIBRARY_REQUIRED）；remote bases.list 附
  * libraryAvailable=false。library 在场行为由既有回归矩阵覆盖（不受影响）。

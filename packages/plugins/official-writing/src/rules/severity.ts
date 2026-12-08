@@ -1,7 +1,7 @@
 /**
  * OW-03/OW-07 严重级映射（issue-007：映射固定为本模块单一常量，不散落）。
  * P0/P1/P2 是规则数据的原始分级（沿用上游 gongwen-skill 约定）；
- * error/warn/info 是报告与导出闸门消费的契约分级（方案 §7）。
+ * error/warn/info 是报告与导出闸门消费的契约分级。
  * 全仓换算只允许经 `SEVERITY_TO_LEVEL`；类型定义（NormSeverity/NormLevel）归 types.ts。
  */
 import type { NormLevel, NormSeverity } from "./types.js";

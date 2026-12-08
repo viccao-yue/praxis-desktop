@@ -26,7 +26,7 @@ import * as Knowledge from '../dist/index.js';
 const cleanup = (root) => rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 
 
-const { baseKey, documentKey, openKnowledgeDomains, KNOWLEDGE_RESOURCE_DOMAIN } = Knowledge;
+const { baseKey, documentKey, KNOWLEDGE_RESOURCE_DOMAIN } = Knowledge;
 
 /**
  * 共享存储里留了几份原件（`<storageRoot>/objects/<docId>/…`）。
@@ -79,7 +79,7 @@ const identity = {
   id: 'test-identity',
   async resolve() { throw new Error('not used by this Host-side service test'); },
   profile() { throw new Error('not used by this Host-side service test'); },
-  // KB-07 MCP registration probes this capability at boot (ADR-0034); never
+  // KB-07 MCP registration probes this capability at boot; never
   // invoked by these service-level tests.
   async authenticate() { throw new Error('not used by this Host-side service test'); },
   membership(organizationId, principalId) { return membershipDirectory.get(`${organizationId}:${principalId}`); },
@@ -116,9 +116,6 @@ async function boot(root) {
     ctx.provide('tools', { register: () => () => {}, get: () => undefined });
     ctx.provide('connection', { fetch: { register: () => () => {} } });
     ctx.provide('credentials', { resolve: async () => undefined });
-    // KB-07 MCP scope carrier: the external `/knowledge/mcp` endpoint registers
-    // on the official webServer seam; service-level tests never invoke it.
-    ctx.provide('webServer', { register: () => () => {} });
     // Composer-selection context scope: `system-prompt/assemble` is an event on
     // the official service, so an inert carrier is enough to resolve the
     // inject; these tests assert the pure builder, not the pipeline.
@@ -159,16 +156,6 @@ const upload = (ctx, who, baseId, name, content, operationId, extra = {}) => ctx
   { name, bytes: enc(content), operationId, ...extra },
 );
 
-const kbFolder = async (ctx, who) => {
-  const roots = await ctx.workdshLibrary.list(who);
-  return roots.find((entry) => entry.kind === 'folder');
-};
-
-const assetCountIn = async (ctx, who, folderId) => {
-  const inside = await ctx.workdshLibrary.list(who, folderId);
-  return inside.filter((entry) => entry.kind === 'asset').length;
-};
-
 test('apply() owns the shared store: the root exists and a second boot on the same root opens cleanly', async () => {
   const root = await mkdtemp(join(tmpdir(), 'workdsh-kb-p0-'));
   let ctx;
@@ -193,7 +180,7 @@ test('apply() owns the shared store: the root exists and a second boot on the sa
   }
 });
 
-test('createBase round-trips the base, normalizes the rule and creates the library folder', async () => {
+test('createBase round-trips the base, normalizes the rule and leaves the creator library untouched', async () => {
   const root = await mkdtemp(join(tmpdir(), 'workdsh-kb-create-'));
   let ctx;
   try {
@@ -215,15 +202,14 @@ test('createBase round-trips the base, normalizes the rule and creates the libra
     assert.deepEqual(rule.formats, ['.md', '.pdf'], 'formats are normalized to dotted lowercase');
     assert.equal(rule.kbId, base.id);
     assert.equal(rule.chunk.overlap, 256, 'overlap is clamped to size/2 before persisting');
-    const folder = await kbFolder(ctx, owner);
-    assert.ok(folder && folder.name === '产品资料库', 'the KB folder exists in the library root');
+    assert.equal((await ctx.workdshKnowledge.listLibraryNodes(owner)).length, 0, '共享库不在建库人的私有资料库里建目录');
   } finally {
     if (ctx) await ctx.fiber.dispose();
     await cleanup(root);
   }
 });
 
-test('updateBase edits the title and description, keeps the library folder in sync and refuses archived bases', async () => {
+test('updateBase edits the title and description and refuses archived bases', async () => {
   const root = await mkdtemp(join(tmpdir(), 'workdsh-kb-update-'));
   let ctx;
   try {
@@ -237,8 +223,9 @@ test('updateBase edits the title and description, keeps the library folder in sy
     assert.equal(renamed.title, '改名库');
     assert.equal(renamed.description, '新描述');
     assert.deepEqual(await kb.listBases(owner).then((list) => list.map((entry) => entry.title)), ['改名库']);
-    const folder = await kbFolder(ctx, owner);
-    assert.equal(folder?.name, '改名库', 'a rename renames the mapped library folder');
+    const renamedByMember = await kb.updateBase(actor('member-a'), base.id, { title: '成员改名库' });
+    assert.equal(renamedByMember.title, '成员改名库', '同组织成员也能改名（不依赖建库人的私有资料库）');
+    await kb.updateBase(owner, base.id, { title: '改名库' });
 
     const cleared = await kb.updateBase(owner, base.id, { description: '' });
     assert.equal(cleared.description, '', 'an empty description is allowed and clears the field');
@@ -316,7 +303,7 @@ test('same-name different-content uploads keep the uploaded name and each keeps 
     const first = await upload(ctx, owner, base.id, 'a.md', '第一版', 'op-n1');
     const second = await upload(ctx, owner, base.id, 'a.md', '第二版', 'op-n2');
     const third = await upload(ctx, owner, base.id, 'a.md', '第三版', 'op-n3');
-    // 知识库沿用上传原名（用户 2026-10-29 指令）。M2 起不再有「library 侧节点名
+    // 知识库沿用上传原名。M2 起不再有「library 侧节点名
     // 消歧」这回事：每份上传各自一份原件，同名不冲突。
     assert.equal(first.name, 'a.md');
     assert.equal(second.name, 'a.md');
@@ -384,8 +371,7 @@ test('attach registers an existing library asset without creating any new asset'
     assert.equal(doc.status, 'pending');
     assert.equal(doc.assetId, imported.asset.id);
     assert.equal(doc.revisionId, imported.asset.currentRevisionId, 'the revision is resolved from the library tree');
-    const folder = await kbFolder(ctx, owner);
-    assert.equal(await assetCountIn(ctx, owner, folder.id), 0, 'attach writes no body copy and creates no new asset');
+    assert.equal((await ctx.workdshKnowledge.listLibraryNodes(owner)).length, 1, 'attach creates no new library asset');
     // A second attach of the SAME asset under a new operationId is a dedup hit.
     const hit = await ctx.workdshKnowledge.upload(owner, base.id, {
       name: '登记二.md', bytes: new Uint8Array(0), operationId: 'op-attach-2',
@@ -707,6 +693,30 @@ test('delivered surfaces fail with real domain codes, never a not-delivered stub
   }
 });
 
+test('a library-attached document reads its text from the shared original, so other members can preview it', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'workdsh-kb-attach-shared-'));
+  let ctx;
+  try {
+    ctx = await boot(root);
+    const owner = actor('owner-a');
+    const kb = ctx.workdshKnowledge;
+    const base = await kb.createBase(owner, '登记共享库', ruleInput());
+    const imported = await ctx.workdshLibrary.importAsset(owner, { name: '私有.md', bytes: enc('# 私有资料\n\n只在 owner 的资料库里。'), operationId: 'lib-op-shared' });
+    const doc = await kb.upload(owner, base.id, { name: '私有.md', bytes: new Uint8Array(0), operationId: 'op-attach-shared', attach: { assetId: imported.asset.id } });
+    for (let i = 0; i < 200 && !['ready', 'failed'].includes((await kb.documentStatus(owner, base.id, doc.id)).status); i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal((await kb.documentStatus(owner, base.id, doc.id)).status, 'ready');
+    // 登记人随后删掉了资料库里的文件：知识库只靠共享原件，照样能预览。
+    await ctx.workdshLibrary.remove(owner, imported.id);
+    const preview = await kb.previewDocument(actor('member-a'), base.id, doc.id);
+    assert.ok(preview.chunks.some((chunk) => chunk.content.includes('只在 owner 的资料库里')), '不依赖任何成员的私有资料库');
+  } finally {
+    if (ctx) await ctx.fiber.dispose();
+    await cleanup(root);
+  }
+});
+
 test('previewDocument chunks the ingested document from the same library text source, with zero persistence (v8)', async () => {
   const root = await mkdtemp(join(tmpdir(), 'workdsh-kb-preview-'));
   let ctx;
@@ -834,7 +844,7 @@ test('organization-scope bases: every member of the instance reads and writes th
     assert.equal(adminBase.owner.ownerPrincipalId, 'admin-a', 'the creator is recorded, not rewritten');
     assert.equal((await kb.createBase(owner, '我的库', ruleInput())).owner.scope, 'personal', 'the default scope stays personal');
 
-    // B2-001：同组织成员无需任何 grant 就能看到、打开、写入组织库。
+    // 同组织成员无需任何 grant 就能看到、打开、写入组织库。
     const listed = (await kb.listBases(member)).map((base) => base.id);
     assert.ok(listed.includes(shared.id), 'the organization base is visible to every member');
     assert.ok(listed.includes(adminBase.id));
@@ -867,9 +877,9 @@ test('listLibraryNodes proxies the injected library listing (v8 attach picker se
     ctx = await boot(root);
     const owner = actor('owner-a');
     const kb = ctx.workdshKnowledge;
-    await kb.createBase(owner, '桥接库', ruleInput());
+    await ctx.workdshLibrary.importAsset(owner, { name: '可登记.md', bytes: enc('# 正文'), operationId: 'lib-op-nodes' });
     const nodes = await kb.listLibraryNodes(owner);
-    assert.ok(nodes.some((node) => node.kind === 'folder' && node.name === '桥接库'), 'the KB folder is visible to the picker');
+    assert.ok(nodes.some((node) => node.name === '可登记.md'), 'the caller library is visible to the picker');
     // Scope isolation: another principal lists their own (empty) space.
     assert.equal((await kb.listLibraryNodes(actor('member-a'))).length, 0);
   } finally {
@@ -891,7 +901,7 @@ test('共享实例可见性：同组织每个成员都看到全部库，跨组�
     const memberBase = await kb.createBase(member, '成员建的库', ruleInput());
     const adminBase = await kb.createBase(admin, '管理员建的库', ruleInput());
 
-    // B2-001：不再分「自己的 / 别人的」——同一实例内三个人看到的是同一份集合。
+    // 不再分「自己的 / 别人的」——同一实例内三个人看到的是同一份集合。
     const expected = [memberBase.id, adminBase.id].sort();
     for (const who of [owner, admin, member]) {
       assert.deepEqual((await kb.listBases(who)).map((base) => base.id).sort(), expected, `${who.principalId} 看到同一份库集合`);

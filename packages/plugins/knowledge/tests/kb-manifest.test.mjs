@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { buildManifestCsv, documentPath, MANIFEST_COLUMNS, manifestFileName, summarizeDirectories } from '../dist/client/manifest.js';
 
 /**
- * 文件清单与目录统计（M2 优化一 / §8）。
+ * 文件清单与目录统计。
  *
  * 清单的用途是「和本地文件夹逐一比对有没有漏传」，所以断言的落点是**路径完整**
  * 与**目录计数准确**，而不是 CSV 长什么样。

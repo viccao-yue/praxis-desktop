@@ -1,5 +1,5 @@
 /**
- * OW-04 主题（事由）校验（issue-004）：`WritingSession.subject` 的领域规则。
+ * OW-04 主题（事由）校验：`WritingSession.subject` 的领域规则。
  * 空主题或超长主题明确拒绝；上限为本插件自有产品常量（单测固定），
  * 不依赖第三方配置。字符数按 Unicode 码点计（中文等宽场景更公平）。
  */

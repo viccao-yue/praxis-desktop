@@ -1,4 +1,4 @@
-// task-store 会话失败态归一化单测（2026-11-04）：同一会话出现更新的运行中/成功/
+// task-store 会话失败态归一化单测：同一会话出现更新的运行中/成功/
 // 取消写作任务时，更早的失败任务不再进入投影（失败徽标与横幅随之消失）。
 import { test } from "node:test";
 import assert from "node:assert/strict";

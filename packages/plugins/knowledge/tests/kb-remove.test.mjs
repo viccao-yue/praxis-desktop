@@ -38,7 +38,7 @@ const originalCount = (root) => {
 };
 
 
-const { baseKey, documentKey, openKnowledgeDomains } = Knowledge;
+const { baseKey, documentKey } = Knowledge;
 
 // Full-stack boot (the kb-service.test.mjs precedent): real Storage + JSON
 // backend, real AuditJournal, real AccessManager, real LibraryManager.
@@ -85,7 +85,6 @@ async function boot(root) {
     ctx.provide('tools', { register: () => () => {}, get: () => undefined });
     ctx.provide('connection', { fetch: { register: () => () => {} } });
     ctx.provide('credentials', { resolve: async () => undefined });
-    ctx.provide('webServer', { register: () => () => {} });
     await ctx.plugin(Storage);
     await ctx.plugin(JsonStorage, { root: join(root, 'storage') });
     await ctx.plugin(StorageDomain, { backend: 'json' });
@@ -293,7 +292,7 @@ test('removeDocument rejects cross-kb, same-org cross-owner, cross-org and archi
     // The document itself survived every refused attempt.
     assert.equal((await ctx.workdshKnowledge.documentStatus(owner, baseA.id, doc.id)).status, 'ready');
 
-    // 共享实例（B2-001）：同组织的另一个成员**可以**删除别人的库里的文档。
+    // 共享实例：同组织的另一个成员**可以**删除别人的库里的文档。
     const sharedBase = await ctx.workdshKnowledge.createBase(owner, '共享库', ruleInput());
     const sharedDoc = await ctx.workdshKnowledge.upload(owner, sharedBase.id, {
       name: '共享.md', bytes: enc('# 共享\n\n内容。'.repeat(20)), operationId: 'op-deny-2',

@@ -8,7 +8,7 @@ process.env.DSH_HOME = `${process.env.TEMP ?? process.env.TMPDIR ?? '/tmp'}/kb-t
  * 覆盖：轮次内连续编号、同 chunk 复用同号、`beginTurn` 重置、同轮重复事件
  * 不重置、无 claimed 事件时的惰性单调退化、会话条目上限淘汰。
  * 多调用集成行为（kb_search/kb_ask 同轮连续）由 kb-tools.test.mjs 覆盖；
- * claimed 事件到插件 ctx 的运行时可达性由预览 Profile 人工验证（plan v14）。
+ * claimed 事件到插件 ctx 的运行时可达性由预览 Profile 人工验证。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';

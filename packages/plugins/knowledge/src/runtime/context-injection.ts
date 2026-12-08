@@ -6,7 +6,7 @@ import type { KnowledgeService } from 'workdsh-contracts/knowledge';
 import type { KnowledgeManager } from '../services/knowledge-manager.js';
 
 /**
- * 会话勾选的知识库 → 模型上下文（v9）。
+ * 会话勾选的知识库 → 模型上下文。
  *
  * 与资料库不同，知识库不可能整库注入正文：库可能包含上千篇文档。因此本轮只
  * 注入"用户已勾选哪些库"这一事实 + 检索工具指引，正文由模型按问题调用

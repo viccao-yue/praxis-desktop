@@ -1,11 +1,11 @@
 import * as React from 'react';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client';
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import { extractMermaidBlocks, layoutFlowchart, parseFlowchart, type MermaidFlowchart, type Placed } from './mermaid.js';
 
 /**
- * 回答末尾的流程图卡片（M2 优化四）。
+ * 回答末尾的流程图卡片。
  *
  * 落点与「信息来源」框同机制：官方 list Slot `conversation.chat.turnTail`，
  * 一轮回答结束后、操作按钮行之前。**不改官方页面源码**，也不依赖官方渲染器

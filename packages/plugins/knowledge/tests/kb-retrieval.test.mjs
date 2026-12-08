@@ -28,7 +28,7 @@ import { Bm25Index, tokenize } from '../dist/index.js';
 const cleanup = (root) => rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
 
 
-const { baseKey, chunkKey, documentKey, openKnowledgeDomains } = Knowledge;
+const { baseKey, chunkKey, documentKey } = Knowledge;
 
 // Full-stack boot identical to kb-service.test.mjs (real Storage + JSON backend,
 // real AuditJournal/AccessManager/LibraryManager, official apply() composition).
@@ -44,7 +44,7 @@ const identity = {
   id: 'test-identity',
   async resolve() { throw new Error('not used'); },
   profile() { throw new Error('not used'); },
-  // KB-07 MCP registration probes this capability at boot (ADR-0034); never
+  // KB-07 MCP registration probes this capability at boot; never
   // invoked by these retrieval tests.
   async authenticate() { throw new Error('not used'); },
   membership(organizationId, principalId) { return membershipDirectory.get(`${organizationId}:${principalId}`); },
@@ -80,9 +80,6 @@ async function boot(root, config = configStub()) {
     ctx.provide('tools', { register: () => () => {}, get: () => undefined });
     ctx.provide('connection', { fetch: { register: () => () => {} } });
     ctx.provide('credentials', { resolve: async () => undefined });
-    // KB-07 MCP scope carrier: the external `/knowledge/mcp` endpoint registers
-    // on the official webServer seam; service-level tests never invoke it.
-    ctx.provide('webServer', { register: () => () => {} });
     await ctx.plugin(Storage);
     await ctx.plugin(JsonStorage, { root: join(root, 'storage') });
     await ctx.plugin(StorageDomain, { backend: 'json' });
@@ -720,7 +717,7 @@ test('ask sessions: explicit, deterministic auto-session per actor.sessionId, te
       ctx.workdshKnowledge.ask(owner, { kbId: other.id, text: '苹果' }, explicit.id),
       withCode('KB_SESSION_NOT_FOUND'),
     );
-    // 共享实例（B2-001）：成员能读这个库，但**别人的会话**仍然不可见——
+    // 共享实例：成员能读这个库，但**别人的会话**仍然不可见——
     // 会话归属是主体私有的，于是会话级闸门先报 KB_SESSION_NOT_FOUND。
     await assert.rejects(
       ctx.workdshKnowledge.ask(actor('member-a'), { kbId: base.id, text: '苹果' }, explicit.id),
@@ -766,7 +763,7 @@ test('shared-instance search works for every member; cross-organization is a lou
     const base = await ctx.workdshKnowledge.createBase(actor('owner-a'), '共享检索库', ruleInput());
     const sharedDoc = await upload(ctx, actor('owner-a'), base.id, '苹果.md', '苹果是很甜的水果。', 'op-iso-s');
     assert.equal((await waitDocument(ctx, actor('owner-a'), base.id, sharedDoc.id)).status, 'ready');
-    // B2-001：同组织成员直接可检索/可问答，不需要任何 grant。
+    // 同组织成员直接可检索/可问答，不需要任何 grant。
     assert.ok((await ctx.workdshKnowledge.search(actor('member-a'), { kbId: base.id, text: '苹果' })).length >= 1);
     assert.ok((await ctx.workdshKnowledge.ask(actor('member-a'), { kbId: base.id, text: '苹果' })).context.length >= 0);
     await assert.rejects(

@@ -7,10 +7,6 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Context } from '@deepseek-ai/cordis';
-import Storage from '@deepseek-ai/dsh-storage';
-import * as JsonStorage from '@deepseek-ai/dsh-storage-json';
-import * as StorageDomain from '@deepseek-ai/dsh-storage-domain';
 import {
   baseKey,
   chunkKey,
@@ -21,7 +17,7 @@ import {
   kbSessionRecordSchema,
   kbVectorRecordSchema,
   knowledgeBaseRecordSchema,
-  openKnowledgeDomains,
+  openKnowledgeStore,
   ruleKey,
   sessionKey,
   vectorKey,
@@ -51,48 +47,25 @@ const documentRecord = { id: 'd-1', kbId: 'b-1', assetId: 'a-1', revisionId: 'v-
 const chunkRecord = { id: 'c-1', documentId: 'd-1', kbId: 'b-1', ordinal: 0, content: '第一段', start: 0, end: 3 };
 const vectorRecord = { chunkId: 'c-1', documentId: 'd-1', kbId: 'b-1', dims: 4, modelFingerprint: 'embed-v1', vector: [0.1, 0.2, 0.3, 0.4], createdAt: ts };
 
-async function boot(storageRoot) {
-  const ctx = new Context();
-  await ctx.plugin(Storage);
-  await ctx.plugin(JsonStorage, { root: storageRoot });
-  await ctx.plugin(StorageDomain, { backend: 'json' });
-  return ctx;
-}
-
-// KB-02 (issue-003): the two storage domains with their real Storage + JSON
-// backend stack. The plugin seam `openKnowledgeDomains` registers both close()
-// handles through ctx.effect, so disposing the fiber closes them and the data
-// must persist for a fresh open (uninstall keeps user data).
-test('the two knowledge storage domains roundtrip all tables and persist across an effect-owned close', async () => {
+test('the shared store roundtrips every table and a fresh open sees the same records', async () => {
   const root = await mkdtemp(join(tmpdir(), 'workdsh-kb-storage-'));
-  const storageRoot = join(root, 'storage');
   try {
-    const first = await boot(storageRoot);
-    const { bases, docs } = await openKnowledgeDomains(first);
-    await bases.table('bases').put(baseKey(baseRecord.id), baseRecord);
-    await bases.table('rules').put(ruleKey(ruleRecord.id), ruleRecord);
-    await bases.table('sessions').put(sessionKey(sessionRecord.id), sessionRecord);
-    await docs.table('documents').put(documentKey(documentRecord.id), documentRecord);
-    await docs.table('chunks').put(chunkKey(chunkRecord.id), chunkRecord);
-    await docs.table('vectors').put(vectorKey(vectorRecord.chunkId), vectorRecord);
-    assert.deepEqual(bases.table('bases').get(baseKey('b-1')), baseRecord);
-    assert.deepEqual(bases.table('rules').get(ruleKey('r-1')), ruleRecord);
-    assert.deepEqual(bases.table('sessions').get(sessionKey('s-1')), sessionRecord);
-    assert.deepEqual(docs.table('documents').get(documentKey('d-1')), documentRecord);
-    assert.deepEqual(docs.table('chunks').get(chunkKey('c-1')), chunkRecord);
-    assert.deepEqual(docs.table('vectors').get(vectorKey('c-1')), vectorRecord);
-    // dispose → the effect-owned close() handlers run; no explicit close here.
-    await first.fiber.dispose();
-
-    const second = await boot(storageRoot);
-    const { bases: bases2, docs: docs2 } = await openKnowledgeDomains(second);
-    assert.deepEqual(bases2.table('bases').get(baseKey('b-1')), baseRecord, 'bases (single layout) persist across restart');
-    assert.deepEqual(bases2.table('rules').get(ruleKey('r-1')), ruleRecord);
-    assert.deepEqual(bases2.table('sessions').get(sessionKey('s-1')), sessionRecord);
-    assert.deepEqual(docs2.table('documents').get(documentKey('d-1')), documentRecord, 'documents (per-record layout) persist across restart');
-    assert.deepEqual(docs2.table('chunks').get(chunkKey('c-1')), chunkRecord);
-    assert.deepEqual(docs2.table('vectors').get(vectorKey('c-1')), vectorRecord);
-    await second.fiber.dispose();
+    const first = openKnowledgeStore(root, () => {});
+    await first.bases.put(baseKey(baseRecord.id), baseRecord);
+    await first.rules.put(ruleKey(ruleRecord.id), ruleRecord);
+    await first.sessions.put(sessionKey(sessionRecord.id), sessionRecord);
+    await first.documents.put(documentKey(documentRecord.id), documentRecord);
+    await first.chunks.put(chunkKey(chunkRecord.id), chunkRecord);
+    await first.vectors.put(vectorKey(vectorRecord.chunkId), vectorRecord);
+    const second = openKnowledgeStore(root, () => {});
+    for (const store of [first, second]) {
+      assert.deepEqual(store.bases.get(baseKey('b-1')), baseRecord);
+      assert.deepEqual(store.rules.get(ruleKey('r-1')), ruleRecord);
+      assert.deepEqual(store.sessions.get(sessionKey('s-1')), sessionRecord);
+      assert.deepEqual(store.documents.get(documentKey('d-1')), documentRecord);
+      assert.deepEqual(store.chunks.get(chunkKey('c-1')), chunkRecord);
+      assert.deepEqual(store.vectors.get(vectorKey('c-1')), vectorRecord);
+    }
   } finally { await cleanup(root); }
 });
 
@@ -122,25 +95,8 @@ test('key builders coerce every component into the path-safe charset', () => {
   assert.equal(chunkKey('a/b c'), 'a-b-c');
 });
 
-// KB-03 P0 (issue-004): the domain handles are owned by the KnowledgeManager
-// service. A second open WITHOUT a close must fail loud at the facility —
-// silently sharing one open domain would give the plugin two live handles.
-test('a second open without a close fails loud with the facility already-open error (P0)', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'workdsh-kb-open-'));
-  try {
-    const ctx = await boot(join(root, 'storage'));
-    await openKnowledgeDomains(ctx);
-    await assert.rejects(openKnowledgeDomains(ctx), (error) => {
-      assert.equal(error?.name, 'DomainError');
-      assert.equal(error?.code, 'already-open');
-      return true;
-    });
-    await ctx.fiber.dispose();
-  } finally { await cleanup(root); }
-});
-
 // Invariant 1: the stored owner replicates the governance assertResourceOwner
-// semantics locally (ADR-0019) — project ⇔ projectId, enforced at the
+// semantics locally — project ⇔ projectId, enforced at the
 // persistence boundary.
 test('stored owners enforce the governance project ⇔ projectId pairing', () => {
   const projectOwner = { ...owner, scope: 'project' };

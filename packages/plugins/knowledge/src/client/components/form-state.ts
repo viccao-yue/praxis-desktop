@@ -1,5 +1,5 @@
 /**
- * Knowledge settings form state (KB-06) — framework-free helpers for the
+ * Knowledge settings form state — framework-free helpers for the
  * `settings.section` form, kept out of the React component so Node tests can
  * exercise the exact validation and option set the page renders (OCR-08
  * precedent).

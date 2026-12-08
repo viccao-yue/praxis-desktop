@@ -8,8 +8,7 @@ import { pdfjsNodeBanner } from './pdfjs-node-banner.mjs';
  *
  * 与服务端入口的语义约定一致（见 `src/index.ts` 顶部注释）：
  * - 服务端**全部依赖内联**（`external: []`），装好的安装根里不再解析任何第三方包；
- *   为此 `workdsh-converters`（工作区源码）、`pdfjs-dist`（含 worker）、`jszip`、
- *   MCP SDK 动态 require 的 `ajv` / `ajv-formats` 都以 alias 指向实体路径。
+ *   为此 `workdsh-converters`（构建产物）、`pdfjs-dist`（含 worker）、`jszip` 以 alias 指向实体路径。
  * - Cordis / dsh-* 的符号全部走 `Symbol.for` 全局注册表，Service 基类可安全双拷，
  *   `defineDomain` / `domainTable` / `defineTool` 均为纯工厂函数，因此内联不会把
  *   服务实例也复制一份。
@@ -36,7 +35,7 @@ await build({
     'pdfjs-dist': pdfjs,
     'pdfjs-dist/legacy/build/pdf.mjs': pdfjs,
     'pdfjs-dist/legacy/build/pdf.worker.mjs': pdfjsWorker,
-    'workdsh-converters': fileURLToPath(new URL('../../../packages/converters/src/index.ts', import.meta.url)),
+    'workdsh-converters': resolve('workdsh-converters'),
     jszip: resolve('jszip'),
   },
   legalComments: 'none',

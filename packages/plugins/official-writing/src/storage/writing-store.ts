@@ -21,7 +21,6 @@ import {
   type KbCitationInput,
   type NormIssueInput,
   type OutlineSectionInput,
-  type WritingRecord,
   type WritingRecordSummary,
 } from '../domain/index.js';
 import {
@@ -57,7 +56,7 @@ export interface DraftRevisionInput {
   readonly content: string;
   readonly citations?: readonly KbCitationInput[];
   readonly normReport?: { readonly issues: readonly NormIssueInput[] };
-  /** 优化来源稿号（2026-11-16）：优化生成的新版本记录来源，供页面 hint 展示。 */
+  /** 优化来源稿号：优化生成的新版本记录来源，供页面 hint 展示。 */
   readonly optimizedFrom?: number;
 }
 
@@ -90,7 +89,7 @@ export interface SessionInputSnapshotInput {
   readonly selectedMaterials: readonly KbCitationInput[];
   readonly materialSource: 'knowledge' | 'library';
   /**
-   * 选中的知识库（M2 优化二）。空数组 = 没选；与 `materialKbId` 并存以便旧页面/旧快照继续工作。
+   * 选中的知识库。空数组 = 没选；与 `materialKbId` 并存以便旧页面/旧快照继续工作。
    */
   readonly materialKbIds?: readonly string[];
   /** 单库时代的字段（只读兼容）：新写入始终等于 `materialKbIds[0]`。 */
@@ -102,7 +101,7 @@ export interface SessionInputSnapshotInput {
 }
 
 /**
- * 取一份快照里选中的知识库列表（M2 优化二）。
+ * 取一份快照里选中的知识库列表。
  *
  * 两个字段并存是为了旧快照和旧页面都能读：只有 `materialKbId` 的历史快照退化为单库列表；
  * `materialKbIds` 存在时以它为准（去重、去空），因此「清空选择」不会回退成单库。
@@ -122,7 +121,7 @@ export interface SessionInputSnapshotView extends SessionInputSnapshotInput {
 }
 
 /**
- * 模型生成任务载荷（2026-11-02 第十轮）：按 kind 只填对应字段，其余缺省。
+ * 模型生成任务载荷：按 kind 只填对应字段，其余缺省。
  * 改写/检查的 `sourceText` 是**已解析正文**（docx 在启动前解析完成），不存原始字节。
  */
 export interface WritingTaskInput {
@@ -194,12 +193,12 @@ interface DraftHead {
   readonly number: number;
   readonly latestRevision: number;
   readonly owner: ResourceOwner;
-  /** 优化来源稿号（2026-11-16）：头修订携带，供 appendDraftRevision 沿用。 */
+  /** 优化来源稿号：头修订携带，供 appendDraftRevision 沿用。 */
   readonly optimizedFrom?: number;
 }
 
 /**
- * Actor-guarded storage access for the official-writing plugin (OW-05, issue-005).
+ * Actor-guarded storage access for the official-writing plugin.
  *
  * Every method requires a Host-resolved `ActorContext` (validated with the
  * governance contract's structural guard — a forged client/model actor fails
@@ -283,7 +282,7 @@ export class WritingStore {
   }
 
   /**
-   * Delete = archive (2026-10-27): stamp `archivedAt` on the session record and
+   * Delete = archive: stamp `archivedAt` on the session record and
    * keep every outline/draft/citation record on the medium (history stays
    * auditable; nothing is physically removed). Missing/already-archived and
    * cross-principal access are the loud `ow/session-not-found` /
@@ -304,7 +303,7 @@ export class WritingStore {
   // ---- outline surface ----------------------------------------------------
 
   /**
-   * Store the session's outline. SINGLE-COPY semantics (2026-10-27): saving a
+   * Store the session's outline. SINGLE-COPY semantics: saving a
    * new outline first archives the session's previous active outline records
    * (stamp on the medium — history stays auditable), so a session holds at most
    * one active outline and the UI always edits/saves the latest one.
@@ -395,7 +394,7 @@ export class WritingStore {
       revision,
       ...payload,
       // 优化来源稿号是草稿（稿号）的固有属性：新修订沿用头修订的值，不让人工
-      // 编辑修订丢失来源展示（2026-11-16）。
+      // 编辑修订丢失来源展示。
       ...(payload.optimizedFrom === undefined && head.optimizedFrom !== undefined
         ? { optimizedFrom: head.optimizedFrom }
         : {}),
@@ -1135,7 +1134,7 @@ export class WritingStore {
       sessionId: record.sessionId,
       number: record.number,
       revision: record.revision,
-      // 2026-11-16：读取投影剥离引用标记——存量修订（写入层规范化前落库的）在
+      // 读取投影剥离引用标记——存量修订（写入层规范化前落库的）在
       // 展示/复制/人工编辑/导出全部读到无标记正文；存储保持只增不改。
       content: stripCitationMarks(record.content),
       citations: record.citations.map((citation) => ({ ...citation })),

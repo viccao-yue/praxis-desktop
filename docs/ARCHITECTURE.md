@@ -68,7 +68,7 @@ Loader 合成顺序（低 → 高）：**安装树 bundle 层 → 共享 profile
 
 | 路径 | 内容 |
 | --- | --- |
-| `<storageRoot>/index/<table>.json` | 小表整表一个对象：`bases` / `rules` / `sessions` / `selections`。 |
+| `<storageRoot>/index/<table>.json` | 小表整表一个对象：`bases` / `rules` / `sessions` / `selections` / `defaults`。 |
 | `<storageRoot>/index/<table>/<key>.json` | 一条一个文件：`documents` / `chunks` / `vectors` / `standalone`。 |
 | `<storageRoot>/objects/<docId>/<revId>/original.<ext>` | 上传原件，只写不改。 |
 | `<storageRoot>/locks/<table>.lock` | 表级跨进程互斥。 |
