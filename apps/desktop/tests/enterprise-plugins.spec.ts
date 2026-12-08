@@ -1,7 +1,8 @@
 import {it,expect} from 'vitest';
-import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';import {tmpdir} from 'node:os';
-import {installedEnterprisePlugins,packedArchiveName,pluginInstallEnv,resolveEnterprisePluginSource,resolveInstalledPackage} from '../src/enterprise-plugins.ts';
+import {enterprisePluginsHostReady,installedEnterprisePlugins,packedArchiveName,pinEnterpriseArchiveOverrides,pluginInstallEnv,resolveEnterprisePluginSource,resolveInstalledPackage} from '../src/enterprise-plugins.ts';
+import {load} from 'js-yaml';
 
 function writeConnectionProfile(root:string,version='0.2.0-rc.2'){
  writeFileSync(join(root,'package.json'),JSON.stringify({optionalDependencies:{'workdsh-enterprise-connection':'file:./enterprise.tgz'}}));
@@ -77,6 +78,37 @@ it('discovers both bundled enterprise plugins only while their connection packag
   writeFileSync(join(root,'package.json'),JSON.stringify({optionalDependencies:{'workdsh-enterprise-connection':'file:./enterprise.tgz'}}));
   expect(installedEnterprisePlugins(root,'0.2.0-rc.2')).toHaveLength(2);
   writeFileSync(join(root,'package.json'),'{}');expect(installedEnterprisePlugins(root,'0.2.0-rc.2')).toEqual([]);
+ }finally{rmSync(root,{recursive:true,force:true})}
+});
+
+it('pins packed enterprise archives over registry versions in pnpm-workspace overrides',()=>{
+ const root=mkdtempSync(join(tmpdir(),'enterprise-override-'));
+ try{
+  writeFileSync(join(root,'pnpm-workspace.yaml'),'overrides:\n  "@deepseek-ai/schemastery": 3.18.5\n  "@deepseek-ai/dsh": 0.2.2-rc.5\n');
+  expect(pinEnterpriseArchiveOverrides(root,{
+   '@deepseek-ai/schemastery':'file:./enterprise-plugin-archives/deepseek-ai-schemastery-3.18.5.tgz',
+   'workdsh-provider-identity-enterprise':'file:./enterprise-plugin-archives/workdsh-provider-identity-enterprise-0.1.0-alpha.3.tgz',
+  })).toBe(true);
+  const overrides=(load(readFileSync(join(root,'pnpm-workspace.yaml'),'utf8')) as {overrides:Record<string,string>}).overrides;
+  expect(overrides['@deepseek-ai/schemastery']).toBe('file:./enterprise-plugin-archives/deepseek-ai-schemastery-3.18.5.tgz');
+  expect(overrides['@deepseek-ai/dsh']).toBe('0.2.2-rc.5');
+  expect(overrides['workdsh-provider-identity-enterprise']).toContain('enterprise-plugin-archives');
+ }finally{rmSync(root,{recursive:true,force:true})}
+});
+
+it('treats nested connection plugins as pack media, not Host-ready top-level installs',()=>{
+ const root=mkdtempSync(join(tmpdir(),'enterprise-nested-only-'));
+ try{
+  writeConnectionProfile(root,'0.2.2-rc.5');
+  expect(installedEnterprisePlugins(root,'0.2.2-rc.5')).toHaveLength(2);
+  expect(enterprisePluginsHostReady(root,'0.2.2-rc.5')).toBe(false);
+  for(const name of ['workdsh-provider-identity-enterprise','workdsh-plugin-enterprise-collaboration']){
+   const directory=join(root,'node_modules',name);mkdirSync(directory,{recursive:true});
+   writeFileSync(join(directory,'package.json'),JSON.stringify({
+    name,exports:{'./desktop':'./dist/desktop.js'},peerDependencies:{'@deepseek-ai/dsh':'0.2.2-rc.5'},
+   }));
+  }
+  expect(enterprisePluginsHostReady(root,'0.2.2-rc.5')).toBe(true);
  }finally{rmSync(root,{recursive:true,force:true})}
 });
 
