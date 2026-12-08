@@ -36,14 +36,11 @@ WORKDSH_DEPLOYMENT_CONFIG=/absolute/path/company.json pnpm run package:dir
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm run build:packages
-node apps/desktop/scripts/pack-workdsh-profile.mjs packages
 pnpm dev
 ```
 
-中间两步是一次性的：把共享功能包打进 `apps/desktop/build/workdsh-profile-release`，
-`dev` 每次运行都会基于它重新准备 Profile。Windows 上仓库根目录的 `start-desktop.bat`
-一次双击跑完这一串；`start-web.sh desktop` 是 macOS/Linux 的等价入口，已写好但未在 Mac 上跑过。
+`dev` 先跑 `pnpm runtime`，把安装根同步成当前源码：只重编、重打、换装改过的包，最后与源码核对。
+Windows 上仓库根目录的 `start-desktop.bat` 一次双击跑完这一串；`start-web.sh desktop` 是 macOS/Linux 的等价入口，已写好但未在 Mac 上跑过。
 
 `dev` 构建外壳、准备固定版本 Profile 和主运行时，再启动 Electron。图形启动保持显式。无界面验证使用：
 
@@ -57,7 +54,7 @@ pnpm check:desktop-dsh-alignment
 
 `pnpm release:pack` 构建并打包同一提交的 Web 源码与经过核对的 Desktop 组合，保留干净源码发行门禁。Web 发行目录同时生成 `desktop-release-manifest.json` 与对应哈希命名制品，供已发布 Desktop 打包使用。
 
-先构建共享功能及其必要支撑包。`pack-workdsh-profile.mjs` 在 `build/workdsh-profile-release` 生成不可变制品与版本/哈希清单；其他候选通过 `WORKDSH_RELEASE_DIRECTORY` 显式选择。运行时准备安装固定官方版本，生成可移植锁文件，并携带 pnpm JavaScript CLI 支持显式插件操作。`scripts/workdsh-package-boundary.mjs` 中的包清单定义经核对的默认 bundle 与必要支撑包，企业插件不包含在基础安装包中。同一 Profile 保留固定的 SkillHub 0.2.16 和 dshmarket 1.66.8 目录集成，不代表目录内容全部安装或经 kaiwu 审核。不打包正在使用的用户配置或凭据。
+先构建共享功能及其必要支撑包。`pack-workdsh-profile.mjs` 在全新目录生成不可变制品与版本/哈希清单；运行时准备只安装 `WORKDSH_RELEASE_DIRECTORY` 指定的那份。运行时准备安装固定官方版本，生成可移植锁文件，并携带 pnpm JavaScript CLI 支持显式插件操作。`scripts/workdsh-package-boundary.mjs` 中的包清单定义经核对的默认 bundle 与必要支撑包，企业插件不包含在基础安装包中。同一 Profile 保留固定的 SkillHub 0.2.16 和 dshmarket 1.66.8 目录集成，不代表目录内容全部安装或经 kaiwu 审核。不打包正在使用的用户配置或凭据。
 
 `upstream.json` 按用户明确要求，将 Desktop 与 Web 实际使用的 Host、Client 和 SDK npm 包统一固定为官方 **DSH 0.2.2-rc.5**。产品构建使用已发布包，不导入或编译官方源码。既有应用与 Profile 的实际版本需单独核验；版本一致性、Desktop 检查与打包运行时验收全部通过后才能宣布升级完成，Web 预览证据不能代替。默认选择经过验证的官方稳定版。
 

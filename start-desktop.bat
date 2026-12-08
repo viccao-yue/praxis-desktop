@@ -30,10 +30,8 @@ echo.
 echo [2/3] dependencies
 call "%COMMON%" install
 if errorlevel 1 exit /b 1
-call "%COMMON%" need_installation
-if errorlevel 1 exit /b 1
 
 echo.
-echo [3/3] launching the Electron shell (pnpm dev) ...
+echo [3/3] syncing the installation root and launching the Electron shell (pnpm dev) ...
 call "%PNPM%" dev
 exit /b %ERRORLEVEL%

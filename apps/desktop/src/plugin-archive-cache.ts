@@ -1,5 +1,5 @@
 import { dirname, join } from 'node:path'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 
 /** Delegate to the bundled pnpm after retaining local archives in this account's Home. */
 export function cachedPackageManager(home: string, pnpm: string): string {
@@ -15,7 +15,7 @@ export function cachedPackageManager(home: string, pnpm: string): string {
     ? ['--pm-on-fail=ignore', '--config.verify-deps-before-run=false', '--config.confirmModulesPurge=false']
     : ['--config.manage-package-manager-versions=false', '--config.package-manager-strict=false', '--config.confirmModulesPurge=false']
   const runner = join(home, '.workdsh-package-manager.mjs')
-  writeFileSync(runner, String.raw`import { createHash } from 'node:crypto';
+  const script = String.raw`import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,6 +42,7 @@ const child = spawn(process.execPath, [${JSON.stringify(pnpm)}, ...${JSON.string
 for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => child.kill(signal));
 child.on('error', error => { console.error(error.message); process.exitCode = 1; });
 child.on('exit', (code, signal) => { process.exitCode = code ?? (signal ? 1 : 0); });
-`, { mode: 0o600 })
+`
+  if (!existsSync(runner) || readFileSync(runner, 'utf8') !== script) writeFileSync(runner, script, { mode: 0o600 })
   return runner
 }

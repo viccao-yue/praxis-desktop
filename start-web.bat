@@ -9,11 +9,10 @@ rem  non-UTF-8 console.
 rem
 rem    start-web.bat          ensure env (pnpm install) + start the Web front door
 rem    start-web.bat check    environment check only
-rem    start-web.bat build    rebuild workdsh-bundle first, then start
 rem
 rem  Desktop dev mode: start-desktop.bat. Shared steps: start-common.bat.
-rem  Requires Node.js >= 24.9.0, pnpm 11.28.5, and the member-host
-rem  installation at apps\desktop\build\workdsh-runtime\profiles\kaiwu.
+rem  Requires Node.js >= 24.9.0 and pnpm 11.28.5. Every start first syncs
+rem  the installation root with the sources (only what changed).
 rem ============================================================
 
 set "ROOT=%~dp0"
@@ -41,13 +40,9 @@ if /i "%MODE%"=="check" (
 
 echo.
 echo [2/3] dependencies
-if /i "%MODE%"=="build" (
-  call "%COMMON%" build_bundle
-  if errorlevel 1 exit /b 1
-)
 call "%COMMON%" install
 if errorlevel 1 exit /b 1
-call "%COMMON%" need_installation
+call "%COMMON%" sync
 if errorlevel 1 exit /b 1
 
 echo.

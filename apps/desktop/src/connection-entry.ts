@@ -3,11 +3,19 @@ import { brandLogoDataUri } from './connection-brand-logo.ts'
 import { shellCss } from './connection-ui/shell-css.ts'
 
 export type ConnectionLoadingKind = 'personal' | 'enterprise' | 'plugins'
+export type ConnectionLoadingStep = 'prepare' | 'plugins' | 'start'
+
+export const loadingStepOrder: readonly ConnectionLoadingStep[] = ['prepare', 'plugins', 'start']
+const loadingStepLabels: Record<ConnectionLoadingStep, string> = {
+  prepare: '准备运行环境',
+  plugins: '装载内置插件',
+  start: '启动工作区',
+}
 
 const escapeHtml = (value: string): string =>
   value.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as const)[char as '&' | '<' | '>' | '"' | "'"]!)
 
-const loadingCopy: Record<ConnectionLoadingKind, { title: string, description: string }> = {
+export const loadingCopy: Record<ConnectionLoadingKind, { title: string, description: string }> = {
   personal: {
     title: '正在启动个人工作区',
     description: '正在准备运行环境与内置插件，请稍候。运行环境和内置插件已随安装包提供。',
@@ -153,9 +161,14 @@ export function enterpriseLoginHtml(backend: string): string {
 }
 
 /** Trusted carrier loading surface; no remote content or credentials are embedded. */
-export function connectionLoadingHtml(kind: ConnectionLoadingKind, title?: string): string {
+export function connectionLoadingHtml(kind: ConnectionLoadingKind, title?: string, step: ConnectionLoadingStep = 'prepare'): string {
   const copy = loadingCopy[kind]
   const escapedTitle = escapeHtml(title ?? copy.title)
+  const activeIndex = loadingStepOrder.indexOf(step)
+  const steps = loadingStepOrder.map((item, index) => {
+    const stateClass = index < activeIndex ? 'is-done' : index === activeIndex ? 'is-active' : ''
+    return `<li data-step="${item}"${stateClass ? ` class="${stateClass}"` : ''}><span class="d"></span>${loadingStepLabels[item]}</li>`
+  }).join('\n          ')
   const stage = `
       <div class="screen is-active" id="s-launch" aria-busy="true">
         <div class="head">
@@ -164,9 +177,7 @@ export function connectionLoadingHtml(kind: ConnectionLoadingKind, title?: strin
         </div>
         <div class="track" aria-hidden="true"></div>
         <ul class="steps" id="steps">
-          <li class="is-active"><span class="d"></span>准备运行环境</li>
-          <li><span class="d"></span>装载内置插件</li>
-          <li><span class="d"></span>启动工作区</li>
+          ${steps}
         </ul>
       </div>`
   return documentShell('开物Praxis', loadingCsp, stage)

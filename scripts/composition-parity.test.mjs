@@ -65,8 +65,6 @@ test('a built installation matches the composition it would serve', t => {
   assert.deepEqual(
     bundles,
     [...memberBundles(composition), ...composition.desktopOnlyBundles],
-    'the installation root is stale: rebuild it with `pnpm run build:packages`, then '
-      + '`node apps/desktop/scripts/pack-workdsh-profile.mjs packages`, then '
-      + '`pnpm --filter dsh-plugin-desktop run prepare:workdsh-runtime`',
+    'the installation root is stale: sync it with `pnpm runtime`',
   )
 })

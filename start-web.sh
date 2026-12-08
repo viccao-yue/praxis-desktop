@@ -4,11 +4,10 @@
 #
 #    ./start-web.sh           ensure env (pnpm install) + start the Web front door
 #    ./start-web.sh check     environment check only
-#    ./start-web.sh build     rebuild workdsh-bundle first, then start
-#    ./start-web.sh desktop   ensure env + build and launch the Electron shell
+#    ./start-web.sh desktop   ensure env + sync and launch the Electron shell
 #
-#  Requires Node.js >= 24.9.0, pnpm 11.28.5, and the member-host
-#  installation at apps/desktop/build/workdsh-runtime/profiles/kaiwu.
+#  Requires Node.js >= 24.9.0 and pnpm 11.28.5. Every start first syncs
+#  the installation root with the sources (only what changed).
 #
 #  Status: written, NOT yet validated on a macOS host. The Windows launcher
 #  (start-web.bat) is the one that has been exercised; treat this as the port
@@ -23,7 +22,6 @@ PORT="${PRAXIS_PORT:-39077}"
 BIND="${PRAXIS_BIND:-127.0.0.1}"
 URL="http://${BIND}:${PORT}/"
 HEALTH="${URL}health"
-INSTALLATION="$ROOT/apps/desktop/build/workdsh-runtime/profiles/kaiwu"
 MODE="${1:-}"
 
 say() { printf '%s\n' "$*"; }
@@ -56,24 +54,16 @@ open_when_ready() {
   ) &
 }
 
-no_installation() {
-  printf '\n[error] the member-host installation does not exist yet:\n' >&2
-  printf '        %s\n\n' "$INSTALLATION" >&2
-  printf 'Desktop builds it once and every Web start reuses it. First run, in order\n' >&2
-  printf '(takes a while):\n' >&2
-  printf '        pnpm run build:packages\n' >&2
-  printf '        node apps/desktop/scripts/pack-workdsh-profile.mjs packages\n' >&2
-  printf '        pnpm --filter dsh-plugin-desktop run prepare:workdsh-runtime\n' >&2
-  printf 'Full packaging including the installer: pnpm release:pack\n' >&2
-  exit 1
-}
-
 ensure_deps() {
   say ""
   say "[2/3] ensuring dependencies (pnpm install --frozen-lockfile) ..."
   "$PNPM" install --frozen-lockfile \
     || fail "pnpm install --frozen-lockfile failed; the output above says why. If you just edited a package.json, run pnpm install without it at the repository root first."
-  [ -f "$INSTALLATION/profile-installation.json" ] || no_installation
+}
+
+sync_runtime() {
+  say "syncing the installation root with the sources (pnpm runtime) ..."
+  node "$ROOT/scripts/sync-runtime.mjs" || fail "the installation root could not be synced; the line above says why."
 }
 
 start_front_door() {
@@ -126,23 +116,17 @@ case "$MODE" in
   desktop)
     ensure_deps
     say ""
-    say "[3/3] building and launching the Electron shell (pnpm dev) ..."
+    say "[3/3] syncing the installation root and launching the Electron shell (pnpm dev) ..."
     exec "$PNPM" dev
-    ;;
-  build)
-    say ""
-    say "[2/3] rebuilding workdsh-bundle (tsc + client bundle) ..."
-    "$PNPM" --filter workdsh-bundle build || fail "rebuilding workdsh-bundle failed; see the tsc / bundle output above."
-    ensure_deps
-    start_front_door
     ;;
   "")
     ensure_deps
+    sync_runtime
     start_front_door
     ;;
   *)
     say "unknown mode: $MODE"
-    say "usage: ./start-web.sh [check|build|desktop]"
+    say "usage: ./start-web.sh [check|desktop]"
     exit 2
     ;;
 esac

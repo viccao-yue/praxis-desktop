@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Prepare a portable official runtime from verified, explicitly selected archives. */
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
@@ -50,16 +50,22 @@ const profile = join(output, 'profiles/kaiwu')
 const legacyProfile = join(output, 'profiles/workdsh')
 if (existsSync(legacyProfile) && !existsSync(profile)) renameSync(legacyProfile, profile)
 const cache = join(output, 'package-cache')
-const release = resolve(process.env.WORKDSH_RELEASE_DIRECTORY ?? join(desktopRoot, 'build/workdsh-profile-release'))
+// No default release directory: a default one goes stale silently. Development
+// syncs through `pnpm runtime`, release candidates through `pnpm release:pack`.
+if (!process.env.WORKDSH_RELEASE_DIRECTORY) throw new Error('Select the release with WORKDSH_RELEASE_DIRECTORY, or run `pnpm runtime` (development) / `pnpm release:pack` (release)')
+const release = resolve(process.env.WORKDSH_RELEASE_DIRECTORY)
 const manifestFile = join(release, 'release-manifest.json')
-if (!existsSync(manifestFile)) throw new Error('Pack built current kaiwu sources with scripts/pack-workdsh-profile.mjs first, or select WORKDSH_RELEASE_DIRECTORY')
+if (!existsSync(manifestFile)) throw new Error('No release-manifest.json in ' + release)
 const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'))
 verifyProfileRelease(manifest, DSH_VERSION, RELEASE_PACKAGES)
 verifyReleaseArchives(manifest, release)
+const enterpriseManifestFile = join(release, 'enterprise-plugins', 'enterprise-plugin-manifest.json')
+if (!existsSync(enterpriseManifestFile)) throw new Error('Desktop release is missing enterprise-plugins/enterprise-plugin-manifest.json')
+const enterpriseRelease = JSON.parse(readFileSync(enterpriseManifestFile, 'utf8'))
 // layout v12: hoisted Profile node_modules. Windows NSIS often materializes pnpm
 // junctions as plain folders, so nested .pnpm siblings like js-yaml/cosmokit/
 // resolve.exports/commander disappear unless packages are reachable from the Profile root.
-const marker = JSON.stringify({ harness: DSH_VERSION, pnpm: OFFICIAL_PNPM_VERSION, layout: 'workbench-platform-external-enterprise-v16', architecture, release: manifest, catalog: CATALOG_PACKAGES, catalogInstallSpecs: CATALOG_PACKAGE_INSTALL_SPECS, contextDefaults })
+const marker = JSON.stringify({ harness: DSH_VERSION, pnpm: OFFICIAL_PNPM_VERSION, layout: 'workbench-platform-external-enterprise-v16', architecture, release: manifest, catalog: CATALOG_PACKAGES, catalogInstallSpecs: CATALOG_PACKAGE_INSTALL_SPECS, contextDefaults, enterprise: enterpriseRelease.sha256 })
 const PROFILE_ROOT_JS_YAML = '4.3.2'
 const PROFILE_ROOT_COSMOKIT = '1.8.6'
 // dsh-app-boot imports resolve.exports; first-run `plugin install` fails on Windows
@@ -331,6 +337,15 @@ let prepared = false
 let storedMarker
 try {
   storedMarker = readFileSync(markerPath, 'utf8').trim()
+  // Markers written before the enterprise archive was part of them: accept the
+  // installed archive when its bytes are the release's.
+  const stored = JSON.parse(storedMarker)
+  if (stored.enterprise === undefined) {
+    const installedArchive = join(cache, enterpriseRelease.filename)
+    if (existsSync(installedArchive) && createHash('sha256').update(readFileSync(installedArchive)).digest('hex') === enterpriseRelease.sha256) {
+      storedMarker = JSON.stringify({ ...stored, enterprise: enterpriseRelease.sha256 })
+    }
+  }
   prepared = storedMarker === marker
   if (prepared) timed('verify', verifyInstalled)
 } catch { prepared = false }
@@ -375,8 +390,7 @@ if (!prepared) {
       target[item.name] = 'file:../../package-cache/' + item.filename
     }
     const enterprisePlugins = join(release, 'enterprise-plugins')
-    const enterpriseManifest = join(enterprisePlugins, 'enterprise-plugin-manifest.json')
-    if (!existsSync(enterpriseManifest)) throw new Error('Desktop release is missing enterprise-plugins/enterprise-plugin-manifest.json')
+    const enterpriseManifest = enterpriseManifestFile
     const pkg = { name: 'workdsh-desktop-profile', private: true, type: 'module', packageManager: `pnpm@${OFFICIAL_PNPM_VERSION}`, dependencies, optionalDependencies,
       dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', ...PRODUCT_PACKAGES, ...Object.keys(CATALOG_PACKAGES), ...PERSONAL_DEFAULT_EXTRA_BUNDLES, 'workdsh-enterprise-connection'] } } }
     writeProfileManifest(profile, { name: pkg.name, bundles: pkg.dsh.profile.bundles, manifest: pkg })
@@ -451,9 +465,11 @@ if (!prepared) {
     }
     throw error
   }
-  // A leftover that could not be removed is not a build failure: the runtime is complete and marked.
-  try { timed('remove previous runtime', () => rmSync(backup, { recursive: true, force: true })) }
-  catch { console.error(`kept the previous runtime at ${backup}; remove it after the next successful start`) }
+  // Deleting a whole runtime takes minutes on Windows; nothing waits for it.
+  const remover = process.platform === 'win32'
+    ? spawn('cmd.exe', ['/d', '/c', 'rmdir', '/s', '/q', backup], { detached: true, stdio: 'ignore', windowsHide: true })
+    : spawn('rm', ['-rf', backup], { detached: true, stdio: 'ignore' })
+  remover.unref()
 }
 // dsh-mineru drag-drop reads sessions.list.current; ship the mainView-compatible lookup.
 {

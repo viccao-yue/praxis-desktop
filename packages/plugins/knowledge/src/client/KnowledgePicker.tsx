@@ -209,7 +209,7 @@ export function KnowledgePicker({ sessionId, management }: Props) {
           />
           {error === '' ? null : <div className="wd-kb-pop-empty">{error}</div>}
           {visible.length === 0 ? (
-            <div className="wd-kb-pop-empty">{bases.length === 0 ? '还没有知识库，先到「知识库」页建一个。' : '没有匹配的知识库。'}</div>
+            <div className="wd-kb-pop-empty">{bases.length === 0 ? '暂无知识库，请先到「知识库」页建一个。' : '没有匹配的知识库。'}</div>
           ) : (
             <>
               <div className="wd-kb-pop-legend"><span>勾选 = 本会话立即使用</span><span>★ = 新对话默认</span></div>

@@ -5,13 +5,13 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { DSH_VERSION } from './runtime-version.mjs'
 import { PRODUCT_PACKAGES, RELEASE_PACKAGES, PACKAGE_DIRECTORIES } from './workdsh-package-boundary.mjs'
 import { requiredRuntimeDependencies, verifyBuiltPackageExports, verifyPackageDshReferences, verifyProfileRelease, verifyRuntimeOverrides } from './verify-profile-release.mjs'
 const source = process.argv[2] && resolve(process.argv[2])
-const output = resolve(process.argv[3] ?? fileURLToPath(new URL('../build/workdsh-profile-release', import.meta.url)))
-if (!source) throw new Error('Usage: node scripts/pack-workdsh-profile.mjs <built-workdsh-source> [output]')
+if (!source || !process.argv[3]) throw new Error('Usage: node scripts/pack-workdsh-profile.mjs <built-workdsh-source> <output>  (development: pnpm runtime)')
+const output = resolve(process.argv[3])
 if (existsSync(output)) throw new Error('Use a fresh release directory; candidate archives are immutable')
 const repositoryRoot = resolve(source, '..')
 

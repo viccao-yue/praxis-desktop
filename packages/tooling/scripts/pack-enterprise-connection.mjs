@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
-const win = process.platform === 'win32'
+// Windows' own bsdtar: Git's GNU tar on PATH reads "C:\..." as a remote host.
+const tar = process.platform === 'win32' ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar'
 const root = resolve(import.meta.dirname, '../../..')
 // Run the workspace-pinned pnpm through the current Node binary. Going through
 // `corepack pnpm` would re-enter corepack from a nested script and fail the
@@ -33,9 +34,7 @@ for (const [name, path] of Object.entries(packages)) {
   runPnpm(['--filter', name, 'pack', '--pack-destination', stage], { cwd: root, stdio: 'pipe' })
   const target = join(stage, 'node_modules', name)
   mkdirSync(target, { recursive: true })
-  execFileSync('tar', ['-xzf', join(stage, name + '-' + pkg.version + '.tgz'), '--strip-components=1', '-C', target], {
-    shell: win,
-  })
+  execFileSync(tar, ['-xzf', join(stage, name + '-' + pkg.version + '.tgz'), '--strip-components=1', '-C', target])
 }
 const browser = readFileSync(resolve(import.meta.dirname, packages['workdsh-provider-identity-enterprise'], 'dist/client.browser.js'), 'utf8')
 writeFileSync(join(stage, 'client.browser.js'), browser.replace('id: "workdsh-provider-identity-enterprise"', 'id: "workdsh-enterprise-connection"'))

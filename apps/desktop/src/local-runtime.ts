@@ -1,6 +1,6 @@
 /** Writable Profile/configuration over the official installation anchor. No custom Loader. */
 import { createHash, randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DEFAULT_SCHEMA, Type, load, dump } from 'js-yaml'
@@ -12,17 +12,20 @@ import type { EnterpriseMember, Authority } from './enterprise-auth.ts'
 type ProfilePackage = { dependencies?: Record<string, string>, optionalDependencies?: Record<string, string>, dsh?: { profile?: { bundles?: string[] } }, [key: string]: unknown }
 const BASE_STATE = '.workdsh-desktop-base.json'
 const json = (file: string): ProfilePackage => JSON.parse(readFileSync(file, 'utf8')) as ProfilePackage
+const writeIfChanged = (file: string, content: string): void => {
+  if (existsSync(file) && readFileSync(file, 'utf8') === content) return
+  writeFileSync(file, content, { mode: 0o600 })
+}
 const writeJson = (file: string, value: unknown): void => writeFileSync(file, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 })
+const writeJsonIfChanged = (file: string, value: unknown): void => writeIfChanged(file, JSON.stringify(value, null, 2) + '\n')
 function memberDefaults(release: ProfilePackage): ProfilePackage {
-  const dependencies: Record<string, string> = {}
-  // Carry 企业连接 into new personal Homes when the bundled Profile ships it.
   const connection = release.optionalDependencies?.['workdsh-enterprise-connection']
     ?? release.dependencies?.['workdsh-enterprise-connection']
-  if (typeof connection === 'string') dependencies['workdsh-enterprise-connection'] = connection
   const dsh = release.dsh ? structuredClone(release.dsh) : undefined
-  // Personal mode keeps local identity. 企业连接 stays in the default bundles so
-  // 设置 → 企业账号 can open the login chooser; identity and collaboration
-  // activate only after that login.
+  // Personal mode keeps local identity and zero Home-owned dependencies: like Web,
+  // bundled bundles (including 企业连接) resolve directly from the installation anchor,
+  // avoiding per-Home pnpm install and node_modules duplication. Identity and
+  // collaboration activate only after enterprise login.
   if (dsh?.profile?.bundles) {
     dsh.profile.bundles = dsh.profile.bundles.filter(name => !name.startsWith('workdsh-provider-identity-enterprise')
       && !name.startsWith('workdsh-plugin-enterprise-collaboration'))
@@ -31,14 +34,14 @@ function memberDefaults(release: ProfilePackage): ProfilePackage {
     }
   }
   return { name: 'workdsh-member-profile', private: true, type: 'module', packageManager: release.packageManager,
-    dependencies, ...(dsh ? { dsh } : {}) }
+    dependencies: {}, ...(dsh ? { dsh } : {}) }
 }
 
 /** IM 机器人 stays under Settings; hide the duplicate sidebar entry by default. */
 function hideImSidebar(home: string): void {
   const sidebar = join(home, 'integrations', 'dsh-im')
   mkdirSync(sidebar, { recursive: true, mode: 0o700 })
-  writeJson(join(sidebar, 'sidebar-settings.json'), { version: 1, mode: 'hide' })
+  writeJsonIfChanged(join(sidebar, 'sidebar-settings.json'), { version: 1, mode: 'hide' })
 }
 
 const EMAIL_SIDEBAR = "ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id, order, label }, function WorkbenchIcon({ size }) { return h(Icon, { name: icon, size }); }));"
@@ -277,31 +280,22 @@ function ownedPackageCacheFiles(base: ProfilePackage): Set<string> {
  * otherwise preflight keeps disabling the stale install forever.
  */
 function syncPackageCache(source: string, home: string, ownedFiles: Set<string>): boolean {
+  if (ownedFiles.size === 0) return false
   const sourceCache = join(source, '..', '..', 'package-cache')
   const targetCache = join(home, 'package-cache')
   if (!existsSync(sourceCache)) return false
   mkdirSync(targetCache, { recursive: true, mode: 0o700 })
   let ownedChanged = false
-  const walk = (relative = ''): void => {
-    const fromDir = relative ? join(sourceCache, relative) : sourceCache
-    for (const name of readdirSync(fromDir)) {
-      const from = join(fromDir, name)
-      const nextRelative = relative ? join(relative, name) : name
-      const to = join(targetCache, nextRelative)
-      if (statSync(from).isDirectory()) {
-        mkdirSync(to, { recursive: true, mode: 0o700 })
-        walk(nextRelative)
-        continue
-      }
-      const stale = !existsSync(to) || fileDigest(from) !== fileDigest(to)
-      if (!stale) continue
-      mkdirSync(dirname(to), { recursive: true, mode: 0o700 })
-      copyFileSync(from, to)
-      const posix = nextRelative.replaceAll('\\', '/')
-      if (ownedFiles.has(name) || ownedFiles.has(posix)) ownedChanged = true
-    }
+  for (const relative of ownedFiles) {
+    const from = join(sourceCache, relative)
+    if (!existsSync(from) || !statSync(from).isFile()) continue
+    const to = join(targetCache, relative)
+    const stale = !existsSync(to) || statSync(from).size !== statSync(to).size || fileDigest(from) !== fileDigest(to)
+    if (!stale) continue
+    mkdirSync(dirname(to), { recursive: true, mode: 0o700 })
+    copyFileSync(from, to)
+    ownedChanged = true
   }
-  walk()
   return ownedChanged
 }
 
@@ -358,7 +352,6 @@ export function materializeRuntimeProfile(source: string, home: string): { profi
   if (fresh) {
     writeJson(manifest, base)
     writeFileSync(join(target, 'cordis.patch.yml'), PERSONAL_SIDEBAR_DEFAULTS, { mode: 0o600 })
-    // Bundled optional media (e.g. 企业连接) is carried into member dependencies and must install.
     changed = Object.keys(base.dependencies ?? {}).length > 0 || Object.keys(base.optionalDependencies ?? {}).length > 0
   } else if (previous?.digest !== digest) {
     if (!previous) throw new Error('已有 Profile 缺少 Desktop 版本记录；请在官方插件管理中核对后使用独立空间')
@@ -369,14 +362,19 @@ export function materializeRuntimeProfile(source: string, home: string): { profi
       if (base.packageManager === undefined) delete current.packageManager
       else current.packageManager = base.packageManager
     }
+    const droppedOwned: string[] = []
     for (const section of ['dependencies', 'optionalDependencies'] as const) {
       const owned = previous.base[section] ?? {}
       const next = base[section] ?? {}
       current[section] ??= {}
       for (const [name, value] of Object.entries(owned)) {
         if (current[section]![name] !== value) continue // Explicit user removal/change remains owned by the user.
-        if (next[name] === undefined) delete current[section]![name]
-        else current[section]![name] = next[name]!
+        if (next[name] === undefined) {
+          delete current[section]![name]
+          droppedOwned.push(name)
+        } else {
+          current[section]![name] = next[name]!
+        }
       }
       for (const [name, value] of Object.entries(next)) {
         if (owned[name] === undefined && current[section]![name] === undefined) current[section]![name] = value
@@ -396,12 +394,20 @@ export function materializeRuntimeProfile(source: string, home: string): { profi
     const memoryMigrated = migrateLivingMemoryToMnemon(current, nextBundles)
     if (JSON.stringify(beforeManifest) !== JSON.stringify(current)) {
       writeJson(manifest, current)
-      // Changed owned dependency graph requires install; new Homes may not have node_modules yet.
+      // When upgrading from an older Home that carried 企业连接 as a Home dependency
+      // and no Home-owned dependencies remain, remove the stale Home module directly
+      // instead of spawning a full pnpm install.
+      const hasCurrentDeps = Object.keys(current.dependencies ?? {}).length > 0 || Object.keys(current.optionalDependencies ?? {}).length > 0
+      if (!hasCurrentDeps && droppedOwned.includes('workdsh-enterprise-connection')) {
+        rmSync(join(modules, 'workdsh-enterprise-connection'), { recursive: true, force: true })
+      }
       const depsChanged = ['dependencies', 'optionalDependencies'].some(section => JSON.stringify(previous.base[section]) !== JSON.stringify(base[section]))
       const hasMemberDeps = Object.keys(base.dependencies ?? {}).length > 0 || Object.keys(base.optionalDependencies ?? {}).length > 0
+      const needsPrune = depsChanged && existsSync(modules) && (hasCurrentDeps || droppedOwned.some(name => name !== 'workdsh-enterprise-connection'))
       // Bundle-only catalog swaps resolve from the immutable runtime. Refresh the
       // member install when living-memory was an explicit Home dependency/module.
-      changed ||= (depsChanged && (existsSync(modules) || hasMemberDeps))
+      changed ||= (depsChanged && hasMemberDeps)
+        || needsPrune
         || (memoryMigrated && (hadLivingDependency || hadLivingModule))
     }
   }
@@ -412,9 +418,12 @@ export function materializeRuntimeProfile(source: string, home: string): { profi
   // Memory System: seed Mac product baseline into any Home that has not saved mnemon settings yet
   // (covers existing Win Homes after upgrade, plus fresh personal/enterprise Profiles).
   if (base.dsh?.profile?.bundles?.includes(MNEMON_PACKAGE)) seedMnemonDefaults(source, target)
-  const policyChanged = updatePackagePolicy(source, target)
-  if (policyChanged && existsSync(modules)) changed = true
-  // Product-owned archives (企业连接) keep stable filenames across peer bumps; refresh bytes and reinstall.
+  const hasModules = existsSync(modules)
+  const policyChanged = (fresh || previous?.digest !== digest || previous?.pendingInstallation === true || hasModules || !existsSync(join(target, 'pnpm-workspace.yaml')))
+    ? updatePackagePolicy(source, target)
+    : false
+  if (policyChanged && hasModules) changed = true
+  // Product-owned archives (when declared) keep stable filenames across peer bumps; refresh bytes and reinstall.
   if (syncPackageCache(source, home, ownedPackageCacheFiles(base))) changed = true
   syncBundledCompatibility(source, target, digest)
   // Settings already lists IM机器人; do not also pin it in the personal sidebar.
@@ -425,8 +434,8 @@ export function materializeRuntimeProfile(source: string, home: string): { profi
   // 会话回收站: remount + heal broken member shadows on personal and enterprise Homes.
   if (ensureSessionCleaner(release, target)) changed = true
   // Caller installs changed dependencies with the pinned official package manager before marking success.
-  if (changed) writeJson(state, { digest: previous?.digest ?? digest, base: previous?.base ?? base, pendingInstallation: true })
-  else writeJson(state, { digest, base })
+  if (changed) writeJsonIfChanged(state, { digest: previous?.digest ?? digest, base: previous?.base ?? base, pendingInstallation: true })
+  else writeJsonIfChanged(state, { digest, base })
   return { profile: target, changed }
 }
 
@@ -471,7 +480,7 @@ export function officialLauncher(source: string, home: string, executable: strin
   if (!existsSync(cli) || !existsSync(packageManager)) throw new Error('安装包缺少官方 DSH 或锁定的插件安装工具')
   const pnpm = cachedPackageManager(home, packageManager)
   const launcher = join(home, '.workdsh-launch.mjs')
-  writeFileSync(launcher, `import { runCli } from ${JSON.stringify(pathToFileURL(cli).href)};\nawait runCli({ manageDesktopProfile: true, packageManager: { command: ${JSON.stringify(executable)}, args: [${JSON.stringify(pnpm)}] } });\n`, { mode: 0o600 })
+  writeIfChanged(launcher, `import { runCli } from ${JSON.stringify(pathToFileURL(cli).href)};\nawait runCli({ manageDesktopProfile: true, packageManager: { command: ${JSON.stringify(executable)}, args: [${JSON.stringify(pnpm)}] } });\n`)
   return launcher
 }
 
@@ -488,7 +497,7 @@ export function officialHostLauncher(source: string, home: string, executable: s
   // that script and forward `plugin` to the official CLI.
   const launcher = join(home, '.workdsh-host', 'bin.js')
   mkdirSync(dirname(launcher), { recursive: true })
-  writeJson(join(home, '.workdsh-host', 'package.json'), { type: 'module' })
+  writeJsonIfChanged(join(home, '.workdsh-host', 'package.json'), { type: 'module' })
   packageManager = cachedPackageManager(home, packageManager)
   const packageManagerLiteral = `{ command: ${JSON.stringify(executable)}, args: [${JSON.stringify(packageManager)}] }`
   // plugin install / profile sync re-hardlinks pristine dsh-email; strip the
@@ -499,7 +508,7 @@ export function officialHostLauncher(source: string, home: string, executable: s
   const mineruOld = MINERU_SESSION_OLD
   const mineruNew = MINERU_SESSION_NEW
   const fixMineru = `function fixMineruDropSession(){for(const client of[${JSON.stringify(join(profile, 'node_modules', 'dsh-mineru', 'lib', 'client.js'))},${JSON.stringify(join(source, 'node_modules', 'dsh-mineru', 'lib', 'client.js'))}]){if(!existsSync(client))continue;const text=readFileSync(client,'utf8');const old=${JSON.stringify(mineruOld)};if(!text.includes(old))continue;const next=text.replaceAll(old,${JSON.stringify(mineruNew)});if(!next.includes('retainedBy.mainView')||next.includes(old))throw new Error('MinerU 拖入会话判定补丁未完整应用');writeFileSync(client,next);}}`
-  writeFileSync(launcher, `import { existsSync, readFileSync, writeFileSync } from 'node:fs';\nimport { runCli } from ${JSON.stringify(pathToFileURL(cli).href)};\nimport { runProfile } from ${JSON.stringify(pathToFileURL(boot).href)};\nimport { loadProfileDirectory, loadLayeredEnv, reportSkippedBundles } from ${JSON.stringify(pathToFileURL(appBoot).href)};\nconst installAnchor = ${JSON.stringify(anchor)};\nconst profile = loadProfileDirectory('dsh', ${JSON.stringify(profile)}, installAnchor);\nconst packageManager = ${packageManagerLiteral};\n${hideEmail}\n${fixMineru}\nif (process.argv[2] === 'plugin') { await runCli({ manageDesktopProfile: true, packageManager }); hideEmailWorkbench(); fixMineruDropSession(); }\nelse { hideEmailWorkbench(); fixMineruDropSession(); reportSkippedBundles('dsh', profile);\nawait runProfile({ environment: loadLayeredEnv('dsh'), profile: 'kaiwu', resolvedProfile: { profile, installAnchor }, patchFiles: ${JSON.stringify(patches)}, args: process.argv.slice(2), packageManager }); }\n`, { mode: 0o600 })
+  writeIfChanged(launcher, `import { existsSync, readFileSync, writeFileSync } from 'node:fs';\nimport { runCli } from ${JSON.stringify(pathToFileURL(cli).href)};\nimport { runProfile } from ${JSON.stringify(pathToFileURL(boot).href)};\nimport { loadProfileDirectory, loadLayeredEnv, reportSkippedBundles } from ${JSON.stringify(pathToFileURL(appBoot).href)};\nconst installAnchor = ${JSON.stringify(anchor)};\nconst profile = loadProfileDirectory('dsh', ${JSON.stringify(profile)}, installAnchor);\nconst packageManager = ${packageManagerLiteral};\n${hideEmail}\n${fixMineru}\nif (process.argv[2] === 'plugin') { await runCli({ manageDesktopProfile: true, packageManager }); hideEmailWorkbench(); fixMineruDropSession(); }\nelse { hideEmailWorkbench(); fixMineruDropSession(); reportSkippedBundles('dsh', profile);\nawait runProfile({ environment: loadLayeredEnv('dsh'), profile: 'kaiwu', resolvedProfile: { profile, installAnchor }, patchFiles: ${JSON.stringify(patches)}, args: process.argv.slice(2), packageManager }); }\n`)
   return launcher
 }
 

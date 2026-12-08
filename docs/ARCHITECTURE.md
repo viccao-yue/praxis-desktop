@@ -39,6 +39,7 @@ flowchart LR
 
 - **一份组合**：`profiles/shared/composition.json`（`schemaVersion 1`）= 官方 2 + 产品 8 + 社区目录 17 + extra 1 = **28 个成员 bundle**，另加 `desktopOnlyBundles` 的 `workdsh-enterprise-connection`（安装里共 29 个）。**列表顺序即 patch 链顺序**，是契约的一部分。
 - **一份安装根**：`apps/desktop/build/workdsh-runtime/profiles/kaiwu`。Desktop 打包带上它，Web 用 `WEB_INSTALLATION` 指向它。成员 profile **零 dependencies**，靠官方的安装根锚点解析 bundle，所以 2 GB 级安装树一个字节都不复制。
+- **同步**：开发时只有 `pnpm runtime`（`scripts/sync-runtime.mjs`）写安装根：按内容指纹只编、只打、只换改过的包，最后核对安装根里每个自有包都是当前源码打出的那个。发布候选走 `pnpm release:pack`，两者不共用发布目录。
 - **对账闸门**：`scripts/composition-parity.test.mjs` 断言组合与 Desktop 边界常量、与已建安装根、与 DSH 版本三者一致。它同时是「装上了但不在场」的事故防线。
 - 组织只能在 17 个社区目录包上做取舍（`SWITCHABLE_BUNDLES`）；官方组件与 kaiwu 产品是产品本身，要更小就构建更小安装根。
 

@@ -36,14 +36,12 @@ Use Node.js `>=24.9.0` and pnpm `11.28.5`. At the repository root:
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm run build:packages
-node apps/desktop/scripts/pack-workdsh-profile.mjs packages
 pnpm dev
 ```
 
-The middle two lines are one-time: they pack the shared packages into
-`apps/desktop/build/workdsh-profile-release`, which `dev` re-prepares on every run. On
-Windows, `start-desktop.bat` (dev mode only, no packaging) at the repository root runs this whole chain from one
+`dev` first runs `pnpm runtime`, which syncs the installation root with the current sources:
+only changed packages are rebuilt, repacked and replaced, and the result is checked against
+the sources. On Windows, `start-desktop.bat` (dev mode only, no packaging) at the repository root runs this from one
 double-click; `start-web.sh desktop` is the macOS/Linux equivalent, written but not yet
 exercised on a Mac.
 
@@ -59,7 +57,7 @@ pnpm check:desktop-dsh-alignment
 
 `pnpm release:pack` builds and packages the same commit's Web sources and the reviewed Desktop composition, preserving the clean-source release gate. The Web release directory also receives `desktop-release-manifest.json` and its hash-named archives for published Desktop packaging.
 
-Build the shared features and their required support packages first. `pack-workdsh-profile.mjs` creates immutable archives and a version/hash manifest in `build/workdsh-profile-release`; select another candidate with `WORKDSH_RELEASE_DIRECTORY`. Runtime preparation installs the official version with a portable lockfile and carries pnpm's JavaScript CLI for explicit plugin operations. The package inventory in `scripts/workdsh-package-boundary.mjs` defines the reviewed default bundles and required support packages; enterprise plugins are excluded from the base installer. The same Profile preserves the pinned SkillHub 0.2.16 and dshmarket 1.66.8 catalog integrations. Their catalog entries are not all installed or reviewed by kaiwu. It does not package a live user's configuration or credentials.
+Build the shared features and their required support packages first. `pack-workdsh-profile.mjs` creates immutable archives and a version/hash manifest in a fresh directory; runtime preparation installs the one named by `WORKDSH_RELEASE_DIRECTORY`. Runtime preparation installs the official version with a portable lockfile and carries pnpm's JavaScript CLI for explicit plugin operations. The package inventory in `scripts/workdsh-package-boundary.mjs` defines the reviewed default bundles and required support packages; enterprise plugins are excluded from the base installer. The same Profile preserves the pinned SkillHub 0.2.16 and dshmarket 1.66.8 catalog integrations. Their catalog entries are not all installed or reviewed by kaiwu. It does not package a live user's configuration or credentials.
 
 `upstream.json` locks the actual Desktop and Web Host, Client and SDK npm packages to the same official **DSH 0.2.2-rc.5** release, as explicitly required by the user. Product builds consume published packages without importing or compiling official source. Existing applications and Profiles have their own actual versions. Alignment, Desktop checks and packaged-runtime acceptance must pass before declaring an upgrade complete; Web preview evidence cannot replace them. Prefer validated official stable releases by default.
 

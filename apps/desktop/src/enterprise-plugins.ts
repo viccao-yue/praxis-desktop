@@ -157,22 +157,24 @@ export async function composeInstalledEnterprisePlugins(
  const manifestFile=join(target,'package.json');const manifest=JSON.parse(readFileSync(manifestFile,'utf8'));
  const archives=join(target,'enterprise-plugin-archives');mkdirSync(archives,{recursive:true,mode:0o700});
  manifest.dependencies??={};
- // Pack installed code through the bundled package manager; do not copy Profile files or credentials.
+ // Pack installed code in parallel through the bundled package manager; do not copy Profile files or credentials.
+ const sourceManifest=JSON.parse(readFileSync(join(source,'package.json'),'utf8')) as ProfileManifest;
+ const connectionRoot=connectionSpec(sourceManifest)?join(source,'node_modules','workdsh-enterprise-connection'):source;
+ const toPack=new Map<string,string>();
  for(const name of names){
-  const sourceManifest=JSON.parse(readFileSync(join(source,'package.json'),'utf8')) as ProfileManifest;
-  const directory=join(connectionSpec(sourceManifest)?join(source,'node_modules','workdsh-enterprise-connection'):source,'node_modules',name);
+  const directory=join(connectionRoot,'node_modules',name);
   const pkg=JSON.parse(readFileSync(join(directory,'package.json'),'utf8')) as PackageManifest;
-  const filename=await packIntoArchives(node,pnpm,directory,archives,run);
-  manifest.dependencies[name]='file:./enterprise-plugin-archives/'+filename;
+  toPack.set(name,directory);
   // Offline customer networks cannot fetch production deps such as schemastery.
   for(const [depName] of Object.entries(pkg.dependencies??{})){
-   if(manifest.dependencies[depName]?.startsWith('file:./enterprise-plugin-archives/'))continue;
+   if(toPack.has(depName)||manifest.dependencies[depName]?.startsWith('file:./enterprise-plugin-archives/'))continue;
    const depDirectory=resolveInstalledPackage(directory,depName);
    if(!depDirectory)throw Error(`企业插件缺少运行依赖：${depName}（${name}）`);
-   const depFile=await packIntoArchives(node,pnpm,depDirectory,archives,run);
-   manifest.dependencies[depName]='file:./enterprise-plugin-archives/'+depFile;
+   toPack.set(depName,depDirectory);
   }
  }
+ const packed=await Promise.all([...toPack.entries()].map(async([pkgName,directory])=>[pkgName,await packIntoArchives(node,pnpm,directory,archives,run)] as const));
+ for(const [pkgName,filename] of packed)manifest.dependencies[pkgName]='file:./enterprise-plugin-archives/'+filename;
  for(const name of enterprisePluginNames)if(!names.includes(name)){delete manifest.dependencies[name];delete manifest.optionalDependencies?.[name];}
  writeFileSync(manifestFile,JSON.stringify(manifest,null,2)+'\n',{mode:0o600});
  // Match personal-home installs: Desktop has no TTY, and the Profile packageManager

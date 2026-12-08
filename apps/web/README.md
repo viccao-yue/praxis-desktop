@@ -148,10 +148,10 @@ pnpm --filter workdsh-web start          # or: node apps/web/scripts/start.mjs
 Open `http://127.0.0.1:39077/`.
 
 At the repository root, `start-web.bat` (Windows) and `start-web.sh` (macOS/Linux) do the
-same from one click: they check Node and pnpm, run `pnpm install --frozen-lockfile`, then
-start this door and open the browser. `start-web check` only checks the environment,
-`start-web build` rebuilds `workdsh-bundle` first, `start-web desktop` launches the Electron
-shell instead. The shell script is written but has not been exercised on a macOS host yet;
+same from one click: they check Node and pnpm, run `pnpm install --frozen-lockfile`, sync
+the installation root with the sources (`pnpm runtime`, only what changed), then start this
+door and open the browser. `start-web check` only checks the environment; `start-web.sh desktop`
+launches the Electron shell instead. The shell script is written but has not been exercised on a macOS host yet;
 until it is, use the manual commands above there.
 
 - **First start** — the roster is empty, so the process seeds an `owner` account, prints

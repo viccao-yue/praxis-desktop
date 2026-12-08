@@ -3,14 +3,13 @@ rem ============================================================
 rem  Shared helpers for start-web.bat and start-desktop.bat.
 rem  Not meant to be run directly. Usage:
 rem    call "%~dp0start-common.bat" <step>
-rem  Steps: env | install | build_bundle | need_installation
+rem  Steps: env | install | sync
 rem  Sets PNPM in the caller. On failure it prints why, pauses and
 rem  returns exit code 1. No setlocal here on purpose: the variables
 rem  must survive in the caller. ASCII only, see start-web.bat.
 rem ============================================================
 if "%~1"=="" exit /b 2
 if not defined ROOT set "ROOT=%~dp0"
-if not defined INSTALLATION set "INSTALLATION=%ROOT%apps\desktop\build\workdsh-runtime\profiles\kaiwu"
 goto %~1
 
 :env
@@ -33,26 +32,12 @@ call "%PNPM%" install --frozen-lockfile
 if errorlevel 1 goto err_install
 exit /b 0
 
-:build_bundle
-echo rebuilding workdsh-bundle (tsc + client bundle) ...
-call "%PNPM%" --filter workdsh-bundle build
-if errorlevel 1 goto err_build
+:sync
+rem Rebuilds only what changed; the first run builds everything (minutes).
+echo syncing the installation root with the sources (pnpm runtime) ...
+node "%ROOT%scripts\sync-runtime.mjs"
+if errorlevel 1 goto err_sync
 exit /b 0
-
-:need_installation
-if exist "%INSTALLATION%\profile-installation.json" exit /b 0
-echo.
-echo [error] the member-host installation does not exist yet:
-echo         %INSTALLATION%
-echo.
-echo Desktop builds it once and every Web start reuses it. First run, in order
-echo (takes a while):
-echo         pnpm run build:packages
-echo         node apps/desktop/scripts/pack-workdsh-profile.mjs packages
-echo         pnpm --filter dsh-plugin-desktop run prepare:workdsh-runtime
-echo Full packaging including the installer: pnpm release:pack
-pause
-exit /b 1
 
 :err_no_node
 echo.
@@ -82,8 +67,8 @@ echo         --frozen-lockfile at the repository root first.
 pause
 exit /b 1
 
-:err_build
+:err_sync
 echo.
-echo [error] rebuilding workdsh-bundle failed; see the tsc / bundle output above.
+echo [error] the installation root could not be synced; the line above says why.
 pause
 exit /b 1

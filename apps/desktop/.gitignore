@@ -13,3 +13,4 @@ build/official-primary-runtime
 build/external-plugins/
 
 build/deployment/
+build/kaiwu-*
