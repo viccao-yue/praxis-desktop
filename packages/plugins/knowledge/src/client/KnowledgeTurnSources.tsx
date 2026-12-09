@@ -2,7 +2,7 @@ import * as React from 'react';
 import { useState } from 'react';
 import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client';
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
-import { saveDownloadedFile, type DownloadedFile } from './download.js';
+import { saveBlob, saveDownloadedFile, type DownloadedFile } from './download.js';
 
 /**
  * 一轮回答结束后的「信息来源」显示框。
@@ -22,6 +22,15 @@ import { saveDownloadedFile, type DownloadedFile } from './download.js';
  *
  * 数据只来自本轮工具结果的 `meta`（`output.presentationMeta` 的持久化投影，
  * 实时与回放同一份），组件不查任何服务、不持有第二份执行状态。
+ *
+ * M2ex-bc 在这里补的两件事（正文与来源必须一起走）：
+ * - **(b) 来源随正文带走**：`composeAnswerWithSources` 把正文原文与尾注拼成一份纯文本，
+ *   「复制正文 + 来源」与「导出 Markdown」都只调它——来源一律由本轮 meta 现算，
+ *   不让模型补写清单（prompt 正在禁止它），也不触发任何一次模型调用。
+ * - **(c) 孤儿编号可见**：正文写了 `[7]` 而本轮 meta 里没有 7，`orphans` 就非空，
+ *   框里出提示、尾注里带一行注、本轮一条来源都没有时也仍渲染一张提示卡。
+ *   判定放在这里（客户端）是因为 Host 没有「这一轮最终给用户看的正文」这个稳定时点，
+ *   而客户端同时持有正文与本轮来源，且回放同源。
  */
 export interface KnowledgeSourceItem {
   readonly index: number;
@@ -86,22 +95,62 @@ export function citedIndices(text: string): number[] {
   return ordered;
 }
 
+/** 正文块的判别字段（只读这两个，别的一律不看）。 */
+interface BlockLike {
+  readonly kind?: string;
+  readonly text?: unknown;
+}
+
+/**
+ * 从任意带 `blocks` 的载荷里取正文文本块。
+ *
+ * 形状不符一律跳过：宁可少认一个引用，也不能因为一次官方形状变化把来源框打崩。
+ */
+function textOfBlocks(holder: unknown): string[] {
+  const blocks = (holder as { readonly blocks?: readonly BlockLike[] } | null | undefined)?.blocks;
+  if (!Array.isArray(blocks)) return [];
+  const parts: string[] = [];
+  for (const block of blocks) {
+    if (block?.kind === 'text' && typeof block.text === 'string' && block.text !== '') parts.push(block.text);
+  }
+  return parts;
+}
+
+/**
+ * 一条 assistant chat 行的正文。
+ *
+ * 官方 `AssistantChatData` 的 `blocks` 标称「流式与落定共用」，但落定行同时带一份
+ * `finalNode`（durable 的 AssistantMessageNode），实测正文可能只在后者上。按"谁有
+ * 内容用谁"取，绝不把两份拼起来（同一个回答会重复一遍）。
+ */
+function textOfAssistantData(data: unknown): string[] {
+  const direct = textOfBlocks(data);
+  if (direct.length > 0) return direct;
+  return textOfBlocks((data as { readonly finalNode?: unknown } | null | undefined)?.finalNode);
+}
+
 /**
  * 本轮助手回答的正文（把该轮所有 assistant 节点的 `kind: 'text'` 块拼起来）。
  *
- * 只做结构读取：不 import 官方对话运行时的类型，避免把整包打进本插件。
- * 形状不符一律跳过——宁可少认一个引用，也不能因为一次形状变化把来源框打崩。
+ * 三条来源，按"最贴近渲染的"顺序取，取到就不往下走：
+ * 1. 本轮 chat 节点（`visibility` 可见与隐藏都算）的 `data.blocks` / `data.finalNode.blocks`；
+ * 2. 快照的 `legacy` 投影（同一份事件派生的 durable 对话节点，`blocks` 直接挂在节点上）——
+ *    chat 行的 `blocks` 在某些版本里只服务流式，落定后只剩 `finalNode`，这条兜底；
+ * 3. 都没有就返回空串（调用方据此判断"正文还没写出来"）。
  */
 export function answerTextOf(snapshot: ChatSnapshot, turn: number): string {
   const parts: string[] = [];
   for (const key of snapshot.locations.getTurn(turn)) {
     const node = snapshot.nodes.get(key);
     if (node === undefined || node.kind !== 'assistant') continue;
-    const blocks = (node.data as { readonly blocks?: readonly { readonly kind?: string; readonly text?: unknown }[] }).blocks;
-    if (!Array.isArray(blocks)) continue;
-    for (const block of blocks) {
-      if (block?.kind === 'text' && typeof block.text === 'string') parts.push(block.text);
-    }
+    parts.push(...textOfAssistantData(node.data));
+  }
+  if (parts.length > 0) return parts.join('\n');
+  const legacy = (snapshot.legacy as { readonly nodes?: readonly unknown[] } | undefined)?.nodes ?? [];
+  for (const node of legacy) {
+    const candidate = node as { readonly kind?: string; readonly turn?: number } | null | undefined;
+    if (candidate?.kind !== 'assistant' || candidate.turn !== turn) continue;
+    parts.push(...textOfBlocks(candidate));
   }
   return parts.join('\n');
 }
@@ -221,9 +270,25 @@ export function collectTurnSources(results: readonly KnowledgeToolResult[]): Kno
  * 「检索到了但没引用」的信息。`sameSources` 的等值比较也建立在这份组合上。
  */
 export interface TurnSourceView {
+  /** 本轮正文原文（多块拼接），复制/导出以它为准。 */
+  readonly text: string;
   readonly all: readonly KnowledgeSourceItem[];
   readonly cited: readonly KnowledgeSourceItem[];
   readonly other: readonly KnowledgeSourceItem[];
+  /**
+   * 正文引用、但本轮来源里根本没有的编号，升序。
+   *
+   * 来源被截断、模型自创编号、或检索为空仍然标号，都会落进这里。它们不是来源
+   * 条目（不凭空造一条），只用于提示与尾注里的那行注。
+   */
+  readonly orphans: readonly number[];
+  /**
+   * 本轮是否真的调用过知识库检索工具。
+   *
+   * 孤儿提示要靠它兜底：没勾知识库的普通对话里，模型为别的东西写 `[1]` 很常见，
+   * 那种情况与本轮检索无关，不该弹「不存在的编号」。
+   */
+  readonly searched: boolean;
 }
 
 /** 本轮已落定的工具结果，供 {@link collectTurnSources} 合并。 */
@@ -240,11 +305,19 @@ function toolResultsOf(snapshot: ChatSnapshot, turn: number): KnowledgeToolResul
   return results;
 }
 
-/** 纯函数版本：给定快照与轮次算出三段视图（测试直接打这个）。 */
+/** 纯函数版本：给定快照与轮次算出整份视图（测试直接打这个）。 */
 export function turnSourceView(snapshot: ChatSnapshot, turn: number): TurnSourceView {
-  const all = collectTurnSources(toolResultsOf(snapshot, turn));
-  const { cited, other } = splitSources(all, citedIndices(answerTextOf(snapshot, turn)));
-  return { all, cited, other };
+  const text = answerTextOf(snapshot, turn);
+  const results = toolResultsOf(snapshot, turn);
+  const all = collectTurnSources(results);
+  const indices = citedIndices(text);
+  const { cited, other } = splitSources(all, indices);
+  const known = new Set(all.map((source) => source.index));
+  const orphans = indices.filter((index) => !known.has(index)).sort((left, right) => left - right);
+  const searched = results.some(
+    (result) => result.name !== null && (KB_SOURCE_TOOL_NAMES as readonly string[]).includes(result.name),
+  );
+  return { text, all, cited, other, orphans, searched };
 }
 
 /** 选择器等值：内容不变时保持上一次引用，避免无意义重渲染。 */
@@ -260,9 +333,103 @@ function sameSource(left: KnowledgeSourceItem, right: KnowledgeSourceItem): bool
 
 function sameView(left: TurnSourceView, right: TurnSourceView): boolean {
   if (left === right) return true;
+  // 正文参与比较：复制/导出读的就是它，正文变了而来源没变也必须重渲染。
+  if (left.text !== right.text || left.searched !== right.searched) return false;
+  if (left.orphans.length !== right.orphans.length) return false;
+  if (left.orphans.some((value, index) => value !== right.orphans[index])) return false;
   if (left.cited.length !== right.cited.length || left.other.length !== right.other.length) return false;
   return left.cited.every((source, index) => sameSource(source, right.cited[index]!))
     && left.other.every((source, index) => sameSource(source, right.other[index]!));
+}
+
+// ── 尾注：来源随正文带走 ────────────────────────────────────────────────────
+
+/**
+ * 位置字段拍平成一行。
+ *
+ * meta 的 `location` 是片段所在标题的面包屑（文档没有标题、或片段在标题之前时
+ * 整条缺省），可能多行且带 `#`：原样拼进尾注会把一行拆成几行。这里剥掉标题记号，
+ * 用 ` › ` 连成一段。缺省时返回空串，由调用方决定「只写文件名」。
+ */
+export function flattenLocation(location: string | undefined): string {
+  if (location === undefined) return '';
+  return location
+    .split('\n')
+    .map((line) => line.replace(/^#{1,6}\s*/, '').trim())
+    .filter((line) => line.length > 0)
+    .join(' › ');
+}
+
+/** 尾注一行：`[1] 预案.md，第 3 片段`；没有位置字段时只写文件名，不留空逗号。 */
+export function citationLine(source: KnowledgeSourceItem): string {
+  const place = flattenLocation(source.location);
+  return place === '' ? `[${source.index}] ${source.document_name}` : `[${source.index}] ${source.document_name}，${place}`;
+}
+
+/** `[7]、[9]`：提示语与尾注注脚共用的编号写法。 */
+export function orphanList(orphans: readonly number[]): string {
+  return orphans.map((index) => `[${index}]`).join('、');
+}
+
+/** 来源框顶部那条提示的文案。 */
+export function orphanNotice(orphans: readonly number[]): string {
+  return `正文引用了本次检索里不存在的编号 ${orphanList(orphans)}`;
+}
+
+/**
+ * 尾注：已引用来源清单（编号升序）+ 孤儿编号那行注。
+ *
+ * - 只列正文**真正引用**的编号（与框里「正文已引用」同一集合），按编号升序；
+ *   正文一个编号都没引用时不附尾注（零引用就没有东西可带）。
+ * - 不带 `kb_id`/`document_id`：导出物是给人读的，id 是噪声。
+ * - 不带片段正文：片段可能很长、也可能含内部信息，要原文去点框里的原件。
+ * - 孤儿那行必须写进尾注：带走之后界面上的提示就丢了，拿到文件的人只会看到一个
+ *   对不上任何条目的编号。
+ */
+export function buildCitationAppendix(cited: readonly KnowledgeSourceItem[], orphans: readonly number[]): string {
+  const blocks: string[] = [];
+  const lines = [...cited].sort((left, right) => left.index - right.index).map(citationLine);
+  if (lines.length > 0) blocks.push(['参考来源', ...lines].join('\n'));
+  if (orphans.length > 0) blocks.push(`注：正文中的 ${orphanList(orphans)} 不存在于本次检索来源。`);
+  return blocks.join('\n\n');
+}
+
+/** 复制与导出共用的完整文本：正文原文 + 尾注（无尾注时就是正文本身）。 */
+export function composeAnswerWithSources(view: Pick<TurnSourceView, 'text' | 'cited' | 'orphans'>): string {
+  const body = view.text.replace(/\s+$/, '');
+  const appendix = buildCitationAppendix(view.cited, view.orphans);
+  return appendix === '' ? body : `${body}\n\n---\n\n${appendix}`;
+}
+
+/**
+ * 导出文件名：正文首行（去掉 Markdown 记号与文件系统非法字符、截 40 字）+ 时间戳。
+ *
+ * 首行为空或全是记号时退回「回答」。带时间戳是为了同一轮导出多次不互相覆盖。
+ */
+export function answerExportName(text: string, at: Date = new Date()): string {
+  const firstLine = text.split('\n').map((line) => line.trim()).find((line) => line.length > 0) ?? '';
+  const title = firstLine
+    .replace(/^#{1,6}\s*/, '')
+    .replace(/[`*_>#]/g, '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 40)
+    .trim();
+  const two = (value: number): string => String(value).padStart(2, '0');
+  const stamp = `${at.getFullYear()}${two(at.getMonth() + 1)}${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}`;
+  return `${title === '' ? '回答' : title}-${stamp}.md`;
+}
+
+/** 写剪贴板：只走 `navigator.clipboard`，失败就提示手动选中，不做 `execCommand` 兼容层。 */
+async function copyText(text: string): Promise<boolean> {
+  if (typeof navigator === 'undefined' || navigator.clipboard === undefined) return false;
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** 下载原件所需的客户端面（由 `client.tsx` 经 slot inject 注入）。 */
@@ -297,6 +464,11 @@ export const sourceCardCss = `
 .wd-kb-src-more>summary{padding:7px 12px;cursor:pointer;color:var(--dsw-alias-label-tertiary);font-size:12px;list-style:none}
 .wd-kb-src-more>summary::-webkit-details-marker{display:none}
 .wd-kb-src-more>summary:hover{color:var(--dsw-alias-label-primary)}
+.wd-kb-src-warn{margin:0;padding:7px 12px;border-bottom:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-status-danger-label,#b3261e)}
+.wd-kb-src-warn:last-of-type{border-bottom:0}
+.wd-kb-src-actions{display:flex;gap:8px;padding:7px 12px;border-top:1px solid var(--dsw-alias-border-l2)}
+.wd-kb-src-actions button{border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;padding:2px 8px;border-radius:6px;cursor:pointer}
+.wd-kb-src-actions button:hover{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-label-tertiary)}
 `;
 
 /** 单条来源：标题一行 + 三行片段，点击（Enter/Space）展开全文；右侧「原件」直取原文件。 */
@@ -345,41 +517,108 @@ function SourceItem({ source, host }: { source: KnowledgeSourceItem; host: Knowl
 }
 
 /**
- * 回答末尾的「信息来源」框；本轮没有任何知识库来源时什么都不渲染。
+ * 复制 / 导出两个出口。
  *
- * 正文已引用的来源直接列出，其余收进默认折叠的「其他参考检索结果」。
+ * 只在来源框里出现（那一轮有来源才有按钮，天然不打扰没有引用的回答）。两个按钮
+ * 走同一个 `composeAnswerWithSources`：来源一律由本轮 meta 现算，不触发模型调用。
+ */
+function ExportActions({ view }: { view: TurnSourceView }): React.ReactElement {
+  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  return (
+    <div className="wd-kb-src-actions">
+      <button
+        type="button"
+        data-action="copy-answer-with-sources"
+        title="复制正文原文，末尾附上本轮的参考来源"
+        onClick={() => {
+          void copyText(composeAnswerWithSources(view)).then((ok) => {
+            setState(ok ? 'copied' : 'failed');
+            setTimeout(() => setState('idle'), ok ? 1500 : 4000);
+          });
+        }}
+      >
+        {state === 'copied' ? '已复制' : state === 'failed' ? '复制失败，请手动选中正文' : '复制正文 + 来源'}
+      </button>
+      <button
+        type="button"
+        data-action="export-answer-markdown"
+        title="把正文与参考来源导出为 Markdown 文件"
+        onClick={() => {
+          saveBlob([composeAnswerWithSources(view)], answerExportName(view.text), 'text/markdown;charset=utf-8');
+        }}
+      >
+        导出 Markdown
+      </button>
+    </div>
+  );
+}
+
+/**
+ * 回答末尾的「信息来源」框。
+ *
+ * 正文已引用的来源直接列出，其余收进默认折叠的「其他参考检索结果」。本轮一条
+ * 来源都没有、且正文也没给本轮检索标号时什么都不渲染；只有「检索过、却写了不存在
+ * 的编号」这一种情况仍然渲染一张仅提示的卡（M2ex-bc：以前整块 `null`，等于静默）。
  */
 export function KnowledgeTurnSources(
   { turn, useChat, downloadDocument }: PropsRuntime<'conversation.chat.turnTail'> & Partial<KnowledgeSourceHost>,
 ): React.ReactElement | null {
   const view = useChat((snapshot: ChatSnapshot) => turnSourceView(snapshot, turn.turn), sameView);
-  if (view.all.length === 0) return null;
+  const hasSources = view.all.length > 0;
+  const orphanOnly = !hasSources && view.searched && view.orphans.length > 0;
+  if (!hasSources && !orphanOnly) return null;
   const host: KnowledgeSourceHost = downloadDocument === undefined ? {} : { downloadDocument };
-  const head = view.cited.length === 0
-    ? `${view.all.length} 条参考`
-    : `正文引用 ${view.cited.length} 条` + (view.other.length === 0 ? '' : ` · 另有 ${view.other.length} 条`);
+  const head = !hasSources
+    ? '本次检索没有可列出的来源'
+    : view.cited.length === 0
+      ? `${view.all.length} 条参考`
+      : `正文引用 ${view.cited.length} 条` + (view.other.length === 0 ? '' : ` · 另有 ${view.other.length} 条`);
   const list = (items: readonly KnowledgeSourceItem[]) => (
     <ul className="wd-kb-src-list">
       {items.map(source => <SourceItem key={`${source.index}-${source.chunk_id}`} source={source} host={host} />)}
     </ul>
   );
+  const body = (): React.ReactNode => {
+    if (!hasSources) return null;
+    // 正文一个编号都没引用：全部来源进折叠区，不多占版面。
+    if (view.cited.length === 0) {
+      return (
+        <details className="wd-kb-src-more">
+          <summary>参考检索结果</summary>
+          {list(view.all)}
+        </details>
+      );
+    }
+    return (
+      <>
+        {list(view.cited)}
+        {view.other.length === 0 ? null : (
+          <details className="wd-kb-src-more">
+            <summary>其他参考检索结果（{view.other.length} 条，正文未引用）</summary>
+            {list(view.other)}
+          </details>
+        )}
+      </>
+    );
+  };
   return (
     <>
       <style>{sourceCardCss}</style>
-      <section className="wd-kb-src" aria-label="信息来源" data-source="kb-turn-tail">
+      <section
+        className="wd-kb-src"
+        aria-label="信息来源"
+        data-source="kb-turn-tail"
+        {...(orphanOnly ? { 'data-orphan-only': 'true' } : {})}
+      >
         <div className="wd-kb-src-head">
           <span>信息来源</span>
           <small>{head}</small>
         </div>
-        {view.cited.length > 0 ? list(view.cited) : null}
-        {view.other.length === 0
-          ? (view.cited.length > 0 ? null : list(view.all))
-          : (
-            <details className="wd-kb-src-more">
-              <summary>{view.cited.length === 0 ? '参考检索结果' : `其他参考检索结果（${view.other.length} 条，正文未引用）`}</summary>
-              {list(view.other)}
-            </details>
-          )}
+        {view.orphans.length === 0
+          ? null
+          : <p className="wd-kb-src-warn" data-orphans={view.orphans.join(',')}>{orphanNotice(view.orphans)}。</p>}
+        {body()}
+        <ExportActions view={view} />
       </section>
     </>
   );

@@ -52,11 +52,13 @@
 
 ---
 
-## M2：共享知识库与公文写作迁入及四项体验优化：进行中（见 [m2.md](m2.md) 施工笔记）
+## M2：共享知识库与公文写作迁入及四项体验优化：已完成
 
-依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-002](../adr/batch1/B1-002：隔离单位是进程与DSH_HOME而非principal.md) · [B1-005](../adr/batch1/B1-005：一份共享profile，每人一份门层.md) · [B1-009](../adr/batch1/B1-009：不改官方页面字节，身份走插件槽位.md) · [B1-011](../adr/batch1/B1-011：pnpm单工作区，禁用corepack.md) · [B1-012](../adr/batch1/B1-012：组合单一来源加对账闸门.md)（本期新决策退出前沉淀为 `batch2/` ADR）
+依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-002](../adr/batch1/B1-002：隔离单位是进程与DSH_HOME而非principal.md) · [B1-005](../adr/batch1/B1-005：一份共享profile，每人一份门层.md) · [B1-009](../adr/batch1/B1-009：不改官方页面字节，身份走插件槽位.md) · [B1-011](../adr/batch1/B1-011：pnpm单工作区，禁用corepack.md) · [B1-012](../adr/batch1/B1-012：组合单一来源加对账闸门.md) · [B2-001](../adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md) · [B2-002](../adr/batch2/B2-002：知识库原件自持，脱离成员私有library.md) · [B2-003](../adr/batch2/B2-003：问答流程图走turnTail自绘不引mermaid整包.md) · [B2-004](../adr/batch2/B2-004：文件夹是一等对象，路径是投影.md)
 
-目标：将原 `praxis_web` 的知识库（`workdsh-plugin-knowledge`）与公文写作（`workdsh-plugin-official-writing`）迁入大一统 `praxis-neo` 仓库并适配 DSH `0.2.2-rc.5`，使 **Desktop（员工本机安装）与 Web（浏览器访问公司部署）双壳共用同一套实现、全量可用**；其中 Web 端经门层实现**全员共享同一份知识库且全员可读可写**，Desktop 端自然落本机存储。在此基线上完成动防项目交付反馈的 4 项体验优化（目录树浏览与下载、多选与默认知识库、引用来源一一对应与公文格式对齐、问答流程图展示），两端同步受益。任务清单与施工笔记见 [m2.md](m2.md)。
+目标：将原 `praxis_web` 的知识库（`workdsh-plugin-knowledge`）与公文写作（`workdsh-plugin-official-writing`）迁入大一统 `praxis-neo` 仓库并适配 DSH `0.2.2-rc.5`，使 **Desktop（员工本机安装）与 Web（浏览器访问公司部署）双壳共用同一套实现、全量可用**；其中 Web 端经门层实现**全员共享同一份知识库且全员可读可写**，Desktop 端自然落本机存储。在此基线上完成动防项目交付反馈的 4 项体验优化（目录树浏览与下载、多选与默认知识库、引用来源一一对应与公文格式对齐、问答流程图展示），两端同步受益。基础交付的任务清单与施工笔记见 [m2.md](m2.md)。
+
+移交说明：四项优化的深加工由 [M2ex](m2ex.md)（文件管理器式浏览、文件夹一等对象）与 [M2ex-bc](m2ex-bc.md)（来源随正文带走、孤儿引用可见）接续完成，两者均已通过真浏览器验收；公文客户样文与 mermaid 落点仍待业务侧输入。
 
 范围：
 - **纯移植与双壳组合接入**：迁入 `workdsh-contracts` 子导出（`./knowledge`、`./official-writing`）、`packages/converters`、`packages/plugins/knowledge`、`packages/plugins/official-writing` 及构建脚本；适配 DSH `0.2.2-rc.5` 与 Cordis `4.1.0`，去除 `corepack`，纳入 tarball 打包与 `profiles/shared/composition.json`（过 `check:composition`），确保 Desktop 与 Web 挂载同一批插件、零分叉业务代码。
@@ -71,7 +73,7 @@
 - **Web 端真实浏览器多账号实测**：成员 A 上传带多级目录的文件并新建知识库 → 成员 B 刷新即见同目录树、可下载原件、也可继续上传/删除；两成员并发上传不损坏索引。
 - **Desktop 端实机实测**：`pnpm dev` / 打包运行时无前台门层亦可直接建库、上传目录、问答、公文写作与导出，四项体验优化与 Web 端表现一致。
 - **四项体验实测**：目录树统计与原件下载正常；问答弹窗一次多选多个库且新会话自动带入默认库；公文写作可同时勾选多个库合并检索；问答引用 `[n]` 与来源框、原文件一一对应；流程类提问可清晰渲染流程图且语法异常时优雅回退。
-- 收口三件套：沉淀 `batch2/` ADR、更新 `ARCHITECTURE.md`、本文标记 M2 完成。
+- 收口三件套：沉淀 `batch2/` ADR（B2-001 ~ B2-004）、更新 `ARCHITECTURE.md`、本文标记 M2 完成 —— **三项均已完成（2026-12-09）**。
 
 ---
 

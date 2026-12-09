@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client';
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import { extractMermaidBlocks, layoutFlowchart, parseFlowchart, type MermaidFlowchart, type Placed } from './mermaid.js';
+import { answerTextOf } from './KnowledgeTurnSources.js';
 
 /**
  * 回答末尾的流程图卡片。
@@ -212,16 +213,10 @@ function DiagramCard({ chart, ordinal }: { chart: MermaidFlowchart; ordinal: num
 /** 本轮回答里的流程图：每张能解析出来的图一张卡片；一张都没有就什么都不渲染。 */
 export function KnowledgeMermaidTail({ turn, useChat }: PropsRuntime<'conversation.chat.turnTail'>): React.ReactElement | null {
   const charts = useChat((snapshot: ChatSnapshot) => {
-    const parts: string[] = [];
-    for (const key of snapshot.locations.getTurn(turn.turn)) {
-      const node = snapshot.nodes.get(key);
-      if (node === undefined || node.kind !== 'assistant') continue;
-      const blocks = (node.data as { readonly blocks?: readonly { readonly kind?: string; readonly text?: unknown }[] }).blocks;
-      if (!Array.isArray(blocks)) continue;
-      for (const block of blocks) if (block?.kind === 'text' && typeof block.text === 'string') parts.push(block.text);
-    }
+    // 正文读取与来源框共用同一个 reader：两处各扫一遍快照的话，
+    // 一次官方形状变化会让「来源框认得出、流程图认不出」这种状态出现。
     // 解析结果缓存进快照比较用的数组：内容不变时 useChat 不重渲染。
-    return extractMermaidBlocks(parts.join('\n')).map((block) => parseFlowchart(block.source)).filter(
+    return extractMermaidBlocks(answerTextOf(snapshot, turn.turn)).map((block) => parseFlowchart(block.source)).filter(
       (chart): chart is MermaidFlowchart => chart !== null,
     );
   }, sameCharts);
