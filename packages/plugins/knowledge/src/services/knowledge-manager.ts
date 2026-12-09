@@ -21,10 +21,16 @@ import type {
   KbAnswer,
   KbCitation,
   KbChunkConfig,
+  KbConflictPolicy,
   KbDocument,
   KbErrorCode,
+  KbFolder,
+  KbFolderCreateInput,
   KbIngestStatus,
   KbMetadata,
+  KbMoveInput,
+  KbNameConflict,
+  KbNameConflictKind,
   KbQuery,
   KbSession,
   KbTaskReference,
@@ -64,6 +70,7 @@ import {
   baseKey,
   chunkKey,
   documentKey,
+  folderKey,
   ruleKey,
   defaultSelectionKey,
   selectionKey,
@@ -72,11 +79,18 @@ import {
   type KbChunkRecord,
   type KbDefaultSelectionRecord,
   type KbDocumentRecord,
+  type KbFolderRecord,
   type KbSelectionRecord,
   type KbVectorRecord,
   type KnowledgeBaseRecord,
 } from '../storage/domain.js';
-import { openKnowledgeStore, type KnowledgeTable, type ObjectStore } from '../storage/shared-store.js';
+import {
+  FileLock,
+  openKnowledgeStore,
+  openStructuralLock,
+  type KnowledgeTable,
+  type ObjectStore,
+} from '../storage/shared-store.js';
 declare module '@deepseek-ai/cordis' {
   interface Context {
     /**
@@ -198,12 +212,27 @@ export function normalizeRelativePath(raw: string | undefined, name?: string): s
  * - 上传原件落共享 `objects/`，正文按原件转换；摄取是 fire-and-forget 的
  *   `pending → parsing → indexing → ready` 管线。
  */
+/**
+ * 一个库的文件夹投影索引（M2ex）：路径与深度都由 `parentId` 链算出来，不落盘。
+ * 文件夹数量远小于文档数量，因此按库建一次、整段操作复用它。
+ */
+interface FolderIndex {
+  readonly byId: ReadonlyMap<string, KbFolderRecord>;
+  readonly pathOf: ReadonlyMap<string, string>;
+  readonly depthOf: ReadonlyMap<string, number>;
+}
+
 export class KnowledgeManager extends Service implements KnowledgeService {
   static inject: readonly string[] = [];
 
   private bases?: KnowledgeTable<string, KnowledgeBaseRecord>;
   private rules?: KnowledgeTable<string, IngestRuleRecord>;
   private documents?: KnowledgeTable<string, KbDocumentRecord>;
+  /** 文件夹表（M2ex：文件夹是一等对象，路径是它的投影）。 */
+  private folders?: KnowledgeTable<string, KbFolderRecord>;
+  /** 库级结构锁（M2ex）：文件夹与上传的重名判定在锁内完成，跨进程生效。 */
+  private structuralLocks = new Map<string, FileLock>();
+  private storageRootPath = '';
   private chunks?: KnowledgeTable<string, KbChunkRecord>;
   private vectors?: KnowledgeTable<string, KbVectorRecord>;
   /** Composer ticked bases per Harness session; relation only, titles resolve from `bases`. */
@@ -351,20 +380,24 @@ export class KnowledgeManager extends Service implements KnowledgeService {
     const selections = store.selections;
     const defaults = store.defaults;
     const documents = store.documents;
+    const folders = store.folders;
     const chunks = store.chunks;
     const vectors = store.vectors;
     const standaloneDocs = store.standaloneDocs;
+    this.storageRootPath = store.root;
     this.bases = bases;
     this.rules = rules;
     this.selections = selections;
     this.defaults = defaults;
     this.documents = documents;
+    this.folders = folders;
     this.chunks = chunks;
     this.vectors = vectors;
     this.standaloneDocs = standaloneDocs;
     for (const [, record] of documents.entries()) {
       this.operations.set(record.operationId, record.id);
     }
+    await this.migrateFolders();
     this.retrieval = new RetrievalService({
       tables: { documents, chunks, vectors },
       config: () => (this.retrievalSource ? this.retrievalSource() : this.retrievalConfig),
@@ -673,15 +706,70 @@ export class KnowledgeManager extends Service implements KnowledgeService {
         return this.documentDto(existing);
       }
       const name = this.cleanDocumentName(input.name);
-      // 目录相对路径：入口处一次性规范化，两条上传路径共用同一份值。
-      const relativePath = normalizeRelativePath(input.relativePath, name);
+      // 目录/文件夹：`folderId`（单文件落在当前路径）与 `relativePath`（文件夹上传）
+      // 最终都归一到 folderId——路径从此是投影，新记录不再写 relativePath。
+      const segments = (normalizeRelativePath(input.relativePath, name) ?? '').split('/').filter((part) => part !== '');
+      const target = await this.structuralLock(kbId).withLock(async () => {
+        const index = this.folderIndex(kbId);
+        const folderId = input.folderId !== undefined
+          ? this.assertFolder(kbId, input.folderId, index)
+          : await this.ensureFolderChain(kbId, segments, base.owner);
+        // 冲突在锁内判定：检查与写入之间没有缝隙，两个成员同时上传同名文件时
+        // 后到者拿到 `KB_NAME_CONFLICT`，不会静默覆盖。
+        const finalName = await this.settleUploadName(kbId, folderId, name, input.onConflict);
+        return { folderId, name: finalName };
+      });
       const attach = input.attach;
       // Narrow the optional attach once, at the dispatch, so neither branch has
       // to re-assert its presence.
       return attach
-        ? this.uploadAttached(actor, base, rule, input, attach, name, relativePath)
-        : this.uploadBytes(actor, base, rule, input, name, relativePath);
+        ? this.uploadAttached(actor, base, rule, input, attach, target.name, target.folderId)
+        : this.uploadBytes(actor, base, rule, input, target.name, target.folderId);
     }));
+  }
+
+  /**
+   * 上传落点：把 `动物防疫/2026` 这样的相对路径逐段落成真实文件夹（缺失就建）。
+   *
+   * 必须带 owner：由上传者持有这些自动建出来的文件夹，避免出现无主行。
+   * 调用方必须已持有该库的结构锁。
+   */
+  private async ensureFolderChain(kbId: string, segments: readonly string[], owner: ResourceOwner): Promise<string | undefined> {
+    let parentId: string | undefined;
+    const stamp = nowIso();
+    for (const segment of segments) {
+      const readable = this.cleanFolderName(segment);
+      const existing = this.findFolderByName(kbId, parentId, readable);
+      if (existing !== undefined) {
+        parentId = existing.id;
+        continue;
+      }
+      const created: KbFolderRecord = {
+        id: randomUUID(),
+        kbId,
+        ...(parentId === undefined ? {} : { parentId }),
+        name: readable,
+        owner,
+        createdAt: stamp,
+        updatedAt: stamp,
+      };
+      // 逐段落盘：下一段要用它的 id，不能等批处理。
+      await this.requireFolders().put(folderKey(created.id), created);
+      parentId = created.id;
+    }
+    return parentId;
+  }
+
+  /** 上传时的重名处置（锁内）：返回最终名字，`replace` 会归档/删除旧的同名项。 */
+  private async settleUploadName(
+    kbId: string,
+    folderId: string | undefined,
+    name: string,
+    policy: KbConflictPolicy | undefined,
+  ): Promise<string> {
+    const conflict = this.findConflict(kbId, folderId, name, 'document', this.folderIndex(kbId));
+    if (conflict === undefined) return name;
+    return this.settleConflict(kbId, conflict, policy, () => this.suffixedName(kbId, folderId, name, 'document', this.folderIndex(kbId)));
   }
 
   async documentStatus(actor: ActorContext, kbId: string, documentId: string, signal?: AbortSignal): Promise<KbDocument> {
@@ -698,17 +786,21 @@ export class KnowledgeManager extends Service implements KnowledgeService {
   async listDocuments(
     actor: ActorContext,
     kbId: string,
-    filter?: { readonly status?: KbIngestStatus },
+    filter?: { readonly status?: KbIngestStatus; readonly includeArchived?: boolean },
     signal?: AbortSignal,
   ): Promise<readonly KbDocument[]> {
     assertActorContext(actor);
     signal?.throwIfAborted();
     return this.runAudited(actor, 'knowledge.listDocuments', kbId, async () => {
       await this.requireBase(actor, kbId, 'knowledge.listDocuments');
+      const index = this.folderIndex(kbId);
       const records = this.recordValues(this.requireDocuments())
-        .filter((record) => record.kbId === kbId && (!filter?.status || record.status === filter.status))
+        .filter((record) => record.kbId === kbId
+          && (!filter?.status || record.status === filter.status)
+          // 归档文档默认不出现在列表里（M2ex）；要看得显式要求。
+          && (filter?.includeArchived === true || record.archivedAt === undefined))
         .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
-      return records.map((record) => this.documentDto(record));
+      return records.map((record) => this.documentDto(record, index));
     });
   }
 
@@ -787,6 +879,587 @@ export class KnowledgeManager extends Service implements KnowledgeService {
       // The BM25 index is rebuilt from the chunks table: drop the cached
       // generation so the next search cannot serve deleted chunks.
       this.requireRetrieval().invalidateIndex(base.id);
+    }));
+  }
+
+  // ------------------------------------------------------------ folders (M2ex)
+
+  private requireFolders(): KnowledgeTable<string, KbFolderRecord> {
+    if (!this.folders) throw new Error('knowledge folders domain is not open (KnowledgeManager not initialized).');
+    return this.folders;
+  }
+
+  /** 库级结构锁（跨进程）：文件夹增删改移与上传的重名判定都在它之内完成。 */
+  private structuralLock(kbId: string): FileLock {
+    const cached = this.structuralLocks.get(kbId);
+    if (cached) return cached;
+    const lock = openStructuralLock(this.storageRootPath, kbId);
+    this.structuralLocks.set(kbId, lock);
+    return lock;
+  }
+
+  /** 同级重名的比较口径：忽略首尾空格与大小写——视觉上像重名就不许共存。 */
+  private static nameKey(name: string): string {
+    return name.trim().toLowerCase();
+  }
+
+  /**
+   * 一个库的文件夹投影索引：`id → 记录 / 派生路径 / 深度`，一次算好整段复用。
+   *
+   * 悬空 `parentId` 或成环一律按根处理而不是抛错：出现这种记录只可能是有人手改了
+   * 存储文件，此时让界面还能打开，比让整个库打不开更好。
+   */
+  private folderIndex(kbId: string): FolderIndex {
+    const byId = new Map<string, KbFolderRecord>();
+    for (const [, record] of this.requireFolders().entries()) {
+      if (record.kbId === kbId) byId.set(record.id, record);
+    }
+    const pathOf = new Map<string, string>();
+    const depthOf = new Map<string, number>();
+    const resolving = new Set<string>();
+    const resolve = (id: string): { path: string; depth: number } => {
+      const cached = pathOf.get(id);
+      if (cached !== undefined) return { path: cached, depth: depthOf.get(id) ?? 1 };
+      const record = byId.get(id);
+      if (record === undefined || resolving.has(id)) return { path: '', depth: 0 };
+      resolving.add(id);
+      const parent = record.parentId === undefined ? { path: '', depth: 0 } : resolve(record.parentId);
+      resolving.delete(id);
+      const path = parent.path === '' ? record.name : `${parent.path}/${record.name}`;
+      pathOf.set(id, path);
+      depthOf.set(id, parent.depth + 1);
+      return { path, depth: parent.depth + 1 };
+    };
+    for (const id of byId.keys()) resolve(id);
+    return { byId, pathOf, depthOf };
+  }
+
+  private folderDto(record: KbFolderRecord, index: FolderIndex): KbFolder {
+    return {
+      id: record.id,
+      kbId: record.kbId,
+      ...(record.parentId === undefined ? {} : { parentId: record.parentId }),
+      name: record.name,
+      path: index.pathOf.get(record.id) ?? record.name,
+      depth: index.depthOf.get(record.id) ?? 1,
+      owner: { ...record.owner },
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    };
+  }
+
+  /** 文件夹子树（含自身）的 id 集合。 */
+  private descendantsOf(folderId: string, index: FolderIndex): Set<string> {
+    const set = new Set<string>([folderId]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const record of index.byId.values()) {
+        if (set.has(record.id) || record.parentId === undefined) continue;
+        if (set.has(record.parentId)) {
+          set.add(record.id);
+          grew = true;
+        }
+      }
+    }
+    return set;
+  }
+
+  /** 目标文件夹必须存在且属于本库；缺省 = 根目录。 */
+  private assertFolder(kbId: string, folderId: string | undefined, index: FolderIndex): string | undefined {
+    if (folderId === undefined) return undefined;
+    const record = index.byId.get(folderId);
+    if (record === undefined || record.kbId !== kbId) {
+      throw new KbError('KB_NOT_FOUND', '文件夹不存在或不属于该知识库。', { folderId });
+    }
+    return folderId;
+  }
+
+  /**
+   * 同级重名判定：同一个父文件夹下名字不可重复——文档×文档、文档×文件夹、
+   * 文件夹×文件夹都算（大小写不敏感、忽略首尾空格）。
+   */
+  private findConflict(
+    kbId: string,
+    parentId: string | undefined,
+    name: string,
+    kind: KbNameConflictKind,
+    index: FolderIndex,
+    self?: { readonly documentId?: string; readonly folderId?: string },
+  ): KbNameConflict | undefined {
+    const key = KnowledgeManager.nameKey(name);
+    for (const [, record] of this.requireDocuments().entries()) {
+      if (record.kbId !== kbId || record.id === self?.documentId) continue;
+      if ((record.folderId ?? undefined) !== parentId) continue;
+      if (KnowledgeManager.nameKey(record.name) !== key) continue;
+      return {
+        name,
+        kind,
+        existingId: record.id,
+        existingName: record.name,
+        existingKind: 'document',
+        existingStatus: record.status,
+        ...(record.archivedAt === undefined ? {} : { existingArchived: true }),
+      };
+    }
+    for (const record of index.byId.values()) {
+      if (record.id === self?.folderId) continue;
+      if ((record.parentId ?? undefined) !== parentId) continue;
+      if (KnowledgeManager.nameKey(record.name) !== key) continue;
+      return { name, kind, existingId: record.id, existingName: record.name, existingKind: 'folder' };
+    }
+    return undefined;
+  }
+
+  private findFolderByName(kbId: string, parentId: string | undefined, name: string): KbFolderRecord | undefined {
+    const key = KnowledgeManager.nameKey(name);
+    for (const [, record] of this.requireFolders().entries()) {
+      if (record.kbId !== kbId) continue;
+      if ((record.parentId ?? undefined) !== parentId) continue;
+      if (KnowledgeManager.nameKey(record.name) === key) return record;
+    }
+    return undefined;
+  }
+
+  /** 共存：追加序号直到同级不再撞名（文档的序号插在扩展名前）。 */
+  private suffixedName(
+    kbId: string,
+    parentId: string | undefined,
+    name: string,
+    kind: KbNameConflictKind,
+    index: FolderIndex,
+  ): string {
+    const dot = kind === 'document' ? name.lastIndexOf('.') : -1;
+    const base = dot > 0 ? name.slice(0, dot) : name;
+    const extension = dot > 0 ? name.slice(dot) : '';
+    for (let sequence = 2; sequence < 1000; sequence += 1) {
+      const candidate = `${base}（${sequence}）${extension}`;
+      if (this.findConflict(kbId, parentId, candidate, kind, index) === undefined) return candidate;
+    }
+    throw new KbError('KB_NAME_CONFLICT', '同级重名过多，无法自动追加序号。', { name });
+  }
+
+  /** 迁移期的文件夹命名：与同级文档撞名时加 `【文件夹】`，仍撞则再追序号。 */
+  private migratedFolderName(kbId: string, parentId: string | undefined, name: string): string {
+    const index = this.folderIndex(kbId);
+    if (this.findConflict(kbId, parentId, name, 'folder', index) === undefined) return name;
+    let candidate = `${name}【文件夹】`;
+    for (let sequence = 2; sequence < 1000; sequence += 1) {
+      if (this.findConflict(kbId, parentId, candidate, 'folder', index) === undefined) return candidate;
+      candidate = `${name}【文件夹】（${sequence}）`;
+    }
+    return candidate;
+  }
+
+  /** 「使用新的」：旧文档归档；旧文件夹删除（其中文档一并归档）。 */
+  private async replaceConflict(kbId: string, conflict: KbNameConflict): Promise<void> {
+    if (conflict.existingKind === 'document') {
+      const stamp = nowIso();
+      await this.requireDocuments().updateMany([documentKey(conflict.existingId)], (record) => ({
+        ...record,
+        archivedAt: stamp,
+        updatedAt: stamp,
+      }));
+      this.requireRetrieval().invalidateIndex(kbId);
+      return;
+    }
+    await this.archiveSubtree(kbId, conflict.existingId);
+  }
+
+  /**
+   * 按用户选择处理冲突：不带策略或 `abort` → 抛 `KB_NAME_CONFLICT`（客户端据此弹
+   * 三选一，带策略重试），`replace` → 归档/删除旧的，`suffix` → 返回追加序号后的名字。
+   */
+  private async settleConflict(
+    kbId: string,
+    conflict: KbNameConflict,
+    policy: KbConflictPolicy | undefined,
+    suffix: () => string,
+  ): Promise<string> {
+    if (policy === 'replace') {
+      await this.replaceConflict(kbId, conflict);
+      return conflict.name;
+    }
+    if (policy === 'suffix') return suffix();
+    throw new KbError(
+      'KB_NAME_CONFLICT',
+      `同一文件夹下已有同名的${conflict.existingKind === 'folder' ? '文件夹' : '文档'}「${conflict.existingName}」。`,
+      { conflict },
+    );
+  }
+
+  /**
+   * 归档一个文件夹子树下的全部文档，并删除这些 folder 行；返回归档的文档数。
+   *
+   * 归档的文档会被**挪到被删文件夹的父级**：folder 行没了，留着旧 `folderId` 就是
+   * 悬空引用——打开「显示已归档」时它们会凭空消失（验收时真的踩到了）。
+   */
+  private async archiveSubtree(kbId: string, folderId: string): Promise<number> {
+    const index = this.folderIndex(kbId);
+    const doomed = this.descendantsOf(folderId, index);
+    const survivorParent = index.byId.get(folderId)?.parentId;
+    const stamp = nowIso();
+    const pending = [...this.requireDocuments().entries()]
+      .filter(([, record]) => record.kbId === kbId
+        && record.folderId !== undefined
+        && doomed.has(record.folderId)
+        && record.archivedAt === undefined)
+      .map(([key]) => key);
+    if (pending.length > 0) {
+      await this.requireDocuments().updateMany(pending, (record) => ({
+        ...record,
+        archivedAt: stamp,
+        updatedAt: stamp,
+        folderId: survivorParent,
+      }));
+    }
+    await this.requireFolders().deleteMany([...doomed].map(folderKey));
+    this.requireRetrieval().invalidateIndex(kbId);
+    return pending.length;
+  }
+
+  /** 文件夹名归一化：与文档名同一套规则，去掉路径分隔符与控制字符。 */
+  private cleanFolderName(raw: string): string {
+    const name = raw.replace(/[\\/]+/g, ' ').replace(/[\u0000-\u001f]/g, '').trim();
+    if (!name || name.length > 128) throw new KbError('KB_NAME_INVALID', '文件夹名不合法。');
+    return name;
+  }
+
+  /**
+   * 一次性迁移（幂等）：把历史文档的 `relativePath` 物化成 folder 链并回填 `folderId`。
+   *
+   * B2-004 的回滚保险：`relativePath` 字段不删，只是不再作为真相。所有文档都已有
+   * `folderId` 时直接返回，因此第二遍迁移零写入。
+   *
+   * 老数据的重名按口径自动消歧、不弹窗：文档之间按 `createdAt`/id 稳定排序，后到者
+   * 追加序号；文档与文件夹撞名时给**文件夹**加 `【文件夹】`（文档是用户资产，不改名）。
+   */
+  private async migrateFolders(): Promise<void> {
+    const legacy = [...this.requireDocuments().entries()]
+      .filter(([, record]) => record.folderId === undefined && (record.relativePath ?? '').trim() !== '');
+    if (legacy.length === 0) return;
+    const byBase = new Map<string, string[]>();
+    for (const [, record] of legacy) {
+      const ids = byBase.get(record.kbId) ?? [];
+      ids.push(record.id);
+      byBase.set(record.kbId, ids);
+    }
+    for (const [kbId, documentIds] of byBase) {
+      await this.structuralLock(kbId).withLock(async () => {
+        const documents = this.requireDocuments();
+        const folders = this.requireFolders();
+        const stamp = nowIso();
+        const chain = new Map<string, string>();
+        const updates = new Map<string, KbDocumentRecord>();
+        const sorted = [...new Set(documentIds)]
+          .map((id) => documents.get(documentKey(id)))
+          .filter((record): record is KbDocumentRecord => record !== undefined && record.kbId === kbId && record.folderId === undefined)
+          .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+        for (const record of sorted) {
+          const segments = (record.relativePath ?? '').split('/').map((part) => part.trim()).filter((part) => part !== '');
+          let parentId: string | undefined;
+          let prefix = '';
+          for (const segment of segments) {
+            prefix = prefix === '' ? segment : `${prefix}/${segment}`;
+            const cached = chain.get(prefix);
+            if (cached !== undefined) {
+              parentId = cached;
+              continue;
+            }
+            const existing = this.findFolderByName(kbId, parentId, segment);
+            if (existing !== undefined) {
+              parentId = existing.id;
+              chain.set(prefix, existing.id);
+              continue;
+            }
+            const created: KbFolderRecord = {
+              id: randomUUID(),
+              kbId,
+              ...(parentId === undefined ? {} : { parentId }),
+              name: this.migratedFolderName(kbId, parentId, segment),
+              owner: record.owner,
+              createdAt: record.createdAt,
+              updatedAt: stamp,
+            };
+            await folders.put(folderKey(created.id), created);
+            parentId = created.id;
+            chain.set(prefix, created.id);
+          }
+          updates.set(documentKey(record.id), { ...record, folderId: parentId, updatedAt: stamp });
+        }
+        if (updates.size === 0) return;
+        await documents.updateMany([...updates.keys()], (current, key) => updates.get(key) ?? current);
+      });
+    }
+    this.ctx.logger.info('workdsh-knowledge: folders migrated from legacy relativePath (%d document(s)).', legacy.length);
+  }
+
+  async listFolders(actor: ActorContext, kbId: string, signal?: AbortSignal): Promise<readonly KbFolder[]> {
+    assertActorContext(actor);
+    signal?.throwIfAborted();
+    return this.runAudited(actor, 'knowledge.listFolders', kbId, async () => {
+      await this.requireBase(actor, kbId, 'knowledge.listFolders');
+      const index = this.folderIndex(kbId);
+      return [...index.byId.values()]
+        .map((record) => this.folderDto(record, index))
+        .sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+    });
+  }
+
+  async createFolder(actor: ActorContext, kbId: string, input: KbFolderCreateInput, signal?: AbortSignal): Promise<KbFolder> {
+    assertActorContext(actor);
+    return this.enqueue(() => this.runAudited(actor, 'knowledge.createFolder', kbId, async () => {
+      signal?.throwIfAborted();
+      const base = await this.requireBase(actor, kbId, 'knowledge.createFolder');
+      if (base.status === 'archived') throw new KbError('KB_NOT_FOUND', '知识库已归档，不能新建文件夹。');
+      const requested = this.cleanFolderName(input.name);
+      return this.structuralLock(kbId).withLock(async () => {
+        const index = this.folderIndex(kbId);
+        const parentId = this.assertFolder(kbId, input.parentId, index);
+        const conflict = this.findConflict(kbId, parentId, requested, 'folder', index);
+        const name = conflict === undefined
+          ? requested
+          : await this.settleConflict(kbId, conflict, input.onConflict, () => this.suffixedName(kbId, parentId, requested, 'folder', index));
+        const stamp = nowIso();
+        const record: KbFolderRecord = {
+          id: randomUUID(),
+          kbId,
+          ...(parentId === undefined ? {} : { parentId }),
+          name,
+          owner: this.ownerOf(actor),
+          createdAt: stamp,
+          updatedAt: stamp,
+        };
+        await this.requireFolders().put(folderKey(record.id), record);
+        return this.folderDto(record, this.folderIndex(kbId));
+      });
+    }));
+  }
+
+  async renameFolder(
+    actor: ActorContext,
+    kbId: string,
+    folderId: string,
+    rawName: string,
+    onConflict?: KbConflictPolicy,
+    signal?: AbortSignal,
+  ): Promise<KbFolder> {
+    assertActorContext(actor);
+    return this.enqueue(() => this.runAudited(actor, 'knowledge.renameFolder', folderId, async () => {
+      signal?.throwIfAborted();
+      const base = await this.requireBase(actor, kbId, 'knowledge.renameFolder');
+      if (base.status === 'archived') throw new KbError('KB_NOT_FOUND', '知识库已归档，不能重命名文件夹。');
+      const requested = this.cleanFolderName(rawName);
+      return this.structuralLock(kbId).withLock(async () => {
+        const index = this.folderIndex(kbId);
+        const record = index.byId.get(folderId);
+        if (record === undefined || record.kbId !== kbId) throw new KbError('KB_NOT_FOUND', '文件夹不存在或不属于该知识库。');
+        const parentId = record.parentId;
+        const conflict = this.findConflict(kbId, parentId, requested, 'folder', index, { folderId });
+        const name = conflict === undefined
+          ? requested
+          : await this.settleConflict(kbId, conflict, onConflict, () => this.suffixedName(kbId, parentId, requested, 'folder', index));
+        const next: KbFolderRecord = { ...record, name, updatedAt: nowIso() };
+        await this.requireFolders().put(folderKey(folderId), next);
+        return this.folderDto(next, this.folderIndex(kbId));
+      });
+    }));
+  }
+
+  async moveFolder(
+    actor: ActorContext,
+    kbId: string,
+    folderId: string,
+    targetFolderId?: string,
+    onConflict?: KbConflictPolicy,
+    signal?: AbortSignal,
+  ): Promise<KbFolder> {
+    assertActorContext(actor);
+    return this.enqueue(() => this.runAudited(actor, 'knowledge.moveFolder', folderId, async () => {
+      signal?.throwIfAborted();
+      const base = await this.requireBase(actor, kbId, 'knowledge.moveFolder');
+      if (base.status === 'archived') throw new KbError('KB_NOT_FOUND', '知识库已归档，不能移动文件夹。');
+      return this.structuralLock(kbId).withLock(async () => {
+        const index = this.folderIndex(kbId);
+        const record = index.byId.get(folderId);
+        if (record === undefined || record.kbId !== kbId) throw new KbError('KB_NOT_FOUND', '文件夹不存在或不属于该知识库。');
+        const target = this.assertFolder(kbId, targetFolderId, index);
+        if (target !== undefined && this.descendantsOf(folderId, index).has(target)) {
+          throw new KbError('KB_FOLDER_CYCLE', '不能把文件夹移动到它自己或它的子文件夹里。', { folderId, targetFolderId: target });
+        }
+        const conflict = this.findConflict(kbId, target, record.name, 'folder', index, { folderId });
+        const name = conflict === undefined
+          ? record.name
+          : await this.settleConflict(kbId, conflict, onConflict, () => this.suffixedName(kbId, target, record.name, 'folder', index));
+        const next: KbFolderRecord = {
+          ...record,
+          ...(target === undefined ? { parentId: undefined } : { parentId: target }),
+          name,
+          updatedAt: nowIso(),
+        };
+        await this.requireFolders().put(folderKey(folderId), next);
+        return this.folderDto(next, this.folderIndex(kbId));
+      });
+    }));
+  }
+
+  /**
+   * 多选移动：文档与文件夹可以混选，一次结构锁内完成。
+   *
+   * 先把整批的冲突都算清楚再落盘——任何一项冲突且没带策略，整批以
+   * `KB_NAME_CONFLICT` 失败，不会出现「移了一半」。
+   */
+  async moveEntries(actor: ActorContext, kbId: string, input: KbMoveInput, signal?: AbortSignal): Promise<void> {
+    assertActorContext(actor);
+    return this.enqueue(() => this.runAudited(actor, 'knowledge.moveEntries', kbId, async () => {
+      signal?.throwIfAborted();
+      const base = await this.requireBase(actor, kbId, 'knowledge.moveEntries');
+      if (base.status === 'archived') throw new KbError('KB_NOT_FOUND', '知识库已归档，不能移动条目。');
+      const documentIds = [...new Set(input.documentIds ?? [])];
+      const folderIds = [...new Set(input.folderIds ?? [])];
+      if (documentIds.length === 0 && folderIds.length === 0) return;
+      await this.structuralLock(kbId).withLock(async () => {
+        const index = this.folderIndex(kbId);
+        const target = this.assertFolder(kbId, input.targetFolderId, index);
+        for (const folderId of folderIds) {
+          const record = index.byId.get(folderId);
+          if (record === undefined || record.kbId !== kbId) throw new KbError('KB_NOT_FOUND', '文件夹不存在或不属于该知识库。', { folderId });
+          if (target !== undefined && this.descendantsOf(folderId, index).has(target)) {
+            throw new KbError('KB_FOLDER_CYCLE', '不能把文件夹移动到它自己或它的子文件夹里。', { folderId, targetFolderId: target });
+          }
+        }
+        const movedDocuments = documentIds.map((id) => {
+          const record = this.requireDocuments().get(documentKey(id));
+          if (record === undefined || record.kbId !== kbId) throw new KbError('KB_NOT_FOUND', '文档不存在或不属于该知识库。', { documentId: id });
+          return record;
+        });
+        const movedFolders = folderIds.map((id) => index.byId.get(id)!);
+        // 目标里已经被占用的名字（即将离开的条目不算占用）。
+        const leavingDocuments = new Set(movedDocuments.map((record) => record.id));
+        const leavingFolders = new Set(movedFolders.map((record) => record.id));
+        const occupied = new Map<string, KbNameConflict>();
+        for (const [, record] of this.requireDocuments().entries()) {
+          if (record.kbId !== kbId || leavingDocuments.has(record.id)) continue;
+          if ((record.folderId ?? undefined) !== target) continue;
+          occupied.set(KnowledgeManager.nameKey(record.name), {
+            name: record.name, kind: 'document', existingId: record.id, existingName: record.name, existingKind: 'document',
+            existingStatus: record.status,
+            ...(record.archivedAt === undefined ? {} : { existingArchived: true }),
+          });
+        }
+        for (const record of index.byId.values()) {
+          if (leavingFolders.has(record.id)) continue;
+          if ((record.parentId ?? undefined) !== target) continue;
+          occupied.set(KnowledgeManager.nameKey(record.name), {
+            name: record.name, kind: 'folder', existingId: record.id, existingName: record.name, existingKind: 'folder',
+          });
+        }
+        const stamp = nowIso();
+        const documentUpdates = new Map<string, KbDocumentRecord>();
+        const folderUpdates = new Map<string, KbFolderRecord>();
+        const plan = [
+          ...movedDocuments.map((record) => ({ kind: 'document' as const, record })),
+          ...movedFolders.map((record) => ({ kind: 'folder' as const, record })),
+        ];
+        for (const item of plan) {
+          const key = KnowledgeManager.nameKey(item.record.name);
+          let name = item.record.name;
+          const conflict = occupied.get(key);
+          if (conflict !== undefined) {
+            const policy = input.onConflict;
+            if (policy === 'replace') {
+              await this.replaceConflict(kbId, conflict);
+              occupied.delete(key);
+            } else if (policy === 'suffix') {
+              name = this.suffixedName(kbId, target, item.record.name, item.kind, this.folderIndex(kbId));
+            } else {
+              throw new KbError(
+                'KB_NAME_CONFLICT',
+                `目标文件夹里已有同名的${conflict.existingKind === 'folder' ? '文件夹' : '文档'}「${conflict.existingName}」。`,
+                { conflict },
+              );
+            }
+          }
+          occupied.set(KnowledgeManager.nameKey(name), {
+            name, kind: item.kind, existingId: item.record.id, existingName: name, existingKind: item.kind,
+          });
+          if (item.kind === 'document') {
+            const record = item.record as KbDocumentRecord;
+            documentUpdates.set(documentKey(record.id), {
+              ...record, name, folderId: target, updatedAt: stamp,
+            });
+          } else {
+            const record = item.record as KbFolderRecord;
+            folderUpdates.set(folderKey(record.id), {
+              ...record, name, parentId: target, updatedAt: stamp,
+            });
+          }
+        }
+        if (documentUpdates.size > 0) {
+          await this.requireDocuments().updateMany([...documentUpdates.keys()], (current, key) => documentUpdates.get(key) ?? current);
+        }
+        if (folderUpdates.size > 0) {
+          await this.requireFolders().updateMany([...folderUpdates.keys()], (current, key) => folderUpdates.get(key) ?? current);
+        }
+      });
+    }));
+  }
+
+  async deleteFolder(actor: ActorContext, kbId: string, folderId: string, signal?: AbortSignal): Promise<number> {
+    assertActorContext(actor);
+    return this.enqueue(() => this.runAudited(actor, 'knowledge.deleteFolder', folderId, async () => {
+      signal?.throwIfAborted();
+      const base = await this.requireBase(actor, kbId, 'knowledge.deleteFolder');
+      if (base.status === 'archived') throw new KbError('KB_NOT_FOUND', '知识库已归档，不能删除文件夹。');
+      return this.structuralLock(kbId).withLock(async () => {
+        const index = this.folderIndex(kbId);
+        const record = index.byId.get(folderId);
+        if (record === undefined || record.kbId !== kbId) throw new KbError('KB_NOT_FOUND', '文件夹不存在或不属于该知识库。');
+        return this.archiveSubtree(kbId, folderId);
+      });
+    }));
+  }
+
+  async archiveDocuments(actor: ActorContext, kbId: string, documentIds: readonly string[], signal?: AbortSignal): Promise<number> {
+    assertActorContext(actor);
+    return this.enqueue(() => this.runAudited(actor, 'knowledge.archiveDocuments', kbId, async () => {
+      signal?.throwIfAborted();
+      const base = await this.requireBase(actor, kbId, 'knowledge.archiveDocuments');
+      if (base.status === 'archived') throw new KbError('KB_NOT_FOUND', '知识库已归档，不能归档文档。');
+      const stamp = nowIso();
+      const targets = [...new Set(documentIds)].filter((id) => {
+        const record = this.requireDocuments().get(documentKey(id));
+        if (record === undefined || record.kbId !== kbId) throw new KbError('KB_NOT_FOUND', '文档不存在或不属于该知识库。', { documentId: id });
+        return record.archivedAt === undefined;
+      });
+      if (targets.length === 0) return 0;
+      const updated = await this.requireDocuments().updateMany(targets.map(documentKey), (record) => ({
+        ...record, archivedAt: stamp, updatedAt: stamp,
+      }));
+      this.requireRetrieval().invalidateIndex(kbId);
+      return updated;
+    }));
+  }
+
+  async restoreDocuments(actor: ActorContext, kbId: string, documentIds: readonly string[], signal?: AbortSignal): Promise<number> {
+    assertActorContext(actor);
+    return this.enqueue(() => this.runAudited(actor, 'knowledge.restoreDocuments', kbId, async () => {
+      signal?.throwIfAborted();
+      const base = await this.requireBase(actor, kbId, 'knowledge.restoreDocuments');
+      if (base.status === 'archived') throw new KbError('KB_NOT_FOUND', '知识库已归档，不能恢复文档。');
+      const stamp = nowIso();
+      const targets = [...new Set(documentIds)].filter((id) => {
+        const record = this.requireDocuments().get(documentKey(id));
+        if (record === undefined || record.kbId !== kbId) throw new KbError('KB_NOT_FOUND', '文档不存在或不属于该知识库。', { documentId: id });
+        return record.archivedAt !== undefined;
+      });
+      if (targets.length === 0) return 0;
+      const updated = await this.requireDocuments().updateMany(targets.map(documentKey), (record) => {
+        const { archivedAt: _archivedAt, ...rest } = record;
+        return { ...rest, updatedAt: stamp };
+      });
+      this.requireRetrieval().invalidateIndex(kbId);
+      return updated;
     }));
   }
 
@@ -1595,7 +2268,7 @@ export class KnowledgeManager extends Service implements KnowledgeService {
     rule: IngestRuleRecord,
     input: KbUploadInput,
     name: string,
-    relativePath?: string,
+    folderId: string | undefined,
   ): Promise<KbDocument> {
     const bytes = input.bytes;
     this.assertAdmission(rule, name, bytes.byteLength, input.metadata);
@@ -1603,7 +2276,7 @@ export class KnowledgeManager extends Service implements KnowledgeService {
     const hit = this.dedupHitIn(this.inspectDocuments(base.id), rule, { sha, name, size: bytes.byteLength });
     if (hit) return this.dedupHit(rule, hit);
     // 原件落共享 objects/、正文落 standalone 表；不进上传者的私有资料库。
-    return this.uploadStandalone(actor, base, rule, input, name, bytes, sha, relativePath);
+    return this.uploadStandalone(actor, base, rule, input, name, bytes, sha, folderId);
   }
 
   /** 字节上传：经 `workdsh-converters` 转 Markdown，原件与正文都落共享存储。 */
@@ -1615,7 +2288,7 @@ export class KnowledgeManager extends Service implements KnowledgeService {
     name: string,
     bytes: Uint8Array,
     sha: string,
-    relativePath?: string,
+    folderId: string | undefined,
   ): Promise<KbDocument> {
     const kind = extensionKinds[extname(name).toLowerCase()];
     if (!kind) {
@@ -1630,32 +2303,38 @@ export class KnowledgeManager extends Service implements KnowledgeService {
     }
     const originalPath = await this.requireObjects().putOriginal(docId, 'r1', name, bytes);
     const now = nowIso();
-    const record: KbDocumentRecord = {
-      id: docId,
-      kbId: base.id,
-      assetId: `standalone:${docId}`,
-      revisionId: 'r1',
-      name,
-      owner: base.owner,
-      status: 'pending',
-      attempts: 0,
-      chunkCount: 0,
-      warnings: [...converted.warnings],
-      operationId: input.operationId,
-      ...(input.metadata === undefined ? {} : { metadata: { ...input.metadata } }),
-      originalSha256: sha,
-      originalByteLength: bytes.byteLength,
-      originalPath,
-      mediaType: mediaTypeOf(name),
-      ...(relativePath === undefined ? {} : { relativePath }),
-      createdAt: now,
-      updatedAt: now,
-    };
-    await this.requireStandaloneDocs().put(documentKey(docId), { text: converted.markdown });
-    await this.requireDocuments().put(documentKey(docId), record);
+    // 转换可能耗时数秒，所以重名只在**落盘这一刻**再判一次：检查与写入同处一把
+    // 结构锁，两个人同时上传同名文件时后到者拿冲突错，不会互相覆盖。
+    const record = await this.structuralLock(base.id).withLock(async () => {
+      const finalName = await this.settleUploadName(base.id, folderId, name, input.onConflict);
+      const written: KbDocumentRecord = {
+        id: docId,
+        kbId: base.id,
+        assetId: `standalone:${docId}`,
+        revisionId: 'r1',
+        name: finalName,
+        owner: base.owner,
+        status: 'pending',
+        attempts: 0,
+        chunkCount: 0,
+        warnings: [...converted.warnings],
+        operationId: input.operationId,
+        ...(input.metadata === undefined ? {} : { metadata: { ...input.metadata } }),
+        originalSha256: sha,
+        originalByteLength: bytes.byteLength,
+        originalPath,
+        mediaType: mediaTypeOf(finalName),
+        ...(folderId === undefined ? {} : { folderId }),
+        createdAt: now,
+        updatedAt: now,
+      };
+      await this.requireStandaloneDocs().put(documentKey(docId), { text: converted.markdown });
+      await this.requireDocuments().put(documentKey(docId), written);
+      return written;
+    });
     this.operations.set(input.operationId, docId);
     this.fireIngest(actor, base, rule, docId);
-    return this.documentDto(record);
+    return this.documentDto(record, this.folderIndex(base.id));
   }
 
   private async uploadAttached(
@@ -1665,7 +2344,7 @@ export class KnowledgeManager extends Service implements KnowledgeService {
     input: KbUploadInput,
     attach: { readonly assetId: string; readonly revisionId?: string },
     name: string,
-    relativePath?: string,
+    folderId: string | undefined,
   ): Promise<KbDocument> {
     // library-optional：attach 登记依赖 library 资产，未安装时明确拒绝。
     const library = this.requireLibrary();
@@ -1691,31 +2370,35 @@ export class KnowledgeManager extends Service implements KnowledgeService {
     const docId = randomUUID();
     const now = nowIso();
     const originalPath = await this.requireObjects().putOriginal(docId, resolved.revisionId, name, original);
-    const record: KbDocumentRecord = {
-      id: docId,
-      kbId: base.id,
-      assetId: resolved.assetId,
-      revisionId: resolved.revisionId,
-      name,
-      owner: base.owner,
-      status: 'pending',
-      attempts: 0,
-      chunkCount: 0,
-      warnings: [],
-      operationId: input.operationId,
-      originalSha256: sha,
-      originalByteLength: original.byteLength,
-      originalPath,
-      mediaType: mediaTypeOf(name),
-      ...(relativePath === undefined ? {} : { relativePath }),
-      ...(input.metadata === undefined ? {} : { metadata: { ...input.metadata } }),
-      createdAt: now,
-      updatedAt: now,
-    };
-    await this.requireDocuments().put(documentKey(docId), record);
+    const record = await this.structuralLock(base.id).withLock(async () => {
+      const finalName = await this.settleUploadName(base.id, folderId, name, input.onConflict);
+      const written: KbDocumentRecord = {
+        id: docId,
+        kbId: base.id,
+        assetId: resolved.assetId,
+        revisionId: resolved.revisionId,
+        name: finalName,
+        owner: base.owner,
+        status: 'pending',
+        attempts: 0,
+        chunkCount: 0,
+        warnings: [],
+        operationId: input.operationId,
+        originalSha256: sha,
+        originalByteLength: original.byteLength,
+        originalPath,
+        mediaType: mediaTypeOf(finalName),
+        ...(folderId === undefined ? {} : { folderId }),
+        ...(input.metadata === undefined ? {} : { metadata: { ...input.metadata } }),
+        createdAt: now,
+        updatedAt: now,
+      };
+      await this.requireDocuments().put(documentKey(docId), written);
+      return written;
+    });
     this.operations.set(input.operationId, docId);
     this.fireIngest(actor, base, rule, docId);
-    return this.documentDto(record);
+    return this.documentDto(record, this.folderIndex(base.id));
   }
 
   /** Resolve the attach target revision: explicit id wins, otherwise walk the actor-scoped library tree. */
@@ -1813,14 +2496,19 @@ export class KnowledgeManager extends Service implements KnowledgeService {
     };
   }
 
-  private documentDto(record: KbDocumentRecord): KbDocument {
+  private documentDto(record: KbDocumentRecord, index?: FolderIndex): KbDocument {
+    // 路径是投影：`folderId` 能解析就以投影为准，历史记录（迁移前）退回存下来的字符串。
+    const projected = record.folderId === undefined ? undefined : index?.pathOf.get(record.folderId);
+    const relativePath = projected ?? record.relativePath;
     return {
       id: record.id,
       kbId: record.kbId,
       assetId: record.assetId,
       revisionId: record.revisionId,
       name: record.name,
-      ...(record.relativePath === undefined ? {} : { relativePath: record.relativePath }),
+      ...(relativePath === undefined || relativePath === '' ? {} : { relativePath }),
+      ...(record.folderId === undefined ? {} : { folderId: record.folderId }),
+      ...(record.archivedAt === undefined ? {} : { archivedAt: record.archivedAt }),
       owner: { ...record.owner },
       status: record.status,
       attempts: record.attempts,

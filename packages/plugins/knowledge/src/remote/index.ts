@@ -37,7 +37,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import { credentialRef } from '@deepseek-ai/dsh-credentials';
 import type { ConnectionRpcResult, HostConnectionHandle } from '@deepseek-ai/dsh-client-connection';
 import type { ActorContext } from 'workdsh-contracts';
-import type { IngestRule, IngestRuleInput, KbChunkConfig, KbChunkStrategy, KbIngestStatus, KbMetadata } from 'workdsh-contracts/knowledge';
+import type { IngestRule, IngestRuleInput, KbChunkConfig, KbChunkStrategy, KbConflictPolicy, KbIngestStatus, KbMetadata } from 'workdsh-contracts/knowledge';
 import { KbError, KB_UPLOAD_READ_CEILING } from '../domain/values.js';
 import {
   DEDUP_MODES,
@@ -118,11 +118,36 @@ const PROBE_INPUT = 'ping';
 
 const ok = <T>(value: T): ConnectionRpcResult<T> => ({ ok: true, value });
 const fail = (code: string, message: string): ConnectionRpcResult<never> => ({ ok: false, error: { code, message, details: {} } });
+/** 带领域细节的失败应答（重名三选一需要 `details.conflict`，页面据此弹窗）。 */
+const failWith = (code: string, message: string, details: unknown): ConnectionRpcResult<never> =>
+  ({ ok: false, error: { code, message, details: (details ?? {}) as Record<string, unknown> } });
 const invalidRequest = (): Response => Response.json(fail('kb/invalid-request', '知识库请求无效。'), { status: 400 });
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 
 const KB_DOCUMENT_STATUSES: readonly string[] = ['pending', 'parsing', 'indexing', 'ready', 'failed'];
+/** 文件夹名上限（与 `KnowledgeManager.cleanFolderName` 一致，边界先挡一次）。 */
+const FOLDER_NAME_MAX = 128;
+/**
+ * 重名三选一在请求体里的取值。`invalid` 让调用点直接 400，
+ * `undefined` 表示"没带策略"——服务端撞名即回 `KB_NAME_CONFLICT`。
+ */
+const conflictPolicy = (value: unknown): KbConflictPolicy | undefined | 'invalid' => {
+  if (value === undefined || value === null) return undefined;
+  if (value === 'abort' || value === 'replace' || value === 'suffix') return value;
+  return 'invalid';
+};
+/** id 列表：缺省 = 空；含非字符串项即 `invalid`（不静默丢弃）。 */
+const idList = (value: unknown): string[] | 'invalid' => {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) return 'invalid';
+  const ids: string[] = [];
+  for (const item of value) {
+    if (!isNonEmpty(item)) return 'invalid';
+    ids.push(item);
+  }
+  return ids;
+};
 const KB_CHUNK_STRATEGIES: readonly string[] = ['recursive', 'auto', 'heading', 'heuristic'];
 const isNonEmpty = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 /**
@@ -420,11 +445,13 @@ export function registerKnowledgeConnection(ctx: Context): void {
           return Response.json(ok({ ok: true }));
         }
         if (endpoint === 'documents.list' && isNonEmpty(payload.kb_id)) {
-          let filter: { status?: KbIngestStatus } | undefined;
+          let filter: { status?: KbIngestStatus; includeArchived?: boolean } | undefined;
           if (payload.status !== undefined) {
             if (typeof payload.status !== 'string' || !KB_DOCUMENT_STATUSES.includes(payload.status)) return invalidRequest();
             filter = { status: payload.status as KbIngestStatus };
           }
+          // 「显示已归档」开关：默认不列出归档文档（M2ex 文档归档态）。
+          if (payload.include_archived === true) filter = { ...filter, includeArchived: true };
           return Response.json(ok(await kb.listDocuments(current, payload.kb_id, filter, request.signal)));
         }
         if (endpoint === 'document.status' && isNonEmpty(payload.kb_id) && isNonEmpty(payload.document_id)) {
@@ -548,12 +575,17 @@ export function registerKnowledgeConnection(ctx: Context): void {
             }
           }
           if (payload.relative_path !== undefined && !isNonEmpty(payload.relative_path)) return invalidRequest();
+          if (payload.folder_id !== undefined && !isNonEmpty(payload.folder_id)) return invalidRequest();
+          const onConflict = conflictPolicy(payload.on_conflict);
+          if (onConflict === 'invalid') return invalidRequest();
           return Response.json(ok(await kb.upload(current, payload.kb_id, {
             name: payload.name,
             bytes,
             operationId: `kb-ui-${randomUUID()}`,
             ...(metadata === undefined ? {} : { metadata }),
             ...(typeof payload.relative_path === 'string' ? { relativePath: payload.relative_path } : {}),
+            ...(typeof payload.folder_id === 'string' ? { folderId: payload.folder_id } : {}),
+            ...(onConflict === undefined ? {} : { onConflict }),
           }, request.signal)));
         }
         // 文档删除：仅终态文档可删（非终态 → KB_INGEST_ACTIVE）；library 源资产
@@ -561,6 +593,66 @@ export function registerKnowledgeConnection(ctx: Context): void {
         if (endpoint === 'documents.remove' && isNonEmpty(payload.kb_id) && isNonEmpty(payload.document_id)) {
           await kb.removeDocument(current, payload.kb_id, payload.document_id, request.signal);
           return Response.json(ok({ removed: true }));
+        }
+        // ---- 文件夹（M2ex）：浏览视图的层级来源，空文件夹也在其中。
+        if (endpoint === 'folders.list' && isNonEmpty(payload.kb_id)) {
+          return Response.json(ok({ folders: await kb.listFolders(current, payload.kb_id, request.signal) }));
+        }
+        if (endpoint === 'folders.create' && isNonEmpty(payload.kb_id) && isNonEmpty(payload.name)) {
+          if (payload.name.length > FOLDER_NAME_MAX) return invalidRequest();
+          if (payload.parent_id !== undefined && !isNonEmpty(payload.parent_id)) return invalidRequest();
+          const onConflict = conflictPolicy(payload.on_conflict);
+          if (onConflict === 'invalid') return invalidRequest();
+          return Response.json(ok(await kb.createFolder(current, payload.kb_id, {
+            name: payload.name,
+            ...(typeof payload.parent_id === 'string' ? { parentId: payload.parent_id } : {}),
+            ...(onConflict === undefined ? {} : { onConflict }),
+          }, request.signal)));
+        }
+        if (endpoint === 'folders.rename' && isNonEmpty(payload.kb_id) && isNonEmpty(payload.folder_id) && isNonEmpty(payload.name)) {
+          if (payload.name.length > FOLDER_NAME_MAX) return invalidRequest();
+          const onConflict = conflictPolicy(payload.on_conflict);
+          if (onConflict === 'invalid') return invalidRequest();
+          return Response.json(ok(await kb.renameFolder(current, payload.kb_id, payload.folder_id, payload.name, onConflict, request.signal)));
+        }
+        if (endpoint === 'folders.move' && isNonEmpty(payload.kb_id) && isNonEmpty(payload.folder_id)) {
+          if (payload.target_folder_id !== undefined && !isNonEmpty(payload.target_folder_id)) return invalidRequest();
+          const onConflict = conflictPolicy(payload.on_conflict);
+          if (onConflict === 'invalid') return invalidRequest();
+          return Response.json(ok(await kb.moveFolder(
+            current, payload.kb_id, payload.folder_id, payload.target_folder_id as string | undefined, onConflict, request.signal,
+          )));
+        }
+        if (endpoint === 'folders.remove' && isNonEmpty(payload.kb_id) && isNonEmpty(payload.folder_id)) {
+          const archived = await kb.deleteFolder(current, payload.kb_id, payload.folder_id, request.signal);
+          return Response.json(ok({ archived }));
+        }
+        // 多选移动：文档与文件夹混选，一次结构锁内完成（不带策略则整批冲突失败）。
+        if (endpoint === 'entries.move' && isNonEmpty(payload.kb_id)) {
+          const documentIds = idList(payload.document_ids);
+          const folderIds = idList(payload.folder_ids);
+          if (documentIds === 'invalid' || folderIds === 'invalid') return invalidRequest();
+          if (payload.target_folder_id !== undefined && !isNonEmpty(payload.target_folder_id)) return invalidRequest();
+          const onConflict = conflictPolicy(payload.on_conflict);
+          if (onConflict === 'invalid') return invalidRequest();
+          await kb.moveEntries(current, payload.kb_id, {
+            ...(documentIds.length === 0 ? {} : { documentIds }),
+            ...(folderIds.length === 0 ? {} : { folderIds }),
+            ...(typeof payload.target_folder_id === 'string' ? { targetFolderId: payload.target_folder_id } : {}),
+            ...(onConflict === undefined ? {} : { onConflict }),
+          }, request.signal);
+          return Response.json(ok({ moved: true }));
+        }
+        // 归档文档：从列表与检索里隐去，chunks 与原件保留，可恢复。
+        if (endpoint === 'documents.archive' && isNonEmpty(payload.kb_id)) {
+          const documentIds = idList(payload.document_ids);
+          if (documentIds === 'invalid' || documentIds.length === 0) return invalidRequest();
+          return Response.json(ok({ archived: await kb.archiveDocuments(current, payload.kb_id, documentIds, request.signal) }));
+        }
+        if (endpoint === 'documents.restore' && isNonEmpty(payload.kb_id)) {
+          const documentIds = idList(payload.document_ids);
+          if (documentIds === 'invalid' || documentIds.length === 0) return invalidRequest();
+          return Response.json(ok({ restored: await kb.restoreDocuments(current, payload.kb_id, documentIds, request.signal) }));
         }
         if (endpoint === 'library.nodes') {
           if (payload.parent_id !== undefined && !isNonEmpty(payload.parent_id)) return invalidRequest();
@@ -616,7 +708,9 @@ export function registerKnowledgeConnection(ctx: Context): void {
         return invalidRequest();
       } catch (cause) {
         if (cause instanceof KbError) {
-          return Response.json(fail(cause.code, cause.message), { status: 400 });
+          // details 必须带出去：重名三选一的弹窗要的就是 `details.conflict`
+          // （类型、名字、旧文档状态），页面据此渲染选项后再带策略重试。
+          return Response.json(failWith(cause.code, cause.message, cause.details), { status: 400 });
         }
         // 授权/成员目录拒绝（revision 冲突、非 active 主体、越权等）带着稳定 code
         // 到达页面，页面据此分支呈现——绝不是 500 面具。

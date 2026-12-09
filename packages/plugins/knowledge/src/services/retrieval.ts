@@ -426,11 +426,11 @@ export class RetrievalService {
     return records;
   }
 
-  /** ready-status document ids of one kb (the searchable set). */
+  /** ready-status document ids of one kb (the searchable set; 归档文档不可检索). */
   private readyDocumentIds(kbId: string): Set<string> {
     const ids = new Set<string>();
     for (const [, record] of this.deps.tables.documents.entries()) {
-      if (record.kbId === kbId && record.status === 'ready') ids.add(record.id);
+      if (record.kbId === kbId && record.status === 'ready' && record.archivedAt === undefined) ids.add(record.id);
     }
     return ids;
   }
@@ -476,7 +476,8 @@ export class RetrievalService {
   private async buildIndex(kbId: string, generation: number): Promise<Bm25Index> {
     const readyDocs = new Map<string, string>();
     for (const [, record] of this.deps.tables.documents.entries()) {
-      if (record.kbId === kbId && record.status === 'ready') readyDocs.set(record.id, record.name);
+      // 归档文档既不进索引也不进候选集：归档的语义就是「留着但不再被召回」。
+      if (record.kbId === kbId && record.status === 'ready' && record.archivedAt === undefined) readyDocs.set(record.id, record.name);
     }
     const docs: Bm25Doc[] = [];
     for (const [, chunk] of this.deps.tables.chunks.entries()) {

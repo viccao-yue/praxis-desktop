@@ -87,6 +87,16 @@ export interface KbUploadInput {
    * 缺省表示「该文档没有目录信息」（历史数据与单文件上传），按根目录处理。
    */
   readonly relativePath?: string;
+  /**
+   * 目标文件夹 id（M2ex）。与 `relativePath` 二选一：单文件上传落在当前路径时带它。
+   * 两者都给时以 `folderId` 为准。
+   */
+  readonly folderId?: string;
+  /**
+   * 同级重名的处置（M2ex）。缺省不带 → 撞名抛 `KB_NAME_CONFLICT` 并回传冲突项；
+   * 客户端弹窗三选一后带 `replace`/`abort`/`suffix` 重试同一次上传。
+   */
+  readonly onConflict?: KbConflictPolicy;
 }
 
 /** 索引开关（对齐 WeKnora IndexingStrategy；0.1 仅 keyword 常开，vector 可选，wiki/graph 契约保留）。 */
@@ -140,6 +150,15 @@ export interface KbDocument {
    * `动物防疫/2026`。缺省表示根目录（历史数据与单文件上传）。
    */
   readonly relativePath?: string;
+  /**
+   * 所属文件夹 id；缺省 = 根目录（M2ex：文件夹是一等对象）。
+   *
+   * `relativePath` 是它的**投影**（服务端读取时沿 `parentId` 链算出），两者同时下发
+   * 是为了让只看路径的消费者（清单 CSV、上传、检索元数据）不必改。
+   */
+  readonly folderId?: string;
+  /** 归档时间；有值即已归档（列表默认过滤、检索建索引排除，chunks 与原件保留）。 */
+  readonly archivedAt?: string;
   readonly owner: ResourceOwner;
   readonly status: KbIngestStatus;
   readonly attempts: number;
@@ -256,7 +275,86 @@ export type KbErrorCode =
   | 'KB_INGEST_ACTIVE'            // 文档处于非终态摄取中（pending/parsing/indexing），拒绝删除等结构性变更
   | 'KB_LIBRARY_REQUIRED'        // 资料库插件未安装：attach 登记/资料库浏览不可用（library-optional 方案，2026-11-05）
   | 'KB_UNAUTHORIZED'            // 主体/组织授权不通过（含对外端点 401/403 体）
-  | 'KB_ORIGINAL_MISSING';       // 该文档没有留存原件（M2 之前的历史记录只保留了转换后的正文）
+  | 'KB_ORIGINAL_MISSING'        // 该文档没有留存原件（M2 之前的历史记录只保留了转换后的正文）
+  | 'KB_NAME_CONFLICT'            // 同级重名（文档×文档/文档×文件夹/文件夹×文件夹）；details.conflict 回传冲突项摘要，调用方带 onConflict 重试
+  | 'KB_FOLDER_CYCLE';            // 把文件夹移动到它自己或它的后代之下
+
+/** 同级重名的冲突形态：与已存在的哪一项撞名。 */
+export type KbNameConflictKind = 'document' | 'folder';
+
+/**
+ * 重名冲突摘要（`KB_NAME_CONFLICT` 的 `details.conflict`）。
+ *
+ * 服务端只陈述事实，不让客户端猜：弹窗要用它渲染"新来的 vs 已有的（类型、状态）"，
+ * 用户三选一之后再带 `onConflict` 重试同一次写操作。
+ */
+export interface KbNameConflict {
+  /** 新来的那一项的名字。 */
+  readonly name: string;
+  readonly kind: KbNameConflictKind;
+  /** 已存在的那一项。 */
+  readonly existingId: string;
+  readonly existingName: string;
+  readonly existingKind: KbNameConflictKind;
+  /** 仅当 `existingKind === 'document'`：该文档的摄取状态。 */
+  readonly existingStatus?: KbIngestStatus;
+  /** 仅当 `existingKind === 'document'`：该文档是否已归档。 */
+  readonly existingArchived?: boolean;
+}
+
+/**
+ * 重名处置（用户三选一在服务端的落点）：
+ * - `abort`   —— 使用已有的：撤销本次创建/上传/移动。
+ * - `replace` —— 使用新的：旧文档归档、旧文件夹删除（其中文档一并归档），本次操作照常执行。
+ * - `suffix`  —— 共存：给新来的那一项追加序号 `（2）`、`（3）`……
+ *
+ * 缺省不带则撞名即抛 `KB_NAME_CONFLICT`（两个成员同时上传同名文件时后到者拿冲突错，
+ * 绝不静默覆盖）。
+ */
+export type KbConflictPolicy = 'abort' | 'replace' | 'suffix';
+
+/**
+ * 知识库文件夹（M2ex：文件夹是一等对象）。
+ *
+ * 空文件夹因此可以存在；`path` 与 `depth` 是由 `parentId` 链算出的投影，
+ * 客户端据此渲染面包屑与层级，不再自己在字符串上做前缀运算。
+ */
+export interface KbFolder {
+  readonly id: string;
+  readonly kbId: string;
+  /** 父文件夹 id；缺省 = 根目录。 */
+  readonly parentId?: string;
+  readonly name: string;
+  /** `/` 分隔的目录相对路径（不含自身名）；根目录为空字符串。 */
+  readonly path: string;
+  /** 根目录下的文件夹 depth = 1。 */
+  readonly depth: number;
+  readonly owner: ResourceOwner;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+/** `createFolder` 入参。 */
+export interface KbFolderCreateInput {
+  readonly name: string;
+  /** 父文件夹 id；缺省 = 根目录。 */
+  readonly parentId?: string;
+  readonly onConflict?: KbConflictPolicy;
+}
+
+/**
+ * `moveEntries` 入参：多选移动的批量入口。
+ *
+ * 文档与文件夹可以混选；目标缺省 = 根目录。逐个冲突按 `onConflict` 处理，
+ * 不带则整批在**任何一项冲突时**以 `KB_NAME_CONFLICT` 失败（不半途而废）。
+ */
+export interface KbMoveInput {
+  readonly documentIds?: readonly string[];
+  readonly folderIds?: readonly string[];
+  /** 目标文件夹 id；缺省 = 根目录。 */
+  readonly targetFolderId?: string;
+  readonly onConflict?: KbConflictPolicy;
+}
 
 export interface KnowledgeBaseOptions {
   /** 归属范围：建库时固定，之后不可改写。默认 `personal`。 */
@@ -310,7 +408,39 @@ export interface KnowledgeService {
    */
   purgeBase(actor: ActorContext, kbId: string, signal?: AbortSignal): Promise<void>;
   /** 文档列表：页面文档状态列表与 `kb_status` 无 documentId 时的批量查询；按 status 可选过滤，owner 过滤在服务层。 */
-  listDocuments(actor: ActorContext, kbId: string, filter?: { readonly status?: KbIngestStatus }, signal?: AbortSignal): Promise<readonly KbDocument[]>;
+  listDocuments(actor: ActorContext, kbId: string, filter?: { readonly status?: KbIngestStatus; readonly includeArchived?: boolean }, signal?: AbortSignal): Promise<readonly KbDocument[]>;
+  /**
+   * 枚举该库的全部文件夹（M2ex）。空文件夹也在其中；`path`/`depth` 是 `parentId` 链的投影。
+   * 与 `listDocuments` 一起构成浏览视图的两个数据来源：文件夹给层级，文档给内容。
+   */
+  listFolders(actor: ActorContext, kbId: string, signal?: AbortSignal): Promise<readonly KbFolder[]>;
+  /**
+   * 新建文件夹。`parentId` 缺省 = 根目录。
+   * 同级重名时：不带 `onConflict` → `KB_NAME_CONFLICT`；`suffix` → 新文件夹加序号；
+   * `replace` → 旧的同名项（文档归档 / 文件夹删除）后建新的；`abort` → 直接失败。
+   */
+  createFolder(actor: ActorContext, kbId: string, input: KbFolderCreateInput, signal?: AbortSignal): Promise<KbFolder>;
+  /** 重命名文件夹：只改 folder 行，文档 id、chunk、引用与来源框一律不变。 */
+  renameFolder(actor: ActorContext, kbId: string, folderId: string, name: string, onConflict?: KbConflictPolicy, signal?: AbortSignal): Promise<KbFolder>;
+  /** 把文件夹移动到目标文件夹下（缺省 = 根目录）。移到自己或后代 → `KB_FOLDER_CYCLE`。 */
+  moveFolder(actor: ActorContext, kbId: string, folderId: string, targetFolderId?: string, onConflict?: KbConflictPolicy, signal?: AbortSignal): Promise<KbFolder>;
+  /**
+   * 批量移动文档与文件夹（多选移动的入口）。目标缺省 = 根目录。
+   * 整批在**一次表锁内**完成：要么全移，要么因冲突/非法目标整批失败（不半途而废）。
+   */
+  moveEntries(actor: ActorContext, kbId: string, input: KbMoveInput, signal?: AbortSignal): Promise<void>;
+  /**
+   * 删除文件夹：空文件夹直接删；非空则把其中全部文档**归档**后删除整棵子树。
+   * 返回被归档的文档数。
+   */
+  deleteFolder(actor: ActorContext, kbId: string, folderId: string, signal?: AbortSignal): Promise<number>;
+  /**
+   * 归档文档：置 `archivedAt`，chunks/向量/原件一律保留（可恢复）。
+   * 归档文档从列表默认结果与 BM25 索引中排除，因此不再被检索召回。
+   */
+  archiveDocuments(actor: ActorContext, kbId: string, documentIds: readonly string[], signal?: AbortSignal): Promise<number>;
+  /** 取消归档：清 `archivedAt`，文档重新进入列表与索引。 */
+  restoreDocuments(actor: ActorContext, kbId: string, documentIds: readonly string[], signal?: AbortSignal): Promise<number>;
   /** 幂等：同 operationId 返回已有 KbDocument。正文经 LibraryService.importAsset 落 library，本服务只登记关系与状态；`input.attach` 提供时走登记式入库（不复制正文）。 */
   upload(actor: ActorContext, kbId: string, input: KbUploadInput, signal?: AbortSignal): Promise<KbDocument>;
   documentStatus(actor: ActorContext, kbId: string, documentId: string, signal?: AbortSignal): Promise<KbDocument>;

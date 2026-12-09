@@ -24,7 +24,7 @@ import { AuditJournal } from '../../audit/dist/index.js';
 import { LibraryManager } from '../../library/dist/index.js';
 import * as Knowledge from '../dist/index.js';
 import { knowledgeManagementPath, registerKnowledgeConnection, KB_REMOTE_ENDPOINTS } from '../dist/index.js';
-import { kbBaseFromUrl, withKbBase } from '../dist/client/url.js';
+import { kbBaseFromUrl, kbPathFromUrl, withKbBase, withKbPath } from '../dist/client/url.js';
 import {
   registerKnowledgeSlots,
   KB_SLOTS,
@@ -146,6 +146,15 @@ test('KB URL helpers round-trip a base focus and reject malformed hrefs', () => 
   assert.equal(url.searchParams.get('kb'), 'kb 一/二');
   assert.equal(url.searchParams.get('panel'), 'workdsh-knowledge', 'unrelated params survive the focus write');
   assert.equal(kbBaseFromUrl(href), 'kb 一/二', 'the written focus round-trips through the reader');
+
+  // 浏览路径（M2ex）：存的是文件夹 id，不是路径字符串——改名之后旧链接依然指向同一个文件夹。
+  assert.equal(kbPathFromUrl('https://host/app'), undefined);
+  assert.equal(kbPathFromUrl('https://host/app?path='), undefined);
+  assert.equal(kbPathFromUrl('still not a url'), undefined);
+  const withPath = withKbPath(`${href}&path=old-folder`, 'folder-2026');
+  assert.equal(kbPathFromUrl(withPath), 'folder-2026');
+  assert.equal(new URL(withPath).searchParams.get('kb'), 'kb 一/二', '路径写入不动库地址');
+  assert.equal(new URL(withKbPath(withPath)).searchParams.get('path'), null, '回到根目录时参数被清掉');
   assert.equal(kbBaseFromUrl(withKbBase(href, 'kb-2')), 'kb-2', 're-focusing replaces the previous value');
 });
 

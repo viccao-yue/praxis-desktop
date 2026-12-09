@@ -9,6 +9,8 @@ import {
   ingestRuleRecordSchema,
   kbChunkRecordSchema,
   kbDocumentRecordSchema,
+  kbFolderRecordSchema,
+  type KbFolderRecord,
   kbDefaultSelectionRecordSchema,
   kbSelectionRecordSchema,
   kbSessionRecordSchema,
@@ -167,7 +169,11 @@ export class FileLock {
         this.heartbeat.unref();
         return;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        // Windows 上另一个进程刚删掉 lockfile 的瞬间，`wx` 可能报 EPERM/EBUSY 而不是
+        // EEXIST（杀毒与索引进程也会短暂占用）。它们是**同一个"没抢到锁"的语义**，
+        // 重试即可；其它错误照旧抛出去。
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'EEXIST' && !transient(error)) throw error;
       }
       if (this.breakIfStale(token)) continue;
       if (Date.now() > deadline) {
@@ -231,6 +237,33 @@ export interface KnowledgeTable<K extends string, V> {
   delete(key: K): Promise<boolean>;
   deleteMany(keys: readonly K[]): Promise<number>;
   update(key: K, fn: (current: V) => V): Promise<V>;
+  /**
+   * 锁内批量更新（M2ex）：一次加锁、逐条重读、逐条原子替换。缺失的键跳过。
+   *
+   * 存在的意义是别把「多选移动 20 篇文档」做成 20 次加锁——那会在两次之间对外
+   * 暴露「移了一半」的中间态（B2-004）。
+   */
+  updateMany(keys: readonly K[], fn: (current: V, key: K) => V): Promise<number>;
+  /**
+   * 锁内事务（M2ex）：在表锁持有期间拿到一个不受锁影响的视图，跨记录读写。
+   *
+   * 重名判定必须与写入在同一次加锁内完成，否则两个成员同时上传同名文件时会同时
+   * 通过检查再互相覆盖。回调抛错即视为放弃：整表视图（`SingleJsonTable`）不落盘。
+   */
+  transaction<T>(body: (tx: KnowledgeTransaction<K, V>) => Promise<T> | T): Promise<T>;
+}
+
+/**
+ * 锁内事务视图：只在 `transaction` 的回调里有效，操作的是锁持有期间的快照。
+ *
+ * `put`/`delete` 立刻生效（同一回调内后续 `get` 看得到），但不单独抢锁——这就是它
+ * 与表方法 `put` 的区别，也是回调里**不能**再调表方法的原因（会死锁）。
+ */
+export interface KnowledgeTransaction<K extends string, V> {
+  get(key: K): V | undefined;
+  entries(): readonly (readonly [K, V])[];
+  put(key: K, value: V): Promise<void>;
+  delete(key: K): Promise<boolean>;
 }
 
 /** 坏记录搬走后仍然让表可用：把内容留在 `.invalid` 兄弟文件里供人工核对。 */
@@ -369,6 +402,59 @@ export class RecordJsonTable<K extends string, V> implements KnowledgeTable<K, V
       return next;
     });
   }
+
+  async updateMany(keys: readonly K[], fn: (current: V, key: K) => V): Promise<number> {
+    return this.lock.withLock(async () => {
+      let updated = 0;
+      for (const key of new Set(keys)) {
+        const path = this.fileOf(key);
+        this.cache.delete(path);
+        const current = this.readOne(path)?.value;
+        if (current === undefined) continue;
+        const next = fn(current, key);
+        await writeAtomic(path, JSON.stringify({ key, value: next } satisfies RecordEnvelope<V>));
+        this.cache.set(path, { fingerprint: fingerprintOf(path), key, value: next });
+        updated += 1;
+      }
+      if (updated > 0) this.listingFingerprint = 'absent';
+      return updated;
+    });
+  }
+
+  transaction<T>(body: (tx: KnowledgeTransaction<K, V>) => Promise<T> | T): Promise<T> {
+    return this.lock.withLock(async () => {
+      const tx: KnowledgeTransaction<K, V> = {
+        get: (key) => {
+          const path = this.fileOf(key);
+          this.cache.delete(path);
+          return this.readOne(path)?.value;
+        },
+        entries: () => {
+          const pairs: (readonly [K, V])[] = [];
+          for (const entry of this.refreshListing()) {
+            const record = this.readOne(join(this.directory, entry));
+            if (record) pairs.push([record.key, record.value] as const);
+          }
+          return pairs;
+        },
+        put: async (key, value) => {
+          const path = this.fileOf(key);
+          await writeAtomic(path, JSON.stringify({ key, value } satisfies RecordEnvelope<V>));
+          this.cache.set(path, { fingerprint: fingerprintOf(path), key, value });
+          this.listingFingerprint = 'absent';
+        },
+        delete: async (key) => {
+          const path = this.fileOf(key);
+          if (!existsSync(path)) return false;
+          await unlink(path);
+          this.cache.delete(path);
+          this.listingFingerprint = 'absent';
+          return true;
+        },
+      };
+      return body(tx);
+    });
+  }
 }
 
 /** 整表一个 JSON 对象（库 / 规则 / 问答会话 / 勾选这类小而常改的表）。 */
@@ -478,6 +564,63 @@ export class SingleJsonTable<K extends string, V> implements KnowledgeTable<K, V
       return next;
     });
   }
+
+  async updateMany(keys: readonly K[], fn: (current: V, key: K) => V): Promise<number> {
+    return this.lock.withLock(() => {
+      const doc = this.readDoc(true);
+      let updated = 0;
+      for (const key of new Set(keys)) {
+        const current = doc[key];
+        if (current === undefined) continue;
+        doc[key] = fn(current, key);
+        updated += 1;
+      }
+      if (updated > 0) this.writeDoc(doc);
+      return updated;
+    });
+  }
+
+  transaction<T>(body: (tx: KnowledgeTransaction<K, V>) => Promise<T> | T): Promise<T> {
+    return this.lock.withLock(async () => {
+      const doc = this.readDoc(true);
+      let dirty = false;
+      const tx: KnowledgeTransaction<K, V> = {
+        get: (key) => doc[key],
+        entries: () => Object.entries(doc) as unknown as (readonly [K, V])[],
+        put: (key, value) => {
+          doc[key] = value;
+          dirty = true;
+          return Promise.resolve();
+        },
+        delete: (key) => {
+          if (!(key in doc)) return Promise.resolve(false);
+          delete doc[key];
+          dirty = true;
+          return Promise.resolve(true);
+        },
+      };
+      // 回调抛错即放弃：整表一次落盘，没有「写了一半」的中间态。
+      const result = await body(tx);
+      if (dirty) this.writeDoc(doc);
+      return result;
+    });
+  }
+}
+
+/**
+ * 一个库的**结构操作锁**（M2ex）：文件夹新建/改名/移动、多选移动、非空删除、
+ * 以及上传时的重名判定，全部走这一把跨进程锁。
+ *
+ * 为什么不是表锁：结构操作要同时读写 `folders` 与 `documents` 两张表，而表锁是
+ * 一表一把、不可重入的。用一把库级结构锁把整段操作框住，表方法照常在内部抢自己的
+ * 表锁（**锁序恒为 结构锁 → 表锁**，不存在反向获取，因此不会死锁）。
+ *
+ * 重名判定必须落在锁内：两个成员同时上传同名文件时，检查与写入之间只要有缝隙，
+ * 后写的一方就会静默覆盖前一方——这正是 `onConflict` 三态要挡住的事。
+ */
+export function openStructuralLock(root: string, kbId: string): FileLock {
+  const name = kbId.replace(/[^a-zA-Z0-9_-]+/g, '-');
+  return new FileLock(join(root, 'locks', `structure-${name}.lock`));
 }
 
 /** 一个 `storageRoot` 打开出来的整套表。 */
@@ -490,6 +633,7 @@ export interface KnowledgeStore {
   readonly selections: KnowledgeTable<string, KbSelectionRecord>;
   readonly defaults: KnowledgeTable<string, KbDefaultSelectionRecord>;
   readonly documents: KnowledgeTable<string, KbDocumentRecord>;
+  readonly folders: KnowledgeTable<string, KbFolderRecord>;
   readonly chunks: KnowledgeTable<string, KbChunkRecord>;
   readonly vectors: KnowledgeTable<string, KbVectorRecord>;
   readonly standaloneDocs: KnowledgeTable<string, StandaloneDocRecord>;
@@ -599,6 +743,7 @@ export function openKnowledgeStore(root: string, log: (message: string) => void)
     selections: single<string, KbSelectionRecord>('selections', (raw) => kbSelectionRecordSchema.parse(raw)),
     defaults: single<string, KbDefaultSelectionRecord>('defaults', (raw) => kbDefaultSelectionRecordSchema.parse(raw)),
     documents: records<string, KbDocumentRecord>('documents', (raw) => kbDocumentRecordSchema.parse(raw)),
+    folders: records<string, KbFolderRecord>('folders', (raw) => kbFolderRecordSchema.parse(raw)),
     chunks: records<string, KbChunkRecord>('chunks', (raw) => kbChunkRecordSchema.parse(raw)),
     vectors: records<string, KbVectorRecord>('vectors', (raw) => kbVectorRecordSchema.parse(raw)),
     standaloneDocs: records<string, StandaloneDocRecord>('standalone', (raw) => standaloneDocSchema.parse(raw)),

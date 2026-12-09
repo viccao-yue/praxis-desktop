@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { LibraryTreeEntry } from 'workdsh-contracts/library';
-import type { IngestRule, KbAnswer, KbCitation, KbChunkConfig, KbDocument, KbIngestStatus, KbSession, KbTaskReference, KnowledgeBase } from 'workdsh-contracts/knowledge';
+import type { IngestRule, KbAnswer, KbCitation, KbChunkConfig, KbConflictPolicy, KbDocument, KbFolder, KbIngestStatus, KbNameConflict, KbSession, KbTaskReference, KnowledgeBase } from 'workdsh-contracts/knowledge';
 
 /**
  * Knowledge page data client.
@@ -84,14 +84,39 @@ const invoke = async <T>(endpoint: string, payload: unknown, signal?: AbortSigna
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   // 非 JSON 应答（如网关 404 的纯文本）不裸抛 SyntaxError，折叠成领域错误让页面正常呈现。
-  const result = await response.json().catch(() => undefined) as { ok?: boolean; value?: T; error?: { code?: string; message?: string } } | undefined;
+  const result = await response.json().catch(() => undefined) as {
+    ok?: boolean;
+    value?: T;
+    error?: { code?: string; message?: string; details?: Record<string, unknown> };
+  } | undefined;
   if (!result?.ok) {
-    const error = new Error(result?.error?.message ?? `知识库操作失败（HTTP ${response.status}）。`) as Error & { code?: string };
+    const error = new Error(result?.error?.message ?? `知识库操作失败（HTTP ${response.status}）。`) as KbClientError;
     error.code = result?.error?.code;
+    error.details = result?.error?.details;
     throw error;
   }
   return result.value as T;
 };
+
+/**
+ * 页面拿到的知识库错误：除 `code` 外带 `details`。
+ *
+ * 重名三选一靠它工作——`KB_NAME_CONFLICT` 的 `details.conflict` 是服务端陈述的
+ * 冲突事实（新来的名字与已有的那一项的类型/状态），弹窗据此渲染，用户选完再带
+ * `onConflict` 重试同一次写操作。
+ */
+export interface KbClientError extends Error {
+  code?: string;
+  details?: Record<string, unknown>;
+}
+
+/** 从错误里取出冲突摘要；不是重名错则返回 `undefined`。 */
+export function conflictOf(error: unknown): KbNameConflict | undefined {
+  const candidate = error as KbClientError | undefined;
+  if (candidate?.code !== 'KB_NAME_CONFLICT') return undefined;
+  const conflict = candidate.details?.conflict as KbNameConflict | undefined;
+  return conflict === undefined ? undefined : conflict;
+}
 
 export function createKnowledgeClient(_ctx: Context, lifetime?: AbortSignal) {
   return {
@@ -136,8 +161,63 @@ export function createKnowledgeClient(_ctx: Context, lifetime?: AbortSignal) {
     purgeBase: async (kbId: string): Promise<void> => {
       await invoke<{ ok: boolean }>('bases.purge', { kb_id: kbId }, lifetime);
     },
-    listDocuments: (kbId: string, status?: KbIngestStatus) =>
-      invoke<readonly KbDocument[]>('documents.list', status === undefined ? { kb_id: kbId } : { kb_id: kbId, status }, lifetime),
+    listDocuments: (kbId: string, status?: KbIngestStatus, includeArchived?: boolean) =>
+      invoke<readonly KbDocument[]>(
+        'documents.list',
+        { kb_id: kbId, ...(status === undefined ? {} : { status }), ...(includeArchived === true ? { include_archived: true } : {}) },
+        lifetime,
+      ),
+    /** 文件夹枚举（M2ex）：空文件夹也在其中，浏览视图的层级来源。 */
+    listFolders: (kbId: string) => invoke<{ readonly folders: readonly KbFolder[] }>('folders.list', { kb_id: kbId }, lifetime),
+    createFolder: (kbId: string, name: string, parentId?: string, onConflict?: KbConflictPolicy) =>
+      invoke<KbFolder>(
+        'folders.create',
+        { kb_id: kbId, name, ...(parentId === undefined ? {} : { parent_id: parentId }), ...(onConflict === undefined ? {} : { on_conflict: onConflict }) },
+        lifetime,
+      ),
+    renameFolder: (kbId: string, folderId: string, name: string, onConflict?: KbConflictPolicy) =>
+      invoke<KbFolder>(
+        'folders.rename',
+        { kb_id: kbId, folder_id: folderId, name, ...(onConflict === undefined ? {} : { on_conflict: onConflict }) },
+        lifetime,
+      ),
+    moveFolder: (kbId: string, folderId: string, targetFolderId?: string, onConflict?: KbConflictPolicy) =>
+      invoke<KbFolder>(
+        'folders.move',
+        {
+          kb_id: kbId,
+          folder_id: folderId,
+          ...(targetFolderId === undefined ? {} : { target_folder_id: targetFolderId }),
+          ...(onConflict === undefined ? {} : { on_conflict: onConflict }),
+        },
+        lifetime,
+      ),
+    /** 删除文件夹：空则直接删，非空则把其中文档一并归档；返回归档数。 */
+    deleteFolder: (kbId: string, folderId: string) =>
+      invoke<{ readonly archived: number }>('folders.remove', { kb_id: kbId, folder_id: folderId }, lifetime),
+    /** 多选移动：文档与文件夹混选，目标缺省 = 根目录。 */
+    moveEntries: (kbId: string, input: {
+      readonly documentIds?: readonly string[];
+      readonly folderIds?: readonly string[];
+      readonly targetFolderId?: string;
+      readonly onConflict?: KbConflictPolicy;
+    }) =>
+      invoke<{ readonly moved: boolean }>(
+        'entries.move',
+        {
+          kb_id: kbId,
+          ...(input.documentIds === undefined ? {} : { document_ids: input.documentIds }),
+          ...(input.folderIds === undefined ? {} : { folder_ids: input.folderIds }),
+          ...(input.targetFolderId === undefined ? {} : { target_folder_id: input.targetFolderId }),
+          ...(input.onConflict === undefined ? {} : { on_conflict: input.onConflict }),
+        },
+        lifetime,
+      ),
+    /** 归档文档：默认从列表与检索里隐去，可恢复。 */
+    archiveDocuments: (kbId: string, documentIds: readonly string[]) =>
+      invoke<{ readonly archived: number }>('documents.archive', { kb_id: kbId, document_ids: documentIds }, lifetime),
+    restoreDocuments: (kbId: string, documentIds: readonly string[]) =>
+      invoke<{ readonly restored: number }>('documents.restore', { kb_id: kbId, document_ids: documentIds }, lifetime),
     documentStatus: (kbId: string, documentId: string) => invoke<KbDocument>('document.status', { kb_id: kbId, document_id: documentId }, lifetime),
     getRule: (kbId: string) => invoke<IngestRule>('rule.get', { kb_id: kbId }, lifetime),
     updateRule: (kbId: string, rule: {
@@ -202,6 +282,8 @@ export function createKnowledgeClient(_ctx: Context, lifetime?: AbortSignal) {
       base64: string,
       metadata?: Readonly<Record<string, string>>,
       relativePath?: string,
+      folderId?: string,
+      onConflict?: KbConflictPolicy,
     ) =>
       invoke<KbDocument>(
         'documents.upload',
@@ -211,6 +293,8 @@ export function createKnowledgeClient(_ctx: Context, lifetime?: AbortSignal) {
           base64,
           ...(metadata === undefined ? {} : { metadata }),
           ...(relativePath === undefined ? {} : { relative_path: relativePath }),
+          ...(folderId === undefined ? {} : { folder_id: folderId }),
+          ...(onConflict === undefined ? {} : { on_conflict: onConflict }),
         },
         lifetime,
       ),

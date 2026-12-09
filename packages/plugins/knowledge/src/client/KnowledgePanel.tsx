@@ -1,12 +1,15 @@
 import * as React from 'react';
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import type { LibraryTreeEntry } from 'workdsh-contracts/library';
-import type { IngestRule, KbCitation, KbChunkStrategy, KbDocument, KbIngestStatus, KnowledgeBase } from 'workdsh-contracts/knowledge';
+import type { IngestRule, KbCitation, KbChunkStrategy, KbConflictPolicy, KbDocument, KbFolder, KbIngestStatus, KbNameConflict, KnowledgeBase } from 'workdsh-contracts/knowledge';
 import type { KnowledgeClient, KbPreviewResult } from './management.js';
-import { buildManifestCsv, manifestFileName, summarizeDirectories } from './manifest.js';
+import { conflictOf } from './management.js';
+import { buildManifestCsv, manifestFileName } from './manifest.js';
+import { breadcrumbOf, ensureExistingPath, listDirectory } from './explorer.js';
+import { ConflictDialog, FolderNameDialog, MoveDialog, type ConflictChoice } from './FolderDialogs.js';
 import { Notice } from './components/Notice.js';
 import { saveBlob, saveDownloadedFile } from './download.js';
-import { kbBaseFromUrl } from './url.js';
+import { kbBaseFromUrl, kbPathFromUrl, withKbPath } from './url.js';
 import { kbCss } from './styles.js';
 
 /**
@@ -486,27 +489,71 @@ function DocumentsTab({ management, kbId, archived, libraryAvailable = true }: {
   const [metadataFilterKey, setMetadataFilterKey] = React.useState('');
   const [metadataFilterValue, setMetadataFilterValue] = React.useState('');
   /**
-   * 目录联动：`null` = 不过滤；字符串 = 只看该目录（含其全部子目录）。
+   * 文件夹（M2ex）：浏览视图的层级来源。
    *
-   * 目录树只做筛选入口，不做第二份文档状态——树的每个节点都是
-   * `summarizeDirectories(documents)` 的实时投影。
+   * 文件夹是实体（`kbFolders`），所以空文件夹也在列表里；当前路径的列表一律由
+   * `listDirectory` 从 `documents + folders` 现算——没有第二份本地目录状态，
+   * 因此移动/改名/删除之后不需要任何同步代码。
    */
-  const [directoryFilter, setDirectoryFilter] = React.useState<string | null>(null);
-  const directorySummary = React.useMemo(() => summarizeDirectories(documents ?? []), [documents]);
+  const [folders, setFolders] = React.useState<readonly KbFolder[]>([]);
+  /** 文件夹列表至少成功加载过一次（深链路径的回退判定要等这一刻）。 */
+  const [foldersLoaded, setFoldersLoaded] = React.useState(false);
+  /**
+   * 当前路径：初始值直接取自 URL 的 `path`（深链/刷新要落回同一个文件夹）。
+   *
+   * 先读、后写：首帧的写回必须跳过，否则「刚读到的 path 被立刻清掉」——这正是
+   * 深链第一次验收失败的原因（刷新后 URL 里的 path 消失）。
+   */
+  const [currentFolderId, setCurrentFolderId] = React.useState<string | undefined>(() => kbPathFromUrl(window.location.href));
+  const pathWriteStarted = React.useRef(false);
+  // 归档文档默认不列；打开开关才显示（可恢复）。
+  const [showArchived, setShowArchived] = React.useState(false);
+  const listing = React.useMemo(
+    () => listDirectory(documents ?? [], folders, currentFolderId),
+    [documents, folders, currentFolderId],
+  );
+  /**
+   * 库级搜索（M2ex）：跨路径按文件名找，命中后平铺并标出所在路径，
+   * 点一下直接跳到那个文件夹。搜索不改变当前路径状态，清空即回到原来的位置。
+   */
+  const [query, setQuery] = React.useState('');
+  const searching = query.trim() !== '';
+  const searchHits = React.useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (needle === '') return [];
+    return (documents ?? [])
+      .filter((document) => document.name.toLowerCase().includes(needle))
+      .map((document) => ({ document, path: document.relativePath ?? '' }))
+      .sort((left, right) => (left.path === right.path ? 0 : left.path < right.path ? -1 : 1) || left.document.name.localeCompare(right.document.name));
+  }, [documents, query]);
+  // 元数据过滤仍作用于当前路径下的文件（跨路径找东西走库级搜索）。
   const filteredDocuments = React.useMemo(() => {
-    const scoped = directoryFilter === null
-      ? documents
-      : (documents ?? []).filter((document) => {
-        const directory = (document.relativePath ?? '').trim();
-        if (directoryFilter === '') return directory === '';
-        return directory === directoryFilter || directory.startsWith(`${directoryFilter}/`);
-      });
     const needle = metadataFilterValue.trim().toLowerCase();
-    if (metadataFilterKey === '' || needle === '') return scoped;
-    return (scoped ?? []).filter((document) =>
+    if (metadataFilterKey === '' || needle === '') return listing.files;
+    return listing.files.filter((document) =>
       (document.metadata?.[metadataFilterKey] ?? '').toLowerCase().includes(needle),
     );
-  }, [documents, metadataFilterKey, metadataFilterValue, directoryFilter]);
+  }, [listing.files, metadataFilterKey, metadataFilterValue]);
+  // 多选：`d:<id>` / `f:<id>`，文档与文件夹混选（移动要能一起搬）。
+  const [selected, setSelected] = React.useState<ReadonlySet<string>>(new Set());
+  const lastClicked = React.useRef<{ id: string; index: number } | undefined>(undefined);
+  const [moveOpen, setMoveOpen] = React.useState(false);
+  const [moveBusy, setMoveBusy] = React.useState(false);
+  const [moveError, setMoveError] = React.useState('');
+  const [newFolderOpen, setNewFolderOpen] = React.useState(false);
+  const [renameTarget, setRenameTarget] = React.useState<KbFolder>();
+  const [nameBusy, setNameBusy] = React.useState(false);
+  const [nameError, setNameError] = React.useState('');
+  // 重名三选一：弹窗等用户选完再带着策略重试同一次写操作。
+  const [conflictAsk, setConflictAsk] = React.useState<{
+    readonly conflict: KbNameConflict;
+    readonly batch: boolean;
+    readonly resolve: (choice: ConflictChoice | undefined, applyToAll: boolean) => void;
+  }>();
+  /** 批量场景里「其余同类冲突同样处理」的选择；一轮批量开始前清空。 */
+  const batchChoice = React.useRef<ConflictChoice | undefined>(undefined);
+  const keyOfDocument = (id: string): string => `d:${id}`;
+  const keyOfFolder = (id: string): string => `f:${id}`;
   // 删除：确认弹框持有目标文档（单条删除）。
   // 删除是终态文档的管理操作，服务端仍逐项授权。
   const [removeTarget, setRemoveTarget] = React.useState<KbDocument>();
@@ -521,17 +568,56 @@ function DocumentsTab({ management, kbId, archived, libraryAvailable = true }: {
   const refresh = React.useCallback(async () => {
     const seq = ++seqRef.current;
     try {
-      const list = await management.listDocuments(kbId, status === '' ? undefined : status);
+      const [list, folderPage] = await Promise.all([
+        management.listDocuments(kbId, status === '' ? undefined : status, showArchived),
+        management.listFolders(kbId),
+      ]);
       if (seq !== seqRef.current) return;
       setDocuments(list);
+      setFolders(folderPage.folders);
+      setFoldersLoaded(true);
       setError('');
     } catch (cause) {
       if (seq !== seqRef.current) return;
       setError(cause instanceof Error ? cause.message : String(cause));
     }
-  }, [management, kbId, status]);
+  }, [management, kbId, status, showArchived]);
 
   React.useEffect(() => { void refresh(); }, [refresh]);
+
+  // 切库回到根目录（每个库的目录树是各自独立的）；首帧保留 URL 里的深链路径。
+  const firstKbRender = React.useRef(true);
+  React.useEffect(() => {
+    setSelected(new Set());
+    setQuery('');
+    if (firstKbRender.current) {
+      firstKbRender.current = false;
+      return;
+    }
+    setCurrentFolderId(undefined);
+  }, [kbId]);
+
+  // 浏览路径写进 URL：刷新/分享回到同一个文件夹；文件夹改名后链接仍然有效（存的是 id）。
+  React.useEffect(() => {
+    if (!pathWriteStarted.current) {
+      pathWriteStarted.current = true;
+      return;
+    }
+    window.history.replaceState(window.history.state, '', withKbPath(window.location.href, currentFolderId));
+  }, [currentFolderId]);
+
+  // 当前路径被删掉（删空目录、删整棵子树）时回退到最近存在的祖先，绝不停在坏路径上。
+  //
+  // 必须等**首次加载完成**再判断：挂载瞬间 `folders` 还是空数组，此时判定「路径不存在」
+  // 会把 URL 里带进来的深链路径立刻清掉（真浏览器验收踩到过）。
+  React.useEffect(() => {
+    if (!foldersLoaded) return;
+    setCurrentFolderId((current) => {
+      if (current === undefined) return undefined;
+      const next = ensureExistingPath(folders, current);
+      return next === current ? current : next;
+    });
+  }, [folders, foldersLoaded]);
 
   const togglePreview = async (documentId: string): Promise<void> => {
     if (previewDoc === documentId) {
@@ -584,11 +670,29 @@ function DocumentsTab({ management, kbId, archived, libraryAvailable = true }: {
         result,
       });
     publish(true);
+    // 一轮批量开始前清空"其余同样处理"的记忆：跨轮沿用会让上一轮的选择悄悄生效。
+    batchChoice.current = undefined;
     for (const file of files) {
       const { name, relativePath } = uploadPathOf(file);
+      // 上传落点 = 当前路径：单文件带 folderId，文件夹上传把当前路径前缀到相对路径上，
+      // 这样在 /动物防疫/2026 里点上传，文件不会跑到根目录去。
+      const prefixed = relativePath === undefined
+        ? undefined
+        : (listing.path === '' ? relativePath : `${listing.path}/${relativePath}`);
       publish(true);
       try {
-        await management.uploadDocument(kbId, name, await fileBase64(file), metadata, relativePath);
+        const done = await settle(async (policy) => {
+          await management.uploadDocument(
+            kbId,
+            name,
+            await fileBase64(file),
+            metadata,
+            prefixed,
+            prefixed === undefined ? currentFolderId : undefined,
+            policy,
+          );
+        }, true);
+        if (!done) failures.push({ name, reason: '已取消（保留已有的同名项）。' });
       } catch (cause) {
         failures.push({ name, reason: cause instanceof Error ? cause.message : String(cause) });
       }
@@ -658,6 +762,191 @@ function DocumentsTab({ management, kbId, archived, libraryAvailable = true }: {
         saveBlob([csv], manifestFileName(title), 'text/csv;charset=utf-8');
         setNotice(`已导出 ${all.length} 条文件记录。`);
       });
+  };
+
+  /**
+   * 重名三选一的重试通道。
+   *
+   * 先按"未指定策略"发一次请求：撞名时服务端回 `KB_NAME_CONFLICT` + 冲突摘要，
+   * 弹窗问清后带着策略重试**同一次**写操作。批量场景（上传一批文件、移动多项）里
+   * 用户勾了"其余同样处理"就把选择记在 ref 里，后续同类冲突不再逐个问。
+   */
+  const askConflict = (conflict: KbNameConflict, batch: boolean): Promise<{ choice: ConflictChoice | undefined; applyToAll: boolean }> =>
+    new Promise((resolve) => setConflictAsk({
+      conflict,
+      batch,
+      resolve: (choice, applyToAll) => {
+        setConflictAsk(undefined);
+        resolve({ choice, applyToAll });
+      },
+    }));
+
+  const settle = async (
+    attempt: (policy?: KbConflictPolicy) => Promise<void>,
+    batch = false,
+  ): Promise<boolean> => {
+    try {
+      await attempt(batch ? batchChoice.current : undefined);
+      return true;
+    } catch (cause) {
+      const conflict = conflictOf(cause);
+      if (conflict === undefined) throw cause;
+      if (batch && batchChoice.current !== undefined) {
+        await attempt(batchChoice.current);
+        return true;
+      }
+      const { choice, applyToAll } = await askConflict(conflict, batch);
+      if (choice === undefined || choice === 'abort') return false;
+      if (batch && applyToAll) batchChoice.current = choice;
+      await attempt(choice);
+      return true;
+    }
+  };
+
+  /** 新建文件夹（冲突同样走三选一）。 */
+  const submitNewFolder = async (name: string): Promise<void> => {
+    setNameBusy(true); setNameError('');
+    try {
+      const done = await settle((policy) => management.createFolder(kbId, name, currentFolderId, policy).then(() => undefined));
+      if (!done) { setNameError('已取消：保留已有的同名项。'); return; }
+      setNewFolderOpen(false);
+      setNotice(`已新建文件夹「${name}」。`);
+      await refresh();
+    } catch (cause) {
+      setNameError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setNameBusy(false);
+    }
+  };
+
+  /** 重命名文件夹：只改 folder 行，文档、分块与引用一律不动。 */
+  const submitRename = async (name: string): Promise<void> => {
+    if (renameTarget === undefined) return;
+    setNameBusy(true); setNameError('');
+    try {
+      const done = await settle((policy) => management.renameFolder(kbId, renameTarget.id, name, policy).then(() => undefined));
+      if (!done) { setNameError('已取消：保留已有的同名项。'); return; }
+      setRenameTarget(undefined);
+      setNotice(`已重命名为「${name}」。`);
+      await refresh();
+    } catch (cause) {
+      setNameError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setNameBusy(false);
+    }
+  };
+
+  /**
+   * 删除文件夹：空目录直接删，非空把其中文档一并**归档**（不是物理删除），
+   * 所以确认框必须写清会有几篇一起走。
+   */
+  const removeFolder = async (folder: KbFolder): Promise<void> => {
+    const scoped = listDirectory(documents ?? [], folders, folder.id);
+    const count = scoped.folders.reduce((sum, row) => sum + row.total, 0) + scoped.files.length;
+    const message = count === 0
+      ? `删除空文件夹「${folder.name}」？`
+      : `「${folder.name}」里有 ${count} 篇文档，删除文件夹会把它们一并归档（可以恢复）。继续？`;
+    if (!window.confirm(message)) return;
+    try {
+      const result = await management.deleteFolder(kbId, folder.id);
+      setNotice(result.archived > 0 ? `已删除文件夹，${result.archived} 篇文档已归档。` : '已删除文件夹。');
+      setSelected(new Set());
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const selectedDocumentIds = [...selected].filter((key) => key.startsWith('d:')).map((key) => key.slice(2));
+  const selectedFolderIds = [...selected].filter((key) => key.startsWith('f:')).map((key) => key.slice(2));
+  const selectedCount = selectedDocumentIds.length + selectedFolderIds.length;
+
+  /** 多选移动：文档与文件夹混选，目标由弹窗给出（缺省 = 根目录）。 */
+  const moveSelected = async (targetFolderId: string | undefined): Promise<void> => {
+    setMoveBusy(true); setMoveError(''); batchChoice.current = undefined;
+    try {
+      const done = await settle(async (policy) => {
+        await management.moveEntries(kbId, {
+          ...(selectedDocumentIds.length === 0 ? {} : { documentIds: selectedDocumentIds }),
+          ...(selectedFolderIds.length === 0 ? {} : { folderIds: selectedFolderIds }),
+          targetFolderId,
+          ...(policy === undefined ? {} : { onConflict: policy }),
+        });
+      }, true);
+      if (!done) { setMoveError('已取消：保留已有的同名项。'); return; }
+      setMoveOpen(false);
+      setSelected(new Set());
+      setNotice(`已移动 ${selectedCount} 项。`);
+      await refresh();
+    } catch (cause) {
+      setMoveError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setMoveBusy(false);
+    }
+  };
+
+  /** 归档 / 恢复选中文档（chunks 与原件保留，检索不再召回归档文档）。 */
+  const setSelectedArchived = async (archivedNow: boolean): Promise<void> => {
+    if (selectedDocumentIds.length === 0) return;
+    try {
+      const count = archivedNow
+        ? (await management.archiveDocuments(kbId, selectedDocumentIds)).archived
+        : (await management.restoreDocuments(kbId, selectedDocumentIds)).restored;
+      setNotice(archivedNow ? `已归档 ${count} 篇文档。` : `已恢复 ${count} 篇文档。`);
+      setSelected(new Set());
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const removeSelected = async (): Promise<void> => {
+    if (selectedDocumentIds.length === 0) return;
+    if (!window.confirm(`删除选中的 ${selectedDocumentIds.length} 篇文档？原件与索引数据会一并移除，不可恢复。`)) return;
+    try {
+      for (const id of selectedDocumentIds) await management.removeDocument(kbId, id);
+      setNotice(`已删除 ${selectedDocumentIds.length} 篇文档。`);
+      setSelected(new Set());
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
+
+  const downloadSelected = async (): Promise<void> => {
+    const targets = (documents ?? []).filter((document) => selectedDocumentIds.includes(document.id));
+    for (const document of targets) {
+      try {
+        saveDownloadedFile(await management.downloadDocument(kbId, document.id));
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
+    }
+  };
+
+  /** 多选：单击切换；Shift 连选按当前可见顺序成段选中（文件夹行在前、文件行在后）。 */
+  const toggleSelect = (key: string, index: number, shiftKey: boolean): void => {
+    const order = [...listing.folders.map((row) => keyOfFolder(row.id)), ...filteredDocuments.map((document) => keyOfDocument(document.id))];
+    setSelected((current) => {
+      const next = new Set(current);
+      const anchor = lastClicked.current;
+      if (shiftKey && anchor !== undefined) {
+        const from = order.indexOf(anchor.id);
+        const to = index;
+        if (from >= 0 && to >= 0) {
+          for (const rangeKey of order.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(rangeKey);
+          return next;
+        }
+      }
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+    lastClicked.current = { id: key, index };
+  };
+
+  const toggleSelectAll = (): void => {
+    const order = [...listing.folders.map((row) => keyOfFolder(row.id)), ...filteredDocuments.map((document) => keyOfDocument(document.id))];
+    setSelected((current) => (current.size >= order.length ? new Set() : new Set(order)));
   };
 
   return (
@@ -755,39 +1044,114 @@ function DocumentsTab({ management, kbId, archived, libraryAvailable = true }: {
           )}
         </div>
       )}
-      {/* 目录统计与筛选（M2 优化一）：每个目录一行，显示「共 N 篇」与失败数徽标；
-          点一行只看该目录（含子目录），再点一次取消。树是 documents 的实时投影。 */}
-      {directorySummary.length > 1 || (directorySummary[0]?.directory ?? '') !== '' ? (
-        <div className="wd-kb-dirtree" aria-label="目录统计">
-          <style>{`
-.wd-kb-dirtree{margin:8px 0 4px;display:flex;flex-wrap:wrap;gap:6px}
-.wd-kb-dirtree button{border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;padding:2px 8px;border-radius:999px;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wd-kb-dirtree button[data-active]{border-color:var(--dsw-alias-label-tertiary);color:var(--dsw-alias-label-primary)}
-.wd-kb-dirtree i{font-style:normal;color:var(--dsw-alias-label-tertiary);margin-left:6px}
-.wd-kb-dirtree i.wd-kb-bad{color:var(--wd-kb-danger-color,#d33)}
-          `}</style>
+      {/* 路径面包屑（M2ex）：当前路径 = 知识库内的一层目录，每段可回退。
+          目录由实体文件夹投影而来，空文件夹也在列表里。 */}
+      <nav className="wd-kb-crumbs" aria-label="当前路径">
+        <style>{`
+.wd-kb-crumbs{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:10px 0 6px;font-size:13px;color:var(--dsw-alias-label-secondary)}
+.wd-kb-crumbs button{border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;padding:2px 4px;border-radius:6px;max-width:22em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wd-kb-crumbs button:hover{background:var(--dsw-alias-fill-l2,rgba(0,0,0,.06))}
+.wd-kb-crumbs button[data-current]{color:var(--dsw-alias-label-primary);font-weight:600;cursor:default}
+.wd-kb-crumbs .sep{opacity:.5}
+.wd-kb-row{display:flex;align-items:center;gap:8px;padding:7px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;margin-bottom:6px;cursor:pointer}
+.wd-kb-row[data-picked]{border-color:var(--dsw-alias-label-tertiary);background:var(--dsw-alias-fill-l2,rgba(0,0,0,.04))}
+.wd-kb-row .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.wd-kb-row .count{font-size:12px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
+.wd-kb-row .count.bad{color:var(--wd-kb-danger-color,#d33)}
+.wd-kb-row .icon{width:16px;text-align:center;opacity:.75}
+.wd-kb-row button{padding:2px 8px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:inherit;font:inherit;font-size:12px;cursor:pointer}
+.wd-kb-batch{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;border-radius:10px;background:var(--dsw-alias-fill-l2,rgba(0,0,0,.05));margin-bottom:8px;font-size:13px}
+.wd-kb-batch button{padding:3px 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:inherit;font:inherit;cursor:pointer}
+.wd-kb-batch button.wd-kb-danger{color:var(--wd-kb-danger-color,#d33)}
+.wd-kb-empty{padding:16px 8px;color:var(--dsw-alias-label-tertiary);font-size:13px;text-align:center}
+        `}</style>
+        <button type="button" data-current={listing.breadcrumb.length === 0 ? '' : undefined} onClick={() => setCurrentFolderId(undefined)}>
+          全部文件
+        </button>
+        {listing.breadcrumb.map((crumb, index) => (
+          <React.Fragment key={crumb.id}>
+            <span className="sep">/</span>
+            <button
+              type="button"
+              data-current={index === listing.breadcrumb.length - 1 ? '' : undefined}
+              title={crumb.name}
+              onClick={() => setCurrentFolderId(crumb.id)}
+            >
+              {crumb.name}
+            </button>
+          </React.Fragment>
+        ))}
+        {listing.breadcrumb.length > 0 && (
           <button
             type="button"
-            data-active={directoryFilter === null ? '' : undefined}
-            onClick={() => setDirectoryFilter(null)}
+            title="回到上一级"
+            onClick={() => setCurrentFolderId(listing.breadcrumb[listing.breadcrumb.length - 2]?.id)}
           >
-            全部<i>{documents?.length ?? 0}</i>
+            ↑ 上一级
           </button>
-          {directorySummary.map((row) => (
-            <button
-              key={row.directory === '' ? '\u0000root' : row.directory}
-              type="button"
-              data-active={directoryFilter === row.directory ? '' : undefined}
-              title={`${row.directory === '' ? '根目录' : row.directory} · 共 ${row.total} 篇${row.failed > 0 ? ` · ${row.failed} 篇失败` : ''}`}
-              onClick={() => setDirectoryFilter((current) => (current === row.directory ? null : row.directory))}
-            >
-              {row.directory === '' ? '根目录' : row.directory}
-              <i>共 {row.total} 篇</i>
-              {row.failed > 0 ? <i className="wd-kb-bad">{row.failed} 失败</i> : null}
-            </button>
+        )}
+        <span style={{ flex: 1 }} />
+        <label style={{ display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={selectedCount > 0 && selectedCount >= listing.folders.length + filteredDocuments.length}
+            onChange={() => toggleSelectAll()}
+          />
+          全选
+        </label>
+        <button type="button" disabled={archived} onClick={() => { setNewFolderOpen(true); setNameError(''); }}>新建文件夹</button>
+        <label style={{ display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }} title="归档文档默认不列出：它们保留在库里但不再参与检索">
+          <input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.currentTarget.checked)} />
+          显示已归档
+        </label>
+        {/* 库级搜索：跨路径按文件名找，命中后平铺并标出路径。 */}
+        <label style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+          <input
+            type="search"
+            value={query}
+            placeholder="在整库里找文件…"
+            aria-label="在整库里找文件"
+            style={{
+              width: 160, boxSizing: 'border-box', padding: '3px 8px', borderRadius: 8,
+              border: '1px solid var(--dsw-alias-border-l2)', background: 'transparent', color: 'inherit', font: 'inherit',
+            }}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+          />
+        </label>
+      </nav>
+      {searching && (
+        <div style={{ margin: '4px 0 8px' }}>
+          <div className="wd-kb-muted" style={{ fontSize: 12, marginBottom: 6 }}>
+            全库搜索「{query.trim()}」：命中 {searchHits.length} 篇（点「打开所在文件夹」跳过去）
+          </div>
+          {searchHits.length === 0 && <div className="wd-kb-empty">整库里没有文件名匹配的文件。</div>}
+          {searchHits.map(({ document, path }) => (
+            <div key={document.id} className="wd-kb-row" style={{ cursor: 'default' }}>
+              <span className="icon" aria-hidden="true">📄</span>
+              <span className="name" title={document.name}>{displayDocumentName(document.name)}</span>
+              <span className="count" title={path === '' ? '根目录' : path}>{path === '' ? '全部文件' : path}</span>
+              <i className={`wd-kb-status ${document.status}`}>{STATUS_LABELS[document.status]}</i>
+              <button
+                type="button"
+                onClick={() => { setCurrentFolderId(document.folderId); setQuery(''); }}
+              >
+                打开所在文件夹
+              </button>
+            </div>
           ))}
         </div>
-      ) : null}
+      )}
+      {selectedCount > 0 && (
+        <div className="wd-kb-batch" role="group" aria-label="已选中的条目">
+          <span>已选 {selectedCount} 项</span>
+          <button type="button" disabled={archived} onClick={() => { setMoveError(''); setMoveOpen(true); }}>移动…</button>
+          <button type="button" disabled={archived || selectedDocumentIds.length === 0} onClick={() => void setSelectedArchived(true)}>归档</button>
+          <button type="button" disabled={archived || selectedDocumentIds.length === 0} onClick={() => void setSelectedArchived(false)}>取消归档</button>
+          <button type="button" disabled={selectedDocumentIds.length === 0} onClick={() => void downloadSelected()}>下载原件</button>
+          <button type="button" className="wd-kb-danger" disabled={archived || selectedDocumentIds.length === 0} onClick={() => void removeSelected()}>删除</button>
+          <button type="button" onClick={() => setSelected(new Set())}>清除选择</button>
+        </div>
+      )}
       {uploadProgress !== undefined && (
         <div className="wd-kb-progress" role="status" aria-live="polite">
           <div className="wd-kb-progress-bar">
@@ -796,6 +1160,7 @@ function DocumentsTab({ management, kbId, archived, libraryAvailable = true }: {
           <span>
             {uploadProgress.done}/{uploadProgress.total} 份 · {Math.round((uploadProgress.total === 0 ? 0 : uploadProgress.done / uploadProgress.total) * 100)}%
             {uploadProgress.current !== '' ? ` · 正在上传「${displayDocumentName(uploadProgress.current)}」` : ''}
+            {` · 目标「${listing.path === '' ? '全部文件' : listing.path}」`}
             {uploadProgress.failures.length > 0 ? ` · ${uploadProgress.failures.length} 份失败` : ''}
           </span>
         </div>
@@ -812,9 +1177,62 @@ function DocumentsTab({ management, kbId, archived, libraryAvailable = true }: {
       )}
       {notice && <Notice tone="ok" onClose={() => setNotice('')}>{notice}</Notice>}
       {error && <Notice tone="error" onClose={() => setError('')}>{error}</Notice>}
-      {(filteredDocuments ?? []).map((document) => (
-        <article key={document.id} className="wd-kb-doc">
+      {!searching && listing.folders.map((row, folderIndex) => {
+        const record = folders.find((folder) => folder.id === row.id);
+        const selectionKey = keyOfFolder(row.id);
+        return (
+          <div
+            key={row.id}
+            className="wd-kb-row"
+            data-picked={selected.has(selectionKey) ? '' : undefined}
+            role="button"
+            tabIndex={0}
+            onClick={() => setCurrentFolderId(row.id)}
+            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') setCurrentFolderId(row.id); }}
+          >
+            <input
+              type="checkbox"
+              checked={selected.has(selectionKey)}
+              aria-label={`选择文件夹 ${row.name}`}
+              onClick={(event) => { event.stopPropagation(); toggleSelect(selectionKey, folderIndex, event.shiftKey); }}
+              onChange={() => undefined}
+            />
+            <span className="icon" aria-hidden="true">📁</span>
+            <span className="name" title={row.name}>{row.name}</span>
+            <span className="count">{row.total} 项</span>
+            {row.failed > 0 && <span className="count bad">{row.failed} 失败</span>}
+            <button type="button" onClick={(event) => { event.stopPropagation(); setCurrentFolderId(row.id); }}>打开</button>
+            <button
+              type="button"
+              disabled={archived || record === undefined}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (record !== undefined) { setNameError(''); setRenameTarget(record); }
+              }}
+            >
+              重命名
+            </button>
+            <button
+              type="button"
+              className="wd-kb-danger"
+              disabled={archived || record === undefined}
+              onClick={(event) => { event.stopPropagation(); if (record !== undefined) void removeFolder(record); }}
+            >
+              删除
+            </button>
+          </div>
+        );
+      })}
+      {!searching && (filteredDocuments ?? []).map((document, fileIndex) => (
+        <article key={document.id} className="wd-kb-doc" data-picked={selected.has(keyOfDocument(document.id)) ? '' : undefined}>
           <header>
+            <input
+              type="checkbox"
+              checked={selected.has(keyOfDocument(document.id))}
+              aria-label={`选择文件 ${document.name}`}
+              onClick={(event) => toggleSelect(keyOfDocument(document.id), listing.folders.length + fileIndex, event.shiftKey)}
+              onChange={() => undefined}
+            />
             <strong title={document.name}>{displayDocumentName(document.name)}</strong>
             <i className={`wd-kb-status ${document.status}`}>{STATUS_LABELS[document.status]}</i>
             {/* 元数据标签（2026-11-11 需求 ②）：登记的键值随文档展示，chip 样式与状态徽标同语言。 */}
@@ -880,10 +1298,56 @@ function DocumentsTab({ management, kbId, archived, libraryAvailable = true }: {
           )}
         </article>
       ))}
-      {documents !== undefined && documents.length === 0 && (
-        <div className="wd-kb-state">{libraryAvailable ? '该知识库还没有文档。用上方「上传文档」「上传文件夹」或「从资料库登记」选择资料，或让模型用 kb_upload 工具上传。' : '该知识库还没有文档。用上方「上传文档」「上传文件夹」添加 markdown/纯文本资料，或让模型用 kb_upload 工具上传。'}</div>
+      {!searching && documents !== undefined && listing.folders.length === 0 && (filteredDocuments ?? []).length === 0 && (
+        <div className="wd-kb-empty">
+          {listing.breadcrumb.length === 0
+            ? (libraryAvailable
+              ? '该知识库还没有文档。用上方「上传文档」「上传文件夹」或「从资料库登记」选择资料，或让模型用 kb_upload 工具上传。'
+              : '该知识库还没有文档。用上方「上传文档」「上传文件夹」添加 markdown/纯文本资料，或让模型用 kb_upload 工具上传。')
+            : '这个文件夹是空的：可以直接上传文件到当前路径，或用「新建文件夹」继续分层。'}
+        </div>
       )}
       {documents === undefined && <div className="wd-kb-state">正在加载…</div>}
+      {newFolderOpen && (
+        <FolderNameDialog
+          title="新建文件夹"
+          busy={nameBusy}
+          error={nameError}
+          confirmLabel="新建"
+          onCancel={() => { if (!nameBusy) setNewFolderOpen(false); }}
+          onConfirm={(name) => void submitNewFolder(name)}
+        />
+      )}
+      {renameTarget !== undefined && (
+        <FolderNameDialog
+          title={`重命名文件夹「${renameTarget.name}」`}
+          initial={renameTarget.name}
+          busy={nameBusy}
+          error={nameError}
+          confirmLabel="保存"
+          onCancel={() => { if (!nameBusy) setRenameTarget(undefined); }}
+          onConfirm={(name) => void submitRename(name)}
+        />
+      )}
+      {moveOpen && (
+        <MoveDialog
+          folders={folders}
+          count={selectedCount}
+          blockedFor={selectedFolderIds}
+          busy={moveBusy}
+          error={moveError}
+          onCancel={() => { if (!moveBusy) setMoveOpen(false); }}
+          onMove={(targetFolderId) => void moveSelected(targetFolderId)}
+        />
+      )}
+      {conflictAsk !== undefined && (
+        <ConflictDialog
+          conflict={conflictAsk.conflict}
+          batch={conflictAsk.batch}
+          busy={false}
+          onChoose={(choice, applyToAll) => conflictAsk.resolve(choice, applyToAll)}
+        />
+      )}
       {pickerOpen && (
         <AttachPickerModal
           management={management}

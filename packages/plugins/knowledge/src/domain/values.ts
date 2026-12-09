@@ -59,6 +59,14 @@ export type KbAction =
   | 'knowledge.restoreBase'
   | 'knowledge.purgeBase'
   | 'knowledge.listDocuments'
+  | 'knowledge.listFolders'
+  | 'knowledge.createFolder'
+  | 'knowledge.renameFolder'
+  | 'knowledge.moveFolder'
+  | 'knowledge.moveEntries'
+  | 'knowledge.deleteFolder'
+  | 'knowledge.archiveDocuments'
+  | 'knowledge.restoreDocuments'
   | 'knowledge.upload'
   | 'knowledge.documentStatus'
   | 'knowledge.retry'
@@ -93,6 +101,15 @@ export function actionAccess(action: KbAction): AccessAction {
     case 'knowledge.upload':
     case 'knowledge.retry':
       return 'edit';
+    // M2ex 结构操作：整理目录与归档文档同属「编辑/入库」档，不是 manage。
+    case 'knowledge.createFolder':
+    case 'knowledge.renameFolder':
+    case 'knowledge.moveFolder':
+    case 'knowledge.moveEntries':
+    case 'knowledge.deleteFolder':
+    case 'knowledge.archiveDocuments':
+    case 'knowledge.restoreDocuments':
+      return 'edit';
     default:
       return 'read';
   }
@@ -120,6 +137,10 @@ export const KB_ERROR_CODES = Object.freeze([
   'KB_LIBRARY_REQUIRED',
   'KB_UNAUTHORIZED',
   'KB_ORIGINAL_MISSING',
+  // M2ex：同级重名与文件夹成环。持久化的 `failure.code` 走同一张表校验，
+  // 因此这两个码必须出现在这里，否则写回的记录会在读取时被判为坏记录。
+  'KB_NAME_CONFLICT',
+  'KB_FOLDER_CYCLE',
 ] as const);
 
 /** Validate a persisted/stored code back into the typed union. */

@@ -161,6 +161,13 @@ export const kbDocumentRecordSchema = z.object({
   name: bounded,
   /** 目录相对路径：`/` 分隔、不含文件名；缺省 = 根目录。 */
   relativePath: bounded.optional(),
+  /**
+   * 所属文件夹 id（M2ex）。缺省 = 根目录；`relativePath` 是它的投影，
+   * 真相在这一列。历史记录迁移前两者都有，迁移后只读这一列。
+   */
+  folderId: bounded.optional(),
+  /** 归档时间（M2ex）：有值即已归档——列表默认过滤、建索引排除，chunks/原件保留。 */
+  archivedAt: iso.optional(),
   owner: resourceOwnerSchema,
   status: z.enum(['pending', 'parsing', 'indexing', 'ready', 'failed']),
   attempts: z.number().int().nonnegative(),
@@ -257,6 +264,26 @@ export const kbDefaultSelectionRecordSchema = z.object({
 export type KbDefaultSelectionRecord = z.infer<typeof kbDefaultSelectionRecordSchema>;
 
 /**
+ * Persisted knowledge folder (M2ex：文件夹是一等对象).
+ *
+ * 只存**关系与名字**：`path`/`depth` 一律由 `parentId` 链在读取时算出来，落盘不存，
+ * 因此重命名或移动只改这一行，子树里几百篇文档一条不动（见 B2-004）。
+ * 空文件夹天然存在——没有任何文档引用它也不影响这一行的生命周期。
+ */
+export const kbFolderRecordSchema = z.object({
+  id: bounded,
+  kbId: bounded,
+  /** 父文件夹 id；缺省 = 根目录。 */
+  parentId: bounded.optional(),
+  name: bounded,
+  owner: resourceOwnerSchema,
+  createdAt: iso,
+  updatedAt: iso,
+});
+
+export type KbFolderRecord = z.infer<typeof kbFolderRecordSchema>;
+
+/**
  * Coerce one key component to the path-safe charset `/^[a-zA-Z0-9_-]+$/`. Document/base ids are
  * UUIDs and operation ids are caller-supplied; sanitizing keeps a hostile key
  * from failing the write. Keys are only ever reconstructed for lookup, never
@@ -290,5 +317,6 @@ export const selectionKey = (sessionId: string) => keyPart(sessionId);
 export const defaultSelectionKey = (organizationId: string, principalId: string) =>
   keyPart(`${organizationId}:${principalId}`);
 export const documentKey = (documentId: string) => keyPart(documentId);
+export const folderKey = (folderId: string) => keyPart(folderId);
 export const chunkKey = (chunkId: string) => keyPart(chunkId);
 export const vectorKey = (chunkId: string) => keyPart(chunkId);

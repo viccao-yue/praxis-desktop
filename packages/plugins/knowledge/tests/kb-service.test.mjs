@@ -293,28 +293,44 @@ test('a sha256 dedup hit returns the existing document with a warning persisted 
   }
 });
 
-test('same-name different-content uploads keep the uploaded name and each keeps its own original', async () => {
+test('same-name uploads are a conflict (M2ex): no policy → KB_NAME_CONFLICT, suffix → 序号, replace → 旧文档归档', async () => {
   const root = await mkdtemp(join(tmpdir(), 'workdsh-kb-disambig-'));
   let ctx;
   try {
     ctx = await boot(root);
     const owner = actor('owner-a');
-    const base = await ctx.workdshKnowledge.createBase(owner, '消歧库', ruleInput());
+    const kb = ctx.workdshKnowledge;
+    const base = await kb.createBase(owner, '消歧库', ruleInput());
     const first = await upload(ctx, owner, base.id, 'a.md', '第一版', 'op-n1');
-    const second = await upload(ctx, owner, base.id, 'a.md', '第二版', 'op-n2');
-    const third = await upload(ctx, owner, base.id, 'a.md', '第三版', 'op-n3');
-    // 知识库沿用上传原名。M2 起不再有「library 侧节点名
-    // 消歧」这回事：每份上传各自一份原件，同名不冲突。
     assert.equal(first.name, 'a.md');
-    assert.equal(second.name, 'a.md');
-    assert.equal(third.name, 'a.md');
-    assert.equal(new Set([first.id, second.id, third.id]).size, 3);
-    assert.equal(originalCount(root), 3, 'each same-name upload keeps its own original');
-    for (const doc of [first, second, third]) {
-      const downloaded = await ctx.workdshKnowledge.downloadOriginal(owner, base.id, doc.id);
-      assert.equal(downloaded.fileName, 'a.md');
-      assert.equal(new TextDecoder().decode(downloaded.bytes), doc === first ? '第一版' : doc === second ? '第二版' : '第三版');
-    }
+
+    // M2ex 起同级不允许重名：不带策略即冲突，冲突摘要回传给页面弹三选一。
+    await assert.rejects(upload(ctx, owner, base.id, 'a.md', '第二版', 'op-n2'), (error) => {
+      assert.equal(error.code, 'KB_NAME_CONFLICT');
+      assert.equal(error.details.conflict.existingKind, 'document');
+      assert.equal(error.details.conflict.existingId, first.id);
+      return true;
+    });
+
+    // 共存：给新来的那个加序号（序号插在扩展名前）。
+    const suffixed = await kb.upload(owner, base.id, {
+      name: 'a.md', bytes: enc('第二版'), operationId: 'op-n3', onConflict: 'suffix',
+    });
+    assert.equal(suffixed.name, 'a（2）.md');
+    assert.equal(originalCount(root), 2, 'each upload keeps its own original');
+
+    // 使用新的：旧文档归档（记录还在，只是不再出现在默认列表里）。
+    const replaced = await kb.upload(owner, base.id, {
+      name: 'a.md', bytes: enc('第三版'), operationId: 'op-n4', onConflict: 'replace',
+    });
+    assert.equal(replaced.name, 'a.md');
+    const visible = await kb.listDocuments(owner, base.id);
+    assert.deepEqual(visible.map((doc) => doc.name).sort(), ['a.md', 'a（2）.md']);
+    const everything = await kb.listDocuments(owner, base.id, { includeArchived: true });
+    const archivedFirst = everything.find((doc) => doc.id === first.id);
+    assert.ok(archivedFirst.archivedAt !== undefined, 'the replaced document is archived, not deleted');
+    const downloaded = await kb.downloadOriginal(owner, base.id, first.id);
+    assert.equal(new TextDecoder().decode(downloaded.bytes), '第一版', '原件保留：归档不是删除');
   } finally {
     if (ctx) await ctx.fiber.dispose();
     await cleanup(root);

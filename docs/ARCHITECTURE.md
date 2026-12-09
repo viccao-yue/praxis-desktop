@@ -70,9 +70,10 @@ Loader 合成顺序（低 → 高）：**安装树 bundle 层 → 共享 profile
 | 路径 | 内容 |
 | --- | --- |
 | `<storageRoot>/index/<table>.json` | 小表整表一个对象：`bases` / `rules` / `sessions` / `selections` / `defaults`。 |
-| `<storageRoot>/index/<table>/<key>.json` | 一条一个文件：`documents` / `chunks` / `vectors` / `standalone`。 |
+| `<storageRoot>/index/<table>/<key>.json` | 一条一个文件：`documents` / `folders` / `chunks` / `vectors` / `standalone`。 |
 | `<storageRoot>/objects/<docId>/<revId>/original.<ext>` | 上传原件，只写不改。 |
 | `<storageRoot>/locks/<table>.lock` | 表级跨进程互斥。 |
+| `<storageRoot>/locks/structure-<kbId>.lock` | 库级结构锁：文件夹增删改移与上传的重名判定都在它之内。 |
 
 三条语义是这块目录存在的理由，改任何一个都要先改这里：
 
@@ -83,10 +84,31 @@ Loader 合成顺序（低 → 高）：**安装树 bundle 层 → 共享 profile
 3. **原件自持**：上传的字节留在共享 `objects/`，不再复制进上传者的
    `DSH_HOME/library`。成员 A 上传、成员 B 下载是「全员共库」的最低条件。
 
+### 文件夹是一等对象，路径是投影
+
+`folders` 表存 `{ id, kbId, parentId?, name }`，文档只记 `folderId`。DTO 上的
+`relativePath` 是读取时沿 `parentId` 链算出来的**投影**，不落盘——因此：
+
+- 空文件夹可以存在（它就是一行，没有任何文档引用它也照样在）；
+- 重命名/移动文件夹只写 **1 条记录**，子树里几百篇文档一条不动，天然原子；
+- 旧字段 `relativePath` 保留不删，只作为回滚保险，不再被读取。
+
+同级不允许重名（文档×文档、文档×文件夹、文件夹×文件夹都算）。写操作可以带
+`onConflict: replace | abort | suffix`；不带而撞名则回 `KB_NAME_CONFLICT` 并附冲突
+摘要，页面据此弹「使用新的 / 使用已有的 / 共存」。冲突判定在库级结构锁内完成。
+
+文档有独立的「已归档」态（`archivedAt`）：从列表默认结果与 BM25 建索引里排除，
+chunks 与原件保留，可恢复。删除非空文件夹 = 归档其中全部文档后删除整棵子树。
+
+理由见 [B2-001](adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md)、
+[B2-002](adr/batch2/B2-002：知识库原件自持，脱离成员私有library.md)、
+[B2-004](adr/batch2/B2-004：文件夹是一等对象，路径是投影.md)。
+
 这不是操作系统级隔离的替代品：所有成员 Host 仍跑在同一 OS 账户下（见下文硬约束）。
 
 理由见 [B2-001](adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md)、
-[B2-002](adr/batch2/B2-002：知识库原件自持，脱离成员私有library.md)。
+[B2-002](adr/batch2/B2-002：知识库原件自持，脱离成员私有library.md)、
+[B2-004](adr/batch2/B2-004：文件夹是一等对象，路径是投影.md)。
 
 ## 两个壳的差异
 
