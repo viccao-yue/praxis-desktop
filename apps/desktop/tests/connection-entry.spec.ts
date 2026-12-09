@@ -32,6 +32,22 @@ it('selects loading copy by explicit kind instead of title heuristics', () => {
   expect(connectionLoadingHtml('personal')).toContain('正在启动个人工作区')
 })
 
+it('highlights active and completed loading steps dynamically via classes', () => {
+  const step1 = connectionLoadingHtml('personal', undefined, 'prepare')
+  expect(step1).toContain('<li data-step="prepare" class="is-active"><span class="d"></span>准备运行环境</li>')
+  expect(step1).toContain('<li data-step="plugins"><span class="d"></span>装载内置插件</li>')
+
+  const step2 = connectionLoadingHtml('personal', undefined, 'plugins')
+  expect(step2).toContain('<li data-step="prepare" class="is-done"><span class="d"></span>准备运行环境</li>')
+  expect(step2).toContain('<li data-step="plugins" class="is-active"><span class="d"></span>装载内置插件</li>')
+  expect(step2).toContain('<li data-step="start"><span class="d"></span>启动工作区</li>')
+
+  const step3 = connectionLoadingHtml('personal', undefined, 'start')
+  expect(step3).toContain('<li data-step="prepare" class="is-done"><span class="d"></span>准备运行环境</li>')
+  expect(step3).toContain('<li data-step="plugins" class="is-done"><span class="d"></span>装载内置插件</li>')
+  expect(step3).toContain('<li data-step="start" class="is-active"><span class="d"></span>启动工作区</li>')
+})
+
 it('disables enterprise login when the bundled connection component is unavailable', () => {
   const html = connectionEntryHtml('https://company.example', false, false)
   expect(html).toContain('企业连接不可用')

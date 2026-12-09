@@ -5,7 +5,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-const web=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const web=createRequire(new URL('../../../../package.json',import.meta.url));
 const runtime=createRequire(new URL('../../projects/package.json',import.meta.url));
 const built=await web('esbuild').build({stdin:{contents:"export {confirmCreationDevelopment} from './creation-development.ts';export {WorkbenchCreationService} from './creation-service.ts';export {WorkbenchRequirementsService} from './requirements-service.ts';export {WorkbenchDevelopmentService} from './development-service.ts';export {restoreCreationReview} from '../client/creation-review.ts';",resolveDir:fileURLToPath(new URL('../src/runtime',import.meta.url))},bundle:true,platform:'node',format:'esm',write:false,alias:{'workdsh-contracts':fileURLToPath(new URL('../../../contracts/src/index.ts',import.meta.url))},plugins:[{name:'official',setup(builder){builder.onResolve({filter:/^(?:@deepseek-ai\/dsh-storage-domain|zod)$/},args=>({path:pathToFileURL(runtime.resolve(args.path)).href,external:true}));}}]});
 const {confirmCreationDevelopment,WorkbenchCreationService,WorkbenchRequirementsService,WorkbenchDevelopmentService,restoreCreationReview}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);

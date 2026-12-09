@@ -16,6 +16,8 @@ import { BrandMark, BrandName, DiagnosticsMark, HeroBrandMark } from '../compone
 import { DiagnosticsPanel, type Inventory } from '../components/DiagnosticsPanel.js';
 import { NavigationLocation } from '../components/NavigationLocation.js';
 import { AgentBrowserPage, agentBrowserKind, readAgentBrowserFrame } from '../components/AgentBrowserPage.js';
+import { installIdentityCard, installOrgAdmin } from './org-admin.js';
+import { installSingleWorkspace } from './single-workspace.js';
 
 declare module '@deepseek-ai/cordis' {
   interface Context { market: MarketHost; }
@@ -191,4 +193,10 @@ export function apply(ctx: Context): void {
   if (diagnostics) ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist', id: 'workdsh-probe', label: '开物Praxis 接入验证', order: 90,
   }, DiagnosticsMark));
+  // The organization console as a native sidebar destination (administrators only).
+  installOrgAdmin(ctx);
+  // The member card in the sidebar footer, above 设置.
+  installIdentityCard(ctx);
+  // Web only: one workspace per member, so the workspace grouping is not shown.
+  installSingleWorkspace();
 }

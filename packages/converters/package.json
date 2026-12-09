@@ -1,0 +1,32 @@
+{
+  "name": "workdsh-converters",
+  "version": "0.1.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "description": "Shared document-to-markdown converters (markdown/text/html/docx/pptx/pdf/csv/xlsx) consumed by the library and knowledge plugins. No business logic, no host services.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm run build && node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "jszip": "3.10.1",
+    "pdfjs-dist": "5.4.624"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.0",
+    "workdsh-contracts": "workspace:*",
+    "workdsh-tabular": "workspace:*"
+  }
+}

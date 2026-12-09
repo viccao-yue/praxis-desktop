@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFile} from 'node:fs/promises';import {createRequire} from 'node:module';import {runInNewContext} from 'node:vm';
 const require=createRequire(new URL('../package.json',import.meta.url));
 const platformRequire=createRequire(require.resolve('workdsh-plugin-workbenches/package.json'));
-const webRequire=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const webRequire=createRequire(new URL('../../../../package.json',import.meta.url));
 const dshRequire=createRequire(webRequire.resolve('@deepseek-ai/dsh/package.json'));
 const webAppRequire=createRequire(dshRequire.resolve('@deepseek-ai/dsh-web-app/package.json'));
 const modules=JSON.parse(await readFile(webAppRequire.resolve('@deepseek-ai/dsh-client-modules/package.json'),'utf8'));

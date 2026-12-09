@@ -5,7 +5,7 @@ import { RELEASE_PACKAGES, PACKAGE_DIRECTORIES } from '../apps/desktop/scripts/w
 const root=resolve(import.meta.dirname,'..');
 const fail=message=>{throw new Error('delivery-paths: '+message)};
 for(const name of RELEASE_PACKAGES){
- const directory=resolve(root,'apps/web',PACKAGE_DIRECTORIES[name]);
+ const directory=resolve(root,'packages',PACKAGE_DIRECTORIES[name]);
  if(!existsSync(resolve(directory,'package.json')))fail('missing package directory '+name);
  const pkg=JSON.parse(readFileSync(resolve(directory,'package.json'),'utf8'));
  for(const [peer] of Object.entries(pkg.peerDependencies??{})){
@@ -20,5 +20,6 @@ for(const file of files){
 }
 const ci=readFileSync(resolve(root,'.github/workflows/ci.yml'),'utf8');
 if(!ci.includes("^(apps/web/|packages/|profiles/)"))fail('shared package changes must trigger Web CI');
-if(!ci.includes('../../packages/plugins/enterprise-collaboration/tests/'))fail('Web CI must use repository package test paths');
+if(!ci.includes('--filter "./packages/**"'))fail('Web CI must run the shared package tests from the repository root');
+if(/working-directory: apps\/web/.test(ci))fail('Web CI must not run inside the retired apps/web workspace');
 console.log('Verified delivery directories, owned dependency closure and shared CI coverage');

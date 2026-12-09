@@ -91,13 +91,13 @@ export function releaseMac(options: MacReleaseOptions = defaultReleaseOptions())
 
   // The workspace check includes the package build and repository-layout gate. Signing
   // material is withheld from every build, test, Loader smoke, and layout subprocess.
-  options.run('yarn', ['run', 'check'], resolve(options.desktopRoot, '..', '..'), buildEnvironment)
+  options.run('pnpm', ['run', 'check'], resolve(options.desktopRoot, '..', '..'), buildEnvironment)
   const targetArch = options.env.WORKDSH_MAC_ARCH ?? options.arch
   if (targetArch !== 'x64' && targetArch !== 'arm64') {
     throw new Error(`unsupported macOS target architecture: ${targetArch}`)
   }
   options.resetOutput()
-  options.run('yarn', [
+  options.run('pnpm', [
     'exec', 'electron-builder', '--mac', 'dmg', `--${targetArch}`,
     '--config.forceCodeSigning=true', '--config.mac.notarize=true',
     '--config.npmRebuild=false',

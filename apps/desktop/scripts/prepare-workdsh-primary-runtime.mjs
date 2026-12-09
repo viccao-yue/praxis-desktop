@@ -26,7 +26,23 @@ if (!existsSync(profileMarker) || JSON.parse(readFileSync(profileMarker, 'utf8')
 await ensureNativeWorkbenchFrame(profile)
 await verifyNativeWorkbenchFrame(profile)
 const released = await prepareOfficialRelease(desktopRoot, target)
-copyOfficialRuntime(join(released, 'runtime', 'primary-runtime'), join(output, 'primary-runtime'))
+const primaryTarget = join(output, 'primary-runtime')
+const primarySource = join(released, 'runtime', 'primary-runtime')
+function isPrimaryRuntimeCurrent() {
+  if (process.env.WORKDSH_PREPARE_FULL === '1') return false
+  try {
+    if (readFileSync(join(primaryTarget, 'runtime.json'), 'utf8') !== readFileSync(join(primarySource, 'runtime.json'), 'utf8')) return false
+    verifyOfficialRuntimeProvenance(primaryTarget, target)
+    return [
+      join(primaryTarget, 'dependencies', 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3'),
+      join(primaryTarget, 'dependencies', 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node'),
+      join(primaryTarget, 'dependencies', 'pnpm', 'bin', 'pnpm.cjs'),
+    ].every(existsSync)
+  } catch {
+    return false
+  }
+}
+if (!isPrimaryRuntimeCurrent()) copyOfficialRuntime(primarySource, primaryTarget)
 const releasedOfficeSkills = join(released, 'runtime', 'office-skills')
 if (existsSync(releasedOfficeSkills)) copyOfficialRuntime(releasedOfficeSkills, join(output, 'office-skills'))
 const manifestPath = join(output, 'primary-runtime', 'runtime.json')

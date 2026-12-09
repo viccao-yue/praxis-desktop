@@ -8,7 +8,7 @@ import { registerLibraryTools } from './tools/library-tools.js';
 import { registerLibraryContextInjection } from './runtime/context-injection.js';
 
 export * from './services/library-manager.js';
-export * from './services/converters.js';
+export * from 'workdsh-converters';
 export * from './storage/domain.js';
 export * from './runtime/context-injection.js';
 export * from './remote/connection-api.js';

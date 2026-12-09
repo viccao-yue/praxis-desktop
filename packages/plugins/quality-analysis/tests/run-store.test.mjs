@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-const webRequire = createRequire(new URL('../../../../apps/web/package.json', import.meta.url));
+const webRequire = createRequire(new URL('../../../../package.json', import.meta.url));
 const runtimeRequire = createRequire(new URL('../../projects/package.json', import.meta.url));
 const qualityRequire = createRequire(new URL('../package.json', import.meta.url));
 const { build } = webRequire('esbuild');

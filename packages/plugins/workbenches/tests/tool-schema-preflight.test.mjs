@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import{createRequire}from'node:module';import{fileURLToPath}from'node:url';
-const require=createRequire(new URL('../package.json',import.meta.url));const web=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const require=createRequire(new URL('../package.json',import.meta.url));const web=createRequire(new URL('../../../../package.json',import.meta.url));
 const built=await web('esbuild').build({entryPoints:[fileURLToPath(new URL('../src/runtime/tool-schema-preflight.ts',import.meta.url))],bundle:true,platform:'node',format:'cjs',write:false,external:['typescript','@deepseek-ai/dsh-tools']});
 const module={exports:{}};new Function('require','module','exports',built.outputFiles[0].text)(require,module,module.exports);const{checkWorkbenchToolSchemas:check}=module.exports;
 const source=(parameters)=>`import {defineTool as tool} from '@deepseek-ai/dsh-tools'; function mount(){tool({parameters:${parameters},execute(){throw Error('must never run')}})}`;

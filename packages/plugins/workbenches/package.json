@@ -41,7 +41,8 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsc -p tsconfig.client.build.json && node ../../../apps/web/scripts/build-workbenches.mjs",
+    "test": "pnpm run build && node --test tests/*.test.mjs",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.client.build.json && node ../../../packages/tooling/scripts/build-workbenches.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json"
   },
   "dependencies": {

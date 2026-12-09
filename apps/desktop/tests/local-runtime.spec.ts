@@ -24,7 +24,8 @@ function fixture() {
   return { root, source, home, base }
 }
 function plantMnemonDefaults(source: string): void {
-  writeFileSync(join(source, 'praxis-default-mnemon.patch.yml'), readFileSync(new URL('../scripts/praxis-default-mnemon.patch.yml', import.meta.url)))
+  // Same shared default the packaged profile ships: both shells read one file.
+  writeFileSync(join(source, 'praxis-default-mnemon.patch.yml'), readFileSync(new URL('../../../profiles/shared/praxis-defaults/praxis-default-mnemon.patch.yml', import.meta.url)))
 }
 it('uses official installation anchoring without a shared writable module symlink, and preserves user changes', () => {
   const { source, home, base } = fixture()
@@ -46,40 +47,53 @@ it('uses official installation anchoring without a shared writable module symlin
   markProfileUpdated(source, first.profile)
   expect(materializeRuntimeProfile(source, home).changed).toBe(false)
 })
-it('carries bundled optional enterprise-connection into new Homes and schedules install', () => {
-  const { source, home, base } = fixture()
-  writeFileSync(join(source, 'package.json'), JSON.stringify({
-    ...base,
-    optionalDependencies: { 'workdsh-enterprise-connection': 'file:../../package-cache/workdsh-enterprise-connection-0.1.0-alpha.2.tgz' },
-  }))
-  const first = materializeRuntimeProfile(source, home)
-  expect(first.changed).toBe(true)
-  expect(JSON.parse(readFileSync(join(first.profile, 'package.json'), 'utf8')).dependencies).toEqual({
-    'workdsh-enterprise-connection': 'file:../../package-cache/workdsh-enterprise-connection-0.1.0-alpha.2.tgz',
-  })
-  expect(JSON.parse(readFileSync(join(first.profile, 'package.json'), 'utf8')).dsh.profile.bundles).toContain('workdsh-enterprise-connection')
-  expect(JSON.parse(readFileSync(join(first.profile, 'package.json'), 'utf8')).dsh.profile.bundles).not.toContain('workdsh-provider-identity-enterprise')
-})
-
-it('refreshes same-named package-cache archives and schedules reinstall when bytes change', () => {
+it('resolves bundled optional enterprise-connection from installation anchor without per-Home install', () => {
   const { root, source, home, base } = fixture()
   const filename = 'workdsh-enterprise-connection-0.1.0-alpha.2.tgz'
   const releaseCache = join(root, 'bundle', 'package-cache')
   mkdirSync(releaseCache, { recursive: true })
-  writeFileSync(join(releaseCache, filename), 'old-enterprise-bytes')
+  writeFileSync(join(releaseCache, filename), 'enterprise-bytes')
   writeFileSync(join(source, 'package.json'), JSON.stringify({
     ...base,
     optionalDependencies: { 'workdsh-enterprise-connection': `file:../../package-cache/${filename}` },
   }))
   const first = materializeRuntimeProfile(source, home)
-  expect(first.changed).toBe(true)
-  markProfileUpdated(source, first.profile)
-  expect(readFileSync(join(home, 'package-cache', filename), 'utf8')).toBe('old-enterprise-bytes')
+  expect(first.changed).toBe(false)
+  expect(existsSync(join(first.profile, 'node_modules'))).toBe(false)
+  expect(existsSync(join(home, 'package-cache'))).toBe(false)
+  expect(JSON.parse(readFileSync(join(first.profile, 'package.json'), 'utf8')).dependencies).toEqual({})
+  expect(JSON.parse(readFileSync(join(first.profile, 'package.json'), 'utf8')).dsh.profile.bundles).toContain('workdsh-enterprise-connection')
+  expect(JSON.parse(readFileSync(join(first.profile, 'package.json'), 'utf8')).dsh.profile.bundles).not.toContain('workdsh-provider-identity-enterprise')
+})
 
-  writeFileSync(join(releaseCache, filename), 'new-enterprise-bytes-with-0.2.2-peers')
+it('migrates legacy Homes carrying workdsh-enterprise-connection without scheduling pnpm install', () => {
+  const { source, home, base } = fixture()
+  const spec = 'file:../../package-cache/workdsh-enterprise-connection-0.1.0-alpha.2.tgz'
+  const legacyBase = {
+    name: 'workdsh-member-profile',
+    private: true,
+    type: 'module',
+    packageManager: base.packageManager,
+    dependencies: { 'workdsh-enterprise-connection': spec },
+    dsh: { profile: { bundles: [...base.dsh.profile.bundles, 'workdsh-enterprise-connection'] } },
+  }
+  const profileDir = join(home, 'profiles', 'kaiwu')
+  mkdirSync(join(profileDir, 'node_modules', 'workdsh-enterprise-connection'), { recursive: true })
+  writeFileSync(join(profileDir, 'node_modules', 'workdsh-enterprise-connection', 'package.json'), JSON.stringify({ name: 'workdsh-enterprise-connection' }))
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify(legacyBase))
+  writeFileSync(join(profileDir, 'cordis.patch.yml'), '[]\n')
+  writeFileSync(join(profileDir, '.workdsh-desktop-base.json'), JSON.stringify({ digest: 'legacy-digest', base: legacyBase }))
+  writeFileSync(join(source, 'package.json'), JSON.stringify({
+    ...base,
+    optionalDependencies: { 'workdsh-enterprise-connection': spec },
+  }))
+
   const upgraded = materializeRuntimeProfile(source, home)
-  expect(upgraded.changed).toBe(true)
-  expect(readFileSync(join(home, 'package-cache', filename), 'utf8')).toBe('new-enterprise-bytes-with-0.2.2-peers')
+  expect(upgraded.changed).toBe(false)
+  expect(existsSync(join(profileDir, 'node_modules', 'workdsh-enterprise-connection'))).toBe(false)
+  const next = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'))
+  expect(next.dependencies).toEqual({})
+  expect(next.dsh.profile.bundles).toContain('workdsh-enterprise-connection')
 })
 
 it('on overlay upgrade replaces dsh-living-memory with dsh-mnemon in personal and enterprise Homes', () => {
@@ -174,7 +188,9 @@ it('seeds editable context defaults in both spaces without overwriting existing 
   base.dsh.profile.bundles.push('dsh-context')
   writeFileSync(join(source, 'package.json'), JSON.stringify(base))
   const defaultsFile = 'praxis-default-context.patch.yml'
-  writeFileSync(join(source, defaultsFile), readFileSync(new URL(`../scripts/${defaultsFile}`, import.meta.url)))
+  // The product defaults live in the shared composition, not in this package's
+  // scripts directory: both shells read the same files.
+  writeFileSync(join(source, defaultsFile), readFileSync(new URL(`../../../profiles/shared/praxis-defaults/${defaultsFile}`, import.meta.url)))
   for (const [index, space] of homes.entries()) {
     const upgraded = materializeRuntimeProfile(source, space)
     const fresh = materializeRuntimeProfile(source, `${space}-new`)
@@ -321,6 +337,27 @@ it('keeps user install policies while updating the product-owned official versio
   expect(readFileSync(policy, 'utf8')).toContain('strictPeerDependencies: true')
   markProfileUpdated(source, profile)
   expect(materializeRuntimeProfile(source, home).changed).toBe(false)
+})
+it('keeps a user overrides table when the installation owns none instead of refusing the Home', () => {
+  const { source, home } = fixture()
+  // A release packed without its official-version pins writes a bare `overrides:`
+  // key, which YAML reads as null. That is a thinner policy, not a broken Home.
+  writeFileSync(join(source, 'pnpm-workspace.yaml'), 'autoInstallPeers: true\noverrides:\n')
+  const { profile } = materializeRuntimeProfile(source, home)
+  const policy = join(profile, 'pnpm-workspace.yaml')
+  mkdirSync(join(profile, 'node_modules'))
+  const userPolicy = 'overrides:\n  "@deepseek-ai/dsh": "0.2.2-rc.5"\n  "user-lib": "1.0.0"\n'
+  writeFileSync(policy, userPolicy)
+  expect(() => materializeRuntimeProfile(source, home)).not.toThrow()
+  expect(readFileSync(policy, 'utf8')).toBe(userPolicy)
+})
+it('refuses a Home whose own overrides block is not a table', () => {
+  const { source, home } = fixture()
+  writeFileSync(join(source, 'pnpm-workspace.yaml'), 'autoInstallPeers: true\noverrides:\n  "@deepseek-ai/dsh": "0.2.0-rc.2"\n')
+  const { profile } = materializeRuntimeProfile(source, home)
+  mkdirSync(join(profile, 'node_modules'))
+  writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'overrides: not-a-table\n')
+  expect(() => materializeRuntimeProfile(source, home)).toThrow(/包版本约束无效/)
 })
 it('retries a failed version-policy installation after restart until official installation succeeds', () => {
   const { source, home } = fixture()

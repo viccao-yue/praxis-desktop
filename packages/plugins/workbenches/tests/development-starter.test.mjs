@@ -1,11 +1,11 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {createRequire} from 'node:module';import {fileURLToPath} from 'node:url';import {mkdtemp,mkdir,cp,writeFile,symlink,readFile,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join,dirname} from 'node:path';import {spawnSync} from 'node:child_process';import{gunzipSync}from'node:zlib';
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));const built=await require('esbuild').build({entryPoints:[fileURLToPath(new URL('../src/runtime/development-starter.ts',import.meta.url))],bundle:true,platform:'node',format:'esm',write:false});const {createWorkbenchStarter}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
+const require=createRequire(new URL('../../../../package.json',import.meta.url));const built=await require('esbuild').build({entryPoints:[fileURLToPath(new URL('../src/runtime/development-starter.ts',import.meta.url))],bundle:true,platform:'node',format:'esm',write:false});const {createWorkbenchStarter}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 test('generated starter builds actual Host and Client artifacts with stable package identity',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'workdsh-starter-'));
  try{
  const descriptor={id:'probe.starter',title:'骨架验证',description:'',protocolVersion:'1.0',layout:'full-page',hostCompatibility:{sdk:'^1.0.0',harness:'0.2.1-rc.1'},capabilities:[]};
  const starter=createWorkbenchStarter('workdsh-probe-starter',descriptor);assert.match(starter.files['.npmrc'],/auto-install-peers=false/);assert.match(starter.files['.npmrc'],/store-dir=\.workdsh-pnpm-store/);assert.match(starter.manifest.peerDependencies['workdsh-plugin-workbenches'],/^\^3\.0\.0-alpha\./);await writeFile(join(dir,'package.json'),JSON.stringify(starter.manifest));for(const [name,content] of Object.entries(starter.files))await writeFile(join(dir,name),content);
- await symlink(fileURLToPath(new URL('../../../../apps/web/node_modules',import.meta.url)),join(dir,'node_modules'),'dir');
+ await symlink(fileURLToPath(new URL('../../../../node_modules',import.meta.url)),join(dir,'node_modules'),'dir');
  const result=spawnSync(process.execPath,['build.mjs'],{cwd:dir,encoding:'utf8'});assert.equal(result.status,0,result.stderr);
  // Public SDK imports must stay external, even with no locally resolvable SDK.
  await writeFile(join(dir,'client.jsx'),"import {WorkbenchButton} from 'workdsh-plugin-workbenches/client';\n"+starter.files['client.jsx'].replace('插件骨架已加载。','插件骨架已加载。').replace('<main>','<main><WorkbenchButton>保存</WorkbenchButton>'));
@@ -41,7 +41,7 @@ test('the same Desktop starter builds, checks and delivers with an installation 
   for(const name of ['@deepseek-ai/cordis','semver']){
    const target=dirname(sdkRequire.resolve(name+'/package.json')),link=join(installation,'node_modules',name);await mkdir(dirname(link),{recursive:true});await symlink(target,link,process.platform==='win32'?'junction':'dir');
   }
-  const primary=join(root,'primary'),pnpm=fileURLToPath(new URL('../../../../apps/web/node_modules/pnpm',import.meta.url));
+  const primary=join(root,'primary'),pnpm=fileURLToPath(new URL('../../../../node_modules/pnpm',import.meta.url));
   await mkdir(join(primary,'dependencies'),{recursive:true});await symlink(pnpm,join(primary,'dependencies/pnpm'),process.platform==='win32'?'junction':'dir');
   await writeFile(join(primary,'runtime.json'),JSON.stringify({pnpm:JSON.parse(await readFile(join(pnpm,'package.json'),'utf8')).version}));
   const descriptor={id:'probe.desktop-starter',title:'Desktop骨架验证',protocolVersion:'1.0',layout:'full-page',hostCompatibility:{sdk:'^1.0.0',harness:'0.2.1-rc.1'},capabilities:[]};

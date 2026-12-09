@@ -22,13 +22,14 @@ vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
   class Window extends EventEmitter {
-    destroyed = false; url = ''
+    destroyed = false; url = ''; sent: Array<{ channel: string, payload: unknown }> = []; loads: string[] = []
     webContents = Object.assign(new EventEmitter(), {
       getURL: () => this.url, setWindowOpenHandler: vi.fn(),
+      send: (channel: string, payload: unknown) => { this.sent.push({ channel, payload }) },
       session: { closeAllConnections: vi.fn(async () => {}), clearStorageData: vi.fn(async () => {}), clearCache: vi.fn(async () => {}) },
     })
     constructor(readonly options: any) { super(); state.windows.push(this) }
-    async loadURL(url: string) { this.url = url; if (url.startsWith('http://127.0.0.1:19999')) await state.loadGate }
+    async loadURL(url: string) { this.url = url; this.loads.push(url); if (url.startsWith('http://127.0.0.1:19999')) await state.loadGate }
     show() {} setTitle() {} isDestroyed() { return this.destroyed }
     destroy() { this.destroyed = true; this.emit('closed') }
   }
@@ -118,11 +119,18 @@ it('enforces the packaged backend, uses bundled enterprise identity, and clears 
     let finishLoad!: () => void
     state.loadGate = new Promise<void>(resolve => { finishLoad = resolve })
     const loadingPage = state.windows[1]
+    const loadingLoadsBeforeReady = loadingPage.loads.length
+    expect(loadingPage.sent).toEqual([{ channel: 'kaiwu:loading-step', payload: { kind: 'enterprise', step: 'plugins' } }])
     children[0].stdout.emit('data', Buffer.from('dsh web: http://127.0.0.1:19999/?token=local-token'))
     const workspace = state.windows[2]
     expect(workspace.url).toContain('127.0.0.1:19999')
     expect(loadingPage.destroyed).toBe(false)
     expect(decodeURIComponent(loadingPage.url)).toContain('正在')
+    expect(loadingPage.loads.length).toBe(loadingLoadsBeforeReady)
+    expect(loadingPage.sent).toEqual([
+      { channel: 'kaiwu:loading-step', payload: { kind: 'enterprise', step: 'plugins' } },
+      { channel: 'kaiwu:loading-step', payload: { kind: 'enterprise', step: 'start' } },
+    ])
     finishLoad()
     await vi.waitFor(() => expect(loadingPage.destroyed).toBe(true))
     state.loadGate = undefined

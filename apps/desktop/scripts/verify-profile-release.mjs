@@ -74,8 +74,12 @@ export function verifyDefaultProfile(manifest) {
   if (optional.includes('workdsh-enterprise-connection')) expectedClosure.push('workdsh-enterprise-connection')
   expectedClosure.sort()
   for (const [kind, actual, expected] of [
-    ['selected features', selected, PRODUCT_PACKAGES],
-    ['direct features', direct, PRODUCT_PACKAGES],
+    // `selected` / `direct` are alphabetical (that is how the installed tree reads
+    // back), so the reviewed inventory is sorted too. Comparing an alphabetical
+    // list against a hand-ordered one only happened to pass while the six original
+    // features were already alphabetical.
+    ['selected features', selected, [...PRODUCT_PACKAGES].sort()],
+    ['direct features', direct, [...PRODUCT_PACKAGES].sort()],
     ['owned dependency closure', installed, expectedClosure],
   ]) {
     if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -97,15 +101,36 @@ export function verifyDefaultComposition(config) {
   }
 }
 
-export function verifyProfileRelease(manifest, expectedDshVersion, expectedPackages) {
-  if (manifest?.harness !== expectedDshVersion) {
-    throw new Error(`kaiwu release targets DSH ${manifest?.harness ?? 'unknown'}, but Desktop pins ${expectedDshVersion}`)
+/**
+ * The installation owns one pinned official version. A release that carries no
+ * override table silently loses that guarantee, so an empty table fails closed
+ * instead of making the single-version gate below check nothing.
+ */
+export function verifyRuntimeOverrides(overrides, expectedDshVersion, installedOfficialNames) {
+  if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides) || Object.keys(overrides).length === 0) {
+    throw new Error('kaiwu release carries no product-owned runtime overrides')
   }
-  for (const [name, version] of Object.entries(manifest.runtimeOverrides ?? {})) {
+  if (overrides['@deepseek-ai/dsh'] !== expectedDshVersion) {
+    throw new Error(`kaiwu release does not pin @deepseek-ai/dsh to ${expectedDshVersion}`)
+  }
+  for (const [name, version] of Object.entries(overrides)) {
     if ((name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-')) && version !== expectedDshVersion) {
       throw new Error(`kaiwu release overrides ${name} to ${version}; expected ${expectedDshVersion}`)
     }
   }
+  // A newly published official package must be pinned too, or the member graph can
+  // resolve a second DSH version the moment a plugin asks for it.
+  for (const name of installedOfficialNames ?? []) {
+    if (name !== '@deepseek-ai/dsh' && !name.startsWith('@deepseek-ai/dsh-')) continue
+    if (overrides[name] === undefined) throw new Error(`kaiwu release does not pin installed official package ${name}`)
+  }
+}
+
+export function verifyProfileRelease(manifest, expectedDshVersion, expectedPackages) {
+  if (manifest?.harness !== expectedDshVersion) {
+    throw new Error(`kaiwu release targets DSH ${manifest?.harness ?? 'unknown'}, but Desktop pins ${expectedDshVersion}`)
+  }
+  verifyRuntimeOverrides(manifest.runtimeOverrides, expectedDshVersion)
   if (expectedPackages) {
     const actual = (manifest.packages ?? []).map(item => item.name).sort()
     const expected = [...expectedPackages].sort()

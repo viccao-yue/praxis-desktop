@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-const web=createRequire(new URL('../../../../apps/web/package.json',import.meta.url)),runtime=createRequire(new URL('../../projects/package.json',import.meta.url)),{build}=web('esbuild');
+const web=createRequire(new URL('../../../../package.json',import.meta.url)),runtime=createRequire(new URL('../../projects/package.json',import.meta.url)),{build}=web('esbuild');
 const built=await build({stdin:{contents:"export * from './domain/analysis-focus';export * from './domain/statistics';export * from './client/record-client';",resolveDir:fileURLToPath(new URL('../src/',import.meta.url))},bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'published-zod',setup(b){b.onResolve({filter:/^zod$/},()=>({path:pathToFileURL(runtime.resolve('zod')).href,external:true}));}}]});
 const {resolveQualityFocus:resolve,qualityFocusSelectionSchema:schema,calculateQualityStatistics:calculate,parseQualityFocusedInspectionPage:parse,createQualityRecordClient}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 const row=(inspectionId,inspectionDate,lineId='一号线',inspectionType='initial')=>({inspectionId,inspectionDate,lineId,inspectionType,quantityUnit:'piece',inspectedQuantity:100,nonconformingQuantity:5});

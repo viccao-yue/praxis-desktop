@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {readFile} from 'node:fs/promises';
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url));
 const declaredDescriptor=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).workdsh.workbench;
 // Execute the registered QualityPage itself. Only SDK boundary owners and child
 // surfaces are replaced; the real native draft preflight stays in this bundle.

@@ -439,6 +439,7 @@ a.submit {
   padding: 8px 0;
   font-size: 13px;
   color: #A6AEBE;
+  transition: color .24s var(--ease);
 }
 .steps li .d {
   width: 7px;
@@ -446,11 +447,18 @@ a.submit {
   border-radius: 50%;
   background: #DCE3F2;
   flex: none;
+  transition: background-color .24s var(--ease), box-shadow .24s var(--ease), transform .24s var(--ease);
 }
-.steps li:nth-child(1) { color: var(--ink) }
-.steps li:nth-child(1) .d {
+.steps li.is-active { color: var(--ink); font-weight: 500 }
+.steps li.is-active .d {
   background: var(--brand);
   box-shadow: 0 0 0 4px rgba(45, 92, 246, .14);
+  transform: scale(1.1);
+}
+.steps li.is-done { color: var(--ink-2) }
+.steps li.is-done .d {
+  background: #16A34A;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, .12);
 }
 
 @media (prefers-reduced-motion: reduce) {

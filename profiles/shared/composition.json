@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "dshVersion": "0.2.2-rc.5",
+  "note": [
+    "The one bundle composition both shells ship: official bundles, then the kaiwu product",
+    "features, then the community catalog, then the non-kaiwu personal extras.",
+    "Desktop materializes it as its immutable installation; Web points one installation",
+    "anchor at the same set and gives every member a writable profile with no dependencies",
+    "of its own. Order is the patch-chain order, so it is part of the contract.",
+    "`desktopOnlyBundles` are carried by Desktop and deliberately absent from Web:",
+    "workdsh-enterprise-connection is the Desktop personal-mode entry to enterprise login,",
+    "and Web has its own front-door identity instead.",
+    "`catalogInstallSpecs` names the packages that do not install from the npm name and",
+    "version above — a GitHub pin whose npm namesake is a different plugin. It is not a",
+    "place to switch registries: the entry must keep the same package, only its source."
+  ],
+  "officialBundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"],
+  "productBundles": [
+    "workdsh-plugin-connectors",
+    "workdsh-plugin-experts",
+    "workdsh-plugin-library",
+    "workdsh-plugin-knowledge",
+    "workdsh-plugin-official-writing",
+    "workdsh-plugin-projects",
+    "workdsh-plugin-skills",
+    "workdsh-plugin-workbenches"
+  ],
+  "catalogPackages": {
+    "@cocofhu/skillhub": "0.2.16",
+    "dshmarket": "1.66.8",
+    "dsh-ui-appearance": "0.1.23",
+    "dsh-better-sidebar": "0.28.0",
+    "@xmanrui/dsh-im": "5.4.0",
+    "dsh-mnemon": "0.5.47",
+    "dsh-vision-plugin": "1.4.0",
+    "dsh-mineru": "0.1.15",
+    "dsh-drawai": "0.3.4",
+    "dsh-remotion": "0.7.0",
+    "dsh-comfyui": "0.5.5",
+    "dsh-playwright-browser": "0.1.3",
+    "@bittersmilezzz/dsh-asr-voice": "0.4.7",
+    "dsh-free-search": "0.9.31",
+    "dsh-context": "0.85.1",
+    "dsh-connect-workbuddy": "5.36.1",
+    "dsh-session-cleaner": "0.7.9"
+  },
+  "catalogInstallSpecs": {
+    "dsh-session-cleaner": "github:jackxiao17/dsh-session-cleaner#v0.7.9"
+  },
+  "extraBundles": ["@deepseek-ai/dsh-experimental-auto-review"],
+  "desktopOnlyBundles": ["workdsh-enterprise-connection"]
+}
