@@ -394,6 +394,8 @@ function saveBackend(preference: BackendPreference): void {
 }
 
 function showConnectionEntry(): void {
+  // Entry is the mode chooser; drop any half-finished login so「导入企业连接文件」is not silently ignored.
+  pendingConnection = undefined
   openWindow('data:text/html;charset=utf-8,' + encodeURIComponent(connectionEntryHtml(enterprisePortal, managedBackend !== undefined, enterprisePluginAvailable())), { mode: 'personal' }, true)
   connectEntryNavigation(window!)
 }
@@ -421,7 +423,10 @@ function connectEntryNavigation(entry: BrowserWindow): void {
           if (shouldRememberManualBackend(connection.portalOrigin, backendPreference, managedBackend)) saveBackend({ backend: connection.portalOrigin })
           showEnterpriseLogin(connection.portalOrigin)
         } else if (command.hostname === 'enterprise-import') {
-          if (enterprise || pendingConnection || !enterprisePluginAvailable()) return
+          if (enterprise) throw new Error('请先退出当前企业账号再导入连接文件')
+          if (!enterprisePluginAvailable()) throw new Error('本安装包缺少可用的企业连接组件，请联系管理员更换完整安装包')
+          // Returning to entry clears this; clear again so a stale login draft cannot block import.
+          pendingConnection = undefined
           const selected = await dialog.showOpenDialog(entry, {
             title: '导入企业连接文件',
             properties: ['openFile'],
