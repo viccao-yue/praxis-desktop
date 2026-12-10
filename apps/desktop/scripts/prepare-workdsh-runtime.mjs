@@ -260,7 +260,7 @@ function timed(label, step) {
   console.log(`[prepare] ${label}: ${((Date.now() - started) / 1000).toFixed(1)}s`)
   return result
 }
-const pnpmInProfile = (...args) => run(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['--yes', `pnpm@${OFFICIAL_PNPM_VERSION}`, '--dir', profile, ...args], { shell: process.platform === 'win32' })
+const pnpmInProfile = (...args) => run(process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm', ['--dir', profile, ...args], { shell: process.platform === 'win32' })
 /**
  * Everything in the marker except our own archives' bytes. When only those changed
  * (the everyday "edited a kaiwu plugin" case), the official runtime, catalog and

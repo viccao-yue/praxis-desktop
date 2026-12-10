@@ -466,9 +466,14 @@ export const sourceCardCss = `
 .wd-kb-src-more>summary:hover{color:var(--dsw-alias-label-primary)}
 .wd-kb-src-warn{margin:0;padding:7px 12px;border-bottom:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-status-danger-label,#b3261e)}
 .wd-kb-src-warn:last-of-type{border-bottom:0}
-.wd-kb-src-actions{display:flex;gap:8px;padding:7px 12px;border-top:1px solid var(--dsw-alias-border-l2)}
-.wd-kb-src-actions button{border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;padding:2px 8px;border-radius:6px;cursor:pointer}
-.wd-kb-src-actions button:hover{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-label-tertiary)}
+`;
+
+const turnActionCss = `
+.wd-kb-turn-action{display:inline-flex;align-items:center;justify-content:center;width:calc(28px + var(--dsh-content-font-delta, 0px));height:calc(28px + var(--dsh-content-font-delta, 0px));padding:6px;border:none;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
+.wd-kb-turn-action svg{width:calc(17px + var(--dsh-content-font-delta, 0px));height:calc(17px + var(--dsh-content-font-delta, 0px))}
+@media(hover:hover){.wd-kb-turn-action:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-secondary)}}
+.wd-kb-turn-action[data-state="copied"]{color:var(--dsw-alias-label-primary)}
+.wd-kb-turn-action[data-state="failed"]{color:var(--dsw-alias-status-danger-label,#b3261e)}
 `;
 
 /** 单条来源：标题一行 + 三行片段，点击（Enter/Space）展开全文；右侧「原件」直取原文件。 */
@@ -516,20 +521,75 @@ function SourceItem({ source, host }: { source: KnowledgeSourceItem; host: Knowl
   );
 }
 
+/** 根据持久化 `messageId` 反查所在轮次号（供 `conversation.chat.assistant-actions` 使用）。 */
+export function turnForMessageId(snapshot: ChatSnapshot, messageId: string): number | undefined {
+  const matches = (node: unknown): number | undefined => {
+    if (node === null || typeof node !== 'object') return undefined;
+    const item = node as { readonly kind?: string; readonly location?: { readonly turn?: number }; readonly data?: unknown };
+    if (item.kind === 'turn-tail') {
+      const closing = (item.data as { readonly closing?: { readonly finalNode?: { readonly messageId?: string } } | null } | undefined)?.closing;
+      if (closing?.finalNode?.messageId === messageId && typeof item.location?.turn === 'number') return item.location.turn;
+    } else if (item.kind === 'assistant') {
+      const data = item.data as { readonly messageId?: string; readonly finalNode?: { readonly messageId?: string } } | undefined;
+      if ((data?.messageId === messageId || data?.finalNode?.messageId === messageId) && typeof item.location?.turn === 'number') {
+        return item.location.turn;
+      }
+    }
+    return undefined;
+  };
+  const nodesObj = snapshot.nodes as unknown as { values?: () => Iterable<unknown> };
+  if (typeof nodesObj?.values === 'function') {
+    for (const node of nodesObj.values()) {
+      const found = matches(node);
+      if (found !== undefined) return found;
+    }
+  }
+  const turnOrder = (snapshot as unknown as { readonly timeline?: { readonly turnOrder?: readonly number[] } }).timeline?.turnOrder;
+  if (Array.isArray(turnOrder)) {
+    for (const turn of turnOrder) {
+      for (const key of snapshot.locations.getTurn(turn)) {
+        const node = snapshot.nodes.get(key);
+        if (matches(node) !== undefined) return turn;
+      }
+    }
+  }
+  return undefined;
+}
+
+const sameNullableView = (left: TurnSourceView | null, right: TurnSourceView | null): boolean =>
+  left === right || (left !== null && right !== null && sameView(left, right));
+
 /**
- * 复制 / 导出两个出口。
- *
- * 只在来源框里出现（那一轮有来源才有按钮，天然不打扰没有引用的回答）。两个按钮
- * 走同一个 `composeAnswerWithSources`：来源一律由本轮 meta 现算，不触发模型调用。
+ * 原生底部操作行里的知识库图标（官方 `conversation.chat.assistant-actions`）：
+ * 「复制正文 + 来源」与「导出 Markdown」，与原生图标同排渲染，仅在有来源或
+ * 孤儿编号提示的轮次出现；普通聊天轮次返回 null。
  */
-function ExportActions({ view }: { view: TurnSourceView }): React.ReactElement {
+export function KnowledgeAssistantActions(
+  { messageId, useChat }: PropsRuntime<'conversation.chat.assistant-actions'>,
+): React.ReactElement | null {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const view = useChat((snapshot: ChatSnapshot) => {
+    const turn = turnForMessageId(snapshot, String(messageId));
+    return turn === undefined ? null : turnSourceView(snapshot, turn);
+  }, sameNullableView);
+  if (view === null || (view.all.length === 0 && !(view.searched && view.orphans.length > 0))) {
+    return null;
+  }
+  const copyLabel = state === 'copied'
+    ? '已复制（含来源）'
+    : state === 'failed'
+      ? '复制失败，请手动选中正文'
+      : '复制正文 + 来源';
   return (
-    <div className="wd-kb-src-actions">
+    <>
+      <style>{turnActionCss}</style>
       <button
         type="button"
+        className="wd-kb-turn-action"
         data-action="copy-answer-with-sources"
-        title="复制正文原文，末尾附上本轮的参考来源"
+        data-state={state}
+        aria-label={copyLabel}
+        title={copyLabel}
         onClick={() => {
           void copyText(composeAnswerWithSources(view)).then((ok) => {
             setState(ok ? 'copied' : 'failed');
@@ -537,19 +597,33 @@ function ExportActions({ view }: { view: TurnSourceView }): React.ReactElement {
           });
         }}
       >
-        {state === 'copied' ? '已复制' : state === 'failed' ? '复制失败，请手动选中正文' : '复制正文 + 来源'}
+        {state === 'copied' ? (
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
+          </svg>
+        ) : (
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="5.5" y="5.5" width="8" height="8.5" rx="1.5" />
+            <path d="M10.5 5.5V3.5a1.5 1.5 0 0 0-1.5-1.5H3.5A1.5 1.5 0 0 0 2 3.5v6.5a1.5 1.5 0 0 0 1.5 1.5h2" />
+          </svg>
+        )}
       </button>
       <button
         type="button"
+        className="wd-kb-turn-action"
         data-action="export-answer-markdown"
-        title="把正文与参考来源导出为 Markdown 文件"
+        aria-label="导出 Markdown（含来源）"
+        title="导出 Markdown（含来源）"
         onClick={() => {
           saveBlob([composeAnswerWithSources(view)], answerExportName(view.text), 'text/markdown;charset=utf-8');
         }}
       >
-        导出 Markdown
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M8 2.5v7.5M5 7l3 3 3-3" />
+          <path d="M2.5 11.5v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5" />
+        </svg>
       </button>
-    </div>
+    </>
   );
 }
 
@@ -618,7 +692,6 @@ export function KnowledgeTurnSources(
           ? null
           : <p className="wd-kb-src-warn" data-orphans={view.orphans.join(',')}>{orphanNotice(view.orphans)}。</p>}
         {body()}
-        <ExportActions view={view} />
       </section>
     </>
   );

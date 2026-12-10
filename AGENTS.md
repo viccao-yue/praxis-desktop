@@ -29,9 +29,9 @@
 
 ## Web 快速启动
 
-- 一键：根目录 `start-web.bat`（Windows）/ `start-web.sh`（macOS/Linux）。Web 两档：无参起门并开浏览器、`check` 只查环境。Desktop 开发版（`pnpm dev`，不打包）由根目录 `start-desktop.bat` 单独拉起；两者共用 `start-common.bat`（环境检查、install、同步安装根），不得互相调用。`start-web.sh` 仍保留 `desktop` 档。**脚本必须纯 ASCII**——非 UTF-8 控制台下 cmd 会错位重解析自己的批处理并死循环。`start-web.sh` 只写过、未在 macOS 实机验证。
+- 一键：根目录 `启动网页版.bat`（Windows）/ `start-web.sh`（macOS/Linux）。Web 两档：无参起门并开浏览器、`check`（或 `检查`）只查环境。Desktop 开发版（`pnpm dev`，不打包）由根目录 `启动桌面版.bat` 单独拉起；两者与 `无需点我_启动器公用代码.bat` 均统一委托给 `scripts/start-launcher.mjs`（全部中文文案、环境检查、依赖安装、同步安装根与控制台 Raw Mode 拦截单次 Ctrl+C 优雅退出；缺少 Node 时走 `scripts/no-node-hint.ps1`），不得互相调用。`start-web.sh` 仍保留 `desktop` 档。**Windows `.bat` 文件名可用中文，但文件内容必须严格纯 ASCII + CRLF（且仅含 `@echo off`、`chcp 65001 >nul` 及纯 ASCII 引导）**——Windows `cmd.exe` 在 `chcp 65001` 下解析含多字节 UTF-8 的 `.bat` 会发生 512 字节块偏移错位，把注释/文案拆成无效命令报错。`start-web.sh` 只写过、未在 macOS 实机验证。
 - 手动等价：`pnpm install --frozen-lockfile` → `pnpm web --port 39077 --bind 127.0.0.1`（先同步安装根再起门）。给脚本传参**不要**加 `--`。
-- 安装根只有一个：`apps/desktop/build/workdsh-runtime/profiles/kaiwu`，只由 `pnpm runtime`（`scripts/sync-runtime.mjs`）从当前源码同步；`start-*.bat`、`pnpm web`、`pnpm dev` 启动前都会跑它。按内容指纹只编改过的包、只重打变了的包、只换装变了的包（无变化不到 1 秒，改一个插件约一分钟），最后核对安装根里每个自有包都是当前源码打出的那个，对不上就失败。要换包时 Desktop 或 Web 成员 Host 正在用安装根会直接报错，先关掉。依赖声明或官方版本变了自动全量重装；`WORKDSH_PREPARE_FULL=1 pnpm runtime` 强制全量。`prepare:workdsh-runtime` 不再有默认发布目录，发布候选走 `pnpm release:pack`。
+- 安装根只有一个：`apps/desktop/build/workdsh-runtime/profiles/kaiwu`，只由 `pnpm runtime`（`scripts/sync-runtime.mjs`）从当前源码同步；`启动*.bat`、`pnpm web`、`pnpm dev` 启动前都会跑它。按内容指纹只编改过的包、只重打变了的包、只换装变了的包（无变化不到 1 秒，改一个插件约一分钟），最后核对安装根里每个自有包都是当前源码打出的那个，对不上就失败。要换包时 Desktop 或 Web 成员 Host 正在用安装根会直接报错，先关掉。依赖声明或官方版本变了自动全量重装；`WORKDSH_PREPARE_FULL=1 pnpm runtime` 强制全量。`prepare:workdsh-runtime` 不再有默认发布目录，发布候选走 `pnpm release:pack`。
 - 实例目录默认 `.praxis-web`（已 gitignore）：首次启动由进程播种 `owner` 并把一次性口令打到控制台、写进 `<instance>/bootstrap.txt`（没有 `/setup`，页面不发所有权）；用它登录后必须先设自己的密码。之后成员用「账号 + 口令」登录，新账号由 owner/admin 在 `/admin` 签发一次性口令。
 - 判断门活着：`GET http://127.0.0.1:39077/health` 返回 200 且带 `dshVersion` / `bundles`；`/admin/self` 的 200 与 403 是「我能否管理」的权威探针。
 - 改了任何 kaiwu 包：停门 → 重新起门（自动同步）。成员 Host 冷启动要几十秒；门重启会连带结束所有成员 Host。

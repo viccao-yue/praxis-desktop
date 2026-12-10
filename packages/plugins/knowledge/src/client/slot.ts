@@ -30,6 +30,14 @@ export const KB_SOURCES_TAIL_ID = 'workdsh-knowledge-sources';
  */
 export const KB_MERMAID_TAIL_ID = 'workdsh-knowledge-mermaid';
 
+/**
+ * 回答底部操作行里的知识库图标（官方 `conversation.chat.assistant-actions`）。
+ *
+ * 与原生操作按钮同排渲染「复制正文 + 来源」与「导出 Markdown」两个图标，
+ * 仅在当前轮次存在知识库来源或孤儿编号提示时渲染，其余轮次返回 null。
+ */
+export const KB_ASSISTANT_ACTIONS_ID = 'workdsh-knowledge-actions';
+
 /** The three knowledge slot contributions, minus their components/inject callbacks. */
 export const KB_SLOTS = {
   main: { name: 'main', key: KB_SLOT_ID },
@@ -63,6 +71,8 @@ export interface KnowledgeSlotParts {
   turnSourcesInject?: () => Record<string, unknown>;
   /** 流程图卡片；缺省则不注册该 list entry。 */
   mermaidTail?: unknown;
+  /** 回答底部操作行里的复制/导出图标；缺省则不注册该 list entry。 */
+  assistantActions?: unknown;
 }
 
 /**
@@ -104,6 +114,13 @@ export function registerKnowledgeSlots(ctx: KnowledgeSlotHost, parts: KnowledgeS
     ctx.effect(() => ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register(
       { name: 'conversation.chat.turnTail', id: KB_MERMAID_TAIL_ID },
       parts.mermaidTail,
+    )));
+  }
+
+  if (parts.assistantActions !== undefined) {
+    ctx.effect(() => ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register(
+      { name: 'conversation.chat.assistant-actions', id: KB_ASSISTANT_ACTIONS_ID, order: -10 },
+      parts.assistantActions,
     )));
   }
 }

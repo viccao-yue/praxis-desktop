@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
@@ -26,11 +26,40 @@ const child = spawn(electron, [root], {
     WORKDSH_NODE_EXECUTABLE: node,
     WORKDSH_PRIMARY_RUNTIME: primary,
   },
-  stdio: 'inherit',
+  stdio: process.stdin.isTTY ? 'inherit' : ['ignore', 'inherit', 'inherit'],
   windowsHide: false,
 })
+
+let stopping = false
+const stopChild = () => {
+  if (stopping) return
+  stopping = true
+  if (process.connected) process.disconnect()
+  if (child.exitCode === null && child.pid) {
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+        timeout: 3_000,
+      })
+    }
+    try {
+      child.kill('SIGTERM')
+    } catch {
+      // Already exited.
+    }
+  }
+}
+
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, stopChild)
+process.on('message', message => {
+  if (message === 'shutdown' || message?.type === 'shutdown') stopChild()
+})
+
 child.on('error', error => {
   console.error(error)
   process.exitCode = 1
 })
-child.on('exit', code => { process.exitCode = code ?? 1 })
+child.on('exit', code => {
+  process.exitCode = stopping ? 0 : (code ?? 1)
+})

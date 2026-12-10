@@ -147,10 +147,10 @@ pnpm --filter workdsh-web start          # or: node apps/web/scripts/start.mjs
 
 Open `http://127.0.0.1:39077/`.
 
-At the repository root, `start-web.bat` (Windows) and `start-web.sh` (macOS/Linux) do the
+At the repository root, `启动网页版.bat` (Windows) and `start-web.sh` (macOS/Linux) do the
 same from one click: they check Node and pnpm, run `pnpm install --frozen-lockfile`, sync
 the installation root with the sources (`pnpm runtime`, only what changed), then start this
-door and open the browser. `start-web check` only checks the environment; `start-web.sh desktop`
+door and open the browser (press Ctrl+C once to stop cleanly). `启动网页版.bat check` only checks the environment; `start-web.sh desktop`
 launches the Electron shell instead. The shell script is written but has not been exercised on a macOS host yet;
 until it is, use the manual commands above there.
 

@@ -599,14 +599,19 @@ export function chunkMarkdown(markdown: string, config: ChunkEngineConfig): Chun
     headingSinceLastSegment = false;
   };
 
+  const contentBlockCount = blocks.filter((b) => b.kind !== 'heading').length;
+  const protectedLimit = contentBlockCount > 1
+    ? Math.min(ABSOLUTE_CHUNK_SIZE_CEILING, Math.max(1, 2 * size))
+    : ABSOLUTE_CHUNK_SIZE_CEILING;
+
   const segmentizeTable = (block: Block) => {
     const wholeLength = block.end - block.start;
-    if (wholeLength <= ABSOLUTE_CHUNK_SIZE_CEILING) {
-      // Protected: a table within the absolute ceiling is never split.
+    if (wholeLength <= protectedLimit) {
+      // Protected: a table within the limit is never split.
       pushSegment({ start: block.start, end: block.end }, breadcrumbText(), wholeLength > size);
       return;
     }
-    // Beyond the ceiling: force-split at row boundaries; continuation pieces
+    // Beyond the limit: force-split at row boundaries; continuation pieces
     // re-carry the header through contextHeader when columns still match.
     const rows = block.tableRows ?? block.lines;
     const headerCells = block.tableHeader ? countTableCells(sliceSpan(scan, block.tableHeader)) : 0;
@@ -621,16 +626,16 @@ export function chunkMarkdown(markdown: string, config: ChunkEngineConfig): Chun
     let pieceEnd = block.tableHeader && block.tableSeparator ? block.tableSeparator.end : block.start;
     let firstRow: Span | undefined = rows[0];
     for (const row of rows) {
-      if (row.end - row.start > ABSOLUTE_CHUNK_SIZE_CEILING) {
-        // A single row beyond the ceiling: close the pending piece, split the row.
+      if (row.end - row.start > protectedLimit) {
+        // A single row beyond the limit: close the pending piece, split the row.
         if (pieceEnd > pieceStart) pieces.push({ span: { start: pieceStart, end: pieceEnd }, firstRow });
-        pieces.push(...forceSplitLines(scan, [row], ABSOLUTE_CHUNK_SIZE_CEILING).map((span) => ({ span, firstRow: undefined as Span | undefined })));
+        pieces.push(...forceSplitLines(scan, [row], protectedLimit).map((span) => ({ span, firstRow: undefined as Span | undefined })));
         pieceStart = row.end;
         pieceEnd = row.end;
         firstRow = undefined;
         continue;
       }
-      if (row.end - pieceStart > ABSOLUTE_CHUNK_SIZE_CEILING) {
+      if (row.end - pieceStart > protectedLimit) {
         pieces.push({ span: { start: pieceStart, end: pieceEnd }, firstRow });
         pieceStart = row.start;
         firstRow = row;
@@ -647,7 +652,11 @@ export function chunkMarkdown(markdown: string, config: ChunkEngineConfig): Chun
       if (continuation) {
         notes.push(backfill ? `表格已跨块切分：续片已补齐表头。` : '表格已跨块切分：续片列数与表头不匹配，未补齐表头。');
       } else {
-        notes.push('表格超过 7500 rune，已在行边界强制切开。');
+        notes.push(
+          protectedLimit < ABSOLUTE_CHUNK_SIZE_CEILING
+            ? `表格超出 2×size（${protectedLimit} 字），已在行边界自动切分。`
+            : '表格超过 7500 rune，已在行边界强制切开。',
+        );
       }
       pushSegment(piece.span, context, piece.span.end - piece.span.start > size);
     });
@@ -666,11 +675,15 @@ export function chunkMarkdown(markdown: string, config: ChunkEngineConfig): Chun
     }
     if (block.kind === 'code' || block.kind === 'latex') {
       const wholeLength = block.end - block.start;
-      if (wholeLength <= ABSOLUTE_CHUNK_SIZE_CEILING) {
+      if (wholeLength <= protectedLimit) {
         pushSegment({ start: block.start, end: block.end }, breadcrumbText(), wholeLength > size);
       } else {
-        notes.push('受保护区（代码块/公式）超过 7500 rune，已在换行边界强制切开。');
-        for (const piece of forceSplitLines(scan, block.lines, ABSOLUTE_CHUNK_SIZE_CEILING)) {
+        notes.push(
+          protectedLimit < ABSOLUTE_CHUNK_SIZE_CEILING
+            ? `受保护区（代码块/公式）超出 2×size（${protectedLimit} 字），已在换行边界自动切分。`
+            : '受保护区（代码块/公式）超过 7500 rune，已在换行边界强制切开。',
+        );
+        for (const piece of forceSplitLines(scan, block.lines, protectedLimit)) {
           pushSegment(piece, breadcrumbText(), piece.end - piece.start > size);
         }
       }

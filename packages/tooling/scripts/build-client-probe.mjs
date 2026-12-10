@@ -4,6 +4,9 @@ import { writeFileSync } from 'node:fs';
 const clientResult = await build({
   entryPoints: [fileURLToPath(new URL('../../../packages/bundle/src/client/index.ts', import.meta.url))], bundle: true, write: false,
   format: 'cjs', platform: 'browser', target: 'es2022', external: ['@deepseek-ai/dsh-client-ui-primitives', 'react'],
+  banner: {
+    js: 'var Buffer = globalThis.Buffer ?? { from: function(s) { var bin = typeof atob === "function" ? atob(s) : ""; return { toString: function() { return bin; } }; } };',
+  },
 });
 // Product presentation and its explicitly registered Workbench child. Skill has
 // its own package, Host row and browser artifact; it is never bundled here.

@@ -1,3 +1,5 @@
+> 已被 [B3-001](../batch3/B3-001：清出drawai，全量流程图走轻RT与markdown.fence内联.md) 废弃。
+
 # B2-003 问答流程图走 turnTail 自绘，不引 mermaid 整包
 
 ## 背景

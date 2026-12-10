@@ -41,8 +41,8 @@ pnpm dev
 
 `dev` first runs `pnpm runtime`, which syncs the installation root with the current sources:
 only changed packages are rebuilt, repacked and replaced, and the result is checked against
-the sources. On Windows, `start-desktop.bat` (dev mode only, no packaging) at the repository root runs this from one
-double-click; `start-web.sh desktop` is the macOS/Linux equivalent, written but not yet
+the sources. On Windows, `启动桌面版.bat` (dev mode only, no packaging) at the repository root runs this from one
+double-click (press Ctrl+C once to exit cleanly); `start-web.sh desktop` is the macOS/Linux equivalent, written but not yet
 exercised on a Mac.
 
 `dev` builds the carrier, prepares its pinned Profile and primary runtime, then launches Electron. Keep graphical launch explicit. Headless verification uses:

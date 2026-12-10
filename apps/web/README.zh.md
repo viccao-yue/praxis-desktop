@@ -117,9 +117,9 @@ pnpm --filter workdsh-web start          # 或：node apps/web/scripts/start.mjs
 
 打开 `http://127.0.0.1:39077/`。
 
-仓库根目录的 `start-web.bat`（Windows）与 `start-web.sh`（macOS/Linux）一次点击就做同样的事：
+仓库根目录的 `启动网页版.bat`（Windows）与 `start-web.sh`（macOS/Linux）一次点击就做同样的事：
 检查 Node 与 pnpm、跑 `pnpm install --frozen-lockfile`、同步安装根（`pnpm runtime`，只处理改过的包）、
-再启动这个前台并打开浏览器。`start-web check` 只检查环境，`start-web.sh desktop` 改为启动 Electron 外壳。`start-web.sh` 目前只写过、**未在 macOS 实机验证**；在那之前请用上面的
+再启动这个前台并打开浏览器，按一次 Ctrl+C 即可直接安全退出。`启动网页版.bat check`（或 `检查`）只检查环境，`start-web.sh desktop` 改为启动 Electron 外壳。`start-web.sh` 目前只写过、**未在 macOS 实机验证**；在那之前请用上面的
 手动命令。
 
 - **首次启动**：名册为空，进程自己播种一个 `owner` 账号，把一次性口令打在控制台并写进

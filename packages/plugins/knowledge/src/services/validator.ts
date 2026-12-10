@@ -80,13 +80,14 @@ export function validateChunkQuality(input: ChunkQualityInput): ChunkQualityRepo
 
   // Rule 5: a chunk beyond 2×size in a multi-chunk result is a hard failure.
   if (chunks.length > 1) {
-    const oversized = lengths.filter((length) => length > 2 * size).length;
-    if (oversized > 0) {
+    const oversizedLengths = lengths.filter((length) => length > 2 * size);
+    if (oversizedLengths.length > 0) {
+      const maxOversized = Math.max(...oversizedLengths);
       return {
         warnings,
         failure: {
           code: 'KB_PARSE_FAILED',
-          message: `存在 ${oversized} 个超出 2×size 的块（受保护区完整保留所致时请调大 chunk.size）。`,
+          message: `存在 ${oversizedLengths.length} 个超出 2×size（当前上限 ${2 * size} 字，最大块 ${maxOversized} 字）的块，文档未生效；请调大入库规则的 chunk.size，或先缩减/拆分文档中的超长连续内容后重新上传。`,
         },
       };
     }

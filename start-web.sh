@@ -10,7 +10,7 @@
 #  the installation root with the sources (only what changed).
 #
 #  Status: written, NOT yet validated on a macOS host. The Windows launcher
-#  (start-web.bat) is the one that has been exercised; treat this as the port
+#  (启动网页版.bat) is the one that has been exercised; treat this as the port
 #  that still needs a real run on macOS before anyone relies on it.
 # ============================================================
 set -euo pipefail

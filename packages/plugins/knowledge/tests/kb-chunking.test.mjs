@@ -242,10 +242,17 @@ test('previewConverted honors the token budget, fails loud on validator rejectio
   const zh = '这是中文内容。'.repeat(200);
   const zhResult = await service.previewConverted(actor, 'b-1', rule({ tokenLimit: 100, overlap: 80 }), { markdown: zh });
   for (const chunk of zhResult.chunks) assert.ok(cpLen(chunk.content) <= 153);
-  // validator rule 5 e2e: an oversized protected table among other chunks → KB_PARSE_FAILED
+  // 多块文档中的超长受保护表格（> 2×size）应在行边界自动切分并补齐表头，不再触发 KB_PARSE_FAILED；
+  // 不可拆分的单行超长原子（如超长链接）仍触发 Rule 5 → KB_PARSE_FAILED。
   const tableMd = '| 列甲 | 列乙 |\n| --- | --- |\n' + Array.from({ length: 60 }, () => `| ${'甲'.repeat(10)} | 乙乙 |`).join('\n') + '\n\n' + '段落。';
+  const tableResult = await service.previewConverted(actor, 'b-1', rule({}), { markdown: tableMd });
+  assert.ok(tableResult.chunks.length >= 2, 'oversized table splits at row boundaries into multiple valid chunks');
+  for (const chunk of tableResult.chunks) {
+    assert.ok(cpLen(chunk.content) <= 2 * 512, 'every split table chunk stays within 2×size');
+  }
+  const hugeInlineAtomMd = `[超长链接](https://example.com/${'a'.repeat(1200)})\n\n` + '段落。';
   await assert.rejects(
-    service.previewConverted(actor, 'b-1', rule({}), { markdown: tableMd }),
+    service.previewConverted(actor, 'b-1', rule({}), { markdown: hugeInlineAtomMd }),
     (error) => error instanceof KbError && error.code === 'KB_PARSE_FAILED',
   );
   // empty content → validator rule 1 → KB_PARSE_FAILED

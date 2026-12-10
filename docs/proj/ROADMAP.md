@@ -77,9 +77,29 @@
 
 ---
 
-## 后续方向（M3+，按需排期）
+## M3：全量流程图轻 RT 与 Markdown 内联渲染：规划中
 
-M3 尚未设计。开工前先在本文补一节 M3（目标 / 范围 / 验收）与对应 ADR 批次 `batch3/`，不要直接进代码。
+依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-009](../adr/batch1/B1-009：不改官方页面字节，身份走插件槽位.md) · [B1-012](../adr/batch1/B1-012：组合单一来源加对账闸门.md) · [B3-001](../adr/batch3/B3-001：清出drawai，全量流程图走轻RT与markdown.fence内联.md)
+
+目标：清出 `dsh-drawai` 结束双轨冲突，将流程图能力由「知识库局部 `turnTail` 兜底」升级为**全会话可用的轻 RT + Markdown 正文内联渲染**。模型在任意对话中遇到流程类需求时，通过轻 RT 工具创建/增量编辑 Mermaid 对象并在工具循环内完成语法校验与订正，随后在正文以 ```` ```mermaid-ref ```` 围栏内联上屏，前端走官方 `conversation.chat.markdown.fence` 槽位就地渲染为可导出 PNG / SVG / `.drawio` 的成品卡片。任务清单与基线实测见 [m3.md](m3.md)。
+
+范围：
+- **清出双轨与全会话提示词**：从 `profiles/shared/composition.json` 移除 `dsh-drawai`；将「流程图 == mermaid」引导词从知识库上下文提升为全会话注入。
+- **轻 RT（有状态 Mermaid 对象）**：提供图表创建、增量修改与语法/布局预检工具，错则当场打回模型订正，保证上屏 100% 可渲染并支持多轮追问改图。
+- **正文内联渲染**：注册官方 `conversation.chat.markdown.fence` HOC，接管 `mermaid-ref`（就地替换代码块为成品卡片）与 `mermaid`（兜底就地替换），去除正文代码噪音与 `turnTail` 重复挂卡。
+- **语法兼容与导出**：补齐 `A -- 标签 --> B`、`A([文本])` 等常见写法；统一提供 PNG、SVG 与 `.drawio` 导出（外部工具精修通道）。
+
+验收：
+- `pnpm check`、`check:composition`、`check:desktop-dsh-alignment`、`check:web-dsh-alignment` 退出 0。
+- **Web 端 Playwright + 真实模型实测**：普通对话仅提「流程图」即自动走轻 RT 校验并内联上屏、正文无裸代码残留；支持多轮增量改图；PNG / SVG / `.drawio` 导出均有效。
+- **Desktop 端实机实测**：双壳表现一致。
+- 收口三件套：完善 `batch3/` ADR、更新 `ARCHITECTURE.md`、本文标记 M3 完成。
+
+---
+
+## 后续方向（M4+，按需排期）
+
+M4 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不要直接进代码。
 
 候选方向，按依赖顺序：
 

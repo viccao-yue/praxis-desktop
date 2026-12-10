@@ -18,6 +18,7 @@ import { NavigationLocation } from '../components/NavigationLocation.js';
 import { AgentBrowserPage, agentBrowserKind, readAgentBrowserFrame } from '../components/AgentBrowserPage.js';
 import { installIdentityCard, installOrgAdmin } from './org-admin.js';
 import { installSingleWorkspace } from './single-workspace.js';
+import { installDiagramFence } from '../components/DiagramFence.js';
 
 declare module '@deepseek-ai/cordis' {
   interface Context { market: MarketHost; }
@@ -199,4 +200,6 @@ export function apply(ctx: Context): void {
   installIdentityCard(ctx);
   // Web only: one workspace per member, so the workspace grouping is not shown.
   installSingleWorkspace();
+  // Inline Mermaid diagram rendering for ```mermaid-ref and ```mermaid fences.
+  installDiagramFence(ctx);
 }

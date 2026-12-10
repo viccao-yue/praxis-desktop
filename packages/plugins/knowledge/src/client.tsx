@@ -20,8 +20,7 @@ import type { KbSettingsFormValues } from './client/components/form-state.js';
 import { withKbBase } from './client/url.js';
 import { registerKnowledgeSlots, KB_SLOTS } from './client/slot.js';
 import { registerKnowledgeComposer } from './client/composer.js';
-import { KnowledgeTurnSources } from './client/KnowledgeTurnSources.js';
-import { KnowledgeMermaidTail } from './client/MermaidTail.js';
+import { KnowledgeAssistantActions, KnowledgeTurnSources } from './client/KnowledgeTurnSources.js';
 
 /**
  * Knowledge Web Client. Registers the addressable `main` panel
@@ -72,8 +71,8 @@ export function apply(ctx: Context): void {
     settingsInject: () => ({ form, management }),
     // 来源框要能直连原件：只注入下载这一个能力，不把整个客户端交出去。
     turnSourcesInject: () => ({ downloadDocument: management.downloadDocument }),
-    // 流程图卡片：同一个 turnTail 槽位的第二个 entry。
-    mermaidTail: KnowledgeMermaidTail,
+    // 底部原生操作行图标：只在当前轮次有知识库来源或孤儿提示时渲染。
+    assistantActions: KnowledgeAssistantActions,
   });
 
   registerKnowledgeComposer(ctx, { management, focusBase });

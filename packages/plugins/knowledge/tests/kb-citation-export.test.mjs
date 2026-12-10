@@ -24,7 +24,7 @@ import {
 const require_ = createRequire(import.meta.url);
 const { renderToStaticMarkup } = require_('react-dom/server');
 const React = require_('react');
-const { KnowledgeTurnSources } = await import('../dist/client/KnowledgeTurnSources.js');
+const { KnowledgeAssistantActions, KnowledgeTurnSources } = await import('../dist/client/KnowledgeTurnSources.js');
 
 const source = (index, document_name, extra = {}) => ({ index, document_name, chunk_id: `c${index}`, ...extra });
 
@@ -87,7 +87,7 @@ test('导出文件名取正文首行：去 Markdown 记号与非法字符、截 
 /** 最小快照桩：只实现来源框真正读的两处（locations.getTurn / nodes.get）。 */
 function snapshotOf(nodes) {
   const byKey = new Map(nodes.map((node, index) => [`n${index}`, node]));
-  return { locations: { getTurn: () => [...byKey.keys()] }, nodes: { get: (key) => byKey.get(key) } };
+  return { locations: { getTurn: () => [...byKey.keys()] }, nodes: { get: (key) => byKey.get(key), values: () => byKey.values() } };
 }
 
 const toolNode = (name, sources) => ({
@@ -178,16 +178,30 @@ const render = (snapshot) => renderToStaticMarkup(
   React.createElement(KnowledgeTurnSources, { turn: { turn: 1 }, useChat: (selector) => selector(snapshot) }),
 );
 
-test('有来源时：列出已引用来源，并给出复制/导出两个出口', () => {
-  const html = render(snapshotOf([
+const renderActions = (snapshot, messageId = 'm1') => renderToStaticMarkup(
+  React.createElement(KnowledgeAssistantActions, { messageId, useChat: (selector) => selector(snapshot) }),
+);
+
+const tailNode = (messageId, turn = 1) => ({
+  kind: 'turn-tail',
+  location: { turn },
+  data: { closing: { finalNode: { messageId } } },
+});
+
+test('有来源时：来源框列出已引用来源（不再在框内重复渲染按钮行）', () => {
+  const snap = snapshotOf([
     toolNode('kb_search', [source(1, '预案.md', { location: '第 3 片段' }), source(2, '乙.md')]),
     assistantNode('结论[1]。'),
-  ]));
+    tailNode('m1'),
+  ]);
+  const html = render(snap);
   assert.match(html, /信息来源/);
   assert.match(html, /【1】预案\.md/);
-  assert.match(html, /复制正文 \+ 来源/);
-  assert.match(html, /导出 Markdown/);
+  assert.doesNotMatch(html, /wd-kb-src-actions/, '按钮已移入原生底部操作行');
   assert.doesNotMatch(html, /<p class="wd-kb-src-warn"/, '没有孤儿就不该有提示行');
+  const actionsHtml = renderActions(snap, 'm1');
+  assert.match(actionsHtml, /data-action="copy-answer-with-sources"/);
+  assert.match(actionsHtml, /data-action="export-answer-markdown"/);
 });
 
 test('有孤儿时：框里出一条提示，并带上编号', () => {
@@ -199,15 +213,19 @@ test('有孤儿时：框里出一条提示，并带上编号', () => {
   assert.match(html, /正文引用了本次检索里不存在的编号 \[7\]/);
 });
 
-test('检索过但零来源、正文却标了号：仍渲染一张仅提示的卡（以前是静默 null）', () => {
-  const html = render(snapshotOf([toolNode('kb_search', []), assistantNode('据库内资料[3]。')]));
+test('检索过但零来源、正文却标了号：仍渲染一张仅提示的卡，并在操作行给出复制/导出图标', () => {
+  const snap = snapshotOf([toolNode('kb_search', []), assistantNode('据库内资料[3]。'), tailNode('m1')]);
+  const html = render(snap);
   assert.match(html, /data-orphan-only="true"/);
   assert.match(html, /本次检索没有可列出的来源/);
   assert.match(html, /\[3\]/);
-  assert.match(html, /复制正文 \+ 来源/);
+  const actionsHtml = renderActions(snap, 'm1');
+  assert.match(actionsHtml, /data-action="copy-answer-with-sources"/);
+  assert.match(actionsHtml, /data-action="export-answer-markdown"/);
 });
 
-test('没检索过、也没有来源：整块不渲染（不打扰普通对话）', () => {
+test('没检索过、也没有来源：来源框与底部知识库图标都不渲染（不打扰普通对话）', () => {
   assert.equal(render(snapshotOf([assistantNode('按以下三点[1]：……')])), '');
   assert.equal(render(snapshotOf([toolNode('kb_search', []), assistantNode('没有引用的回答。')])), '');
+  assert.equal(renderActions(snapshotOf([assistantNode('普通回答。'), tailNode('m1')]), 'm1'), '');
 });

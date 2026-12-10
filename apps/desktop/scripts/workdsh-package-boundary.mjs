@@ -39,8 +39,6 @@ export const CATALOG_PACKAGES = Object.freeze({
   'dsh-vision-plugin': '1.4.0',
   // Praxis default community plugins (personal base installer).
   'dsh-mineru': '0.1.15',
-  // Skill command /drawai-canvas. https://www.npmjs.com/package/dsh-drawai
-  'dsh-drawai': '0.3.4',
   // 0.8+ requires DSH >=0.2.1-rc.3. This runtime is 0.2.2-rc.5.
   'dsh-remotion': '0.7.0',
   // https://www.npmjs.com/package/dsh-comfyui

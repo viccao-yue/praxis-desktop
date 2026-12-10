@@ -217,14 +217,22 @@ frontDoor.listen(options.port, options.bind, () => {
   timer.unref()
 })
 
+let shuttingDown = false
 const shutdown = signal => {
+  if (shuttingDown) return
+  shuttingDown = true
   log('shutdown', { signal })
   watcher.stop()
+  frontDoor.closeAllConnections?.()
   frontDoor.close()
   supervisor.shutdown()
+  if (process.connected) process.disconnect()
   setTimeout(() => process.exit(0), 200).unref()
 }
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => shutdown(signal))
+process.on('message', message => {
+  if (message === 'shutdown' || message?.type === 'shutdown') shutdown('SIGINT')
+})
 process.on('exit', () => {
   watcher.stop()
   supervisor.shutdown()

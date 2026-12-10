@@ -40,7 +40,7 @@ pnpm dev
 ```
 
 `dev` 先跑 `pnpm runtime`，把安装根同步成当前源码：只重编、重打、换装改过的包，最后与源码核对。
-Windows 上仓库根目录的 `start-desktop.bat` 一次双击跑完这一串；`start-web.sh desktop` 是 macOS/Linux 的等价入口，已写好但未在 Mac 上跑过。
+Windows 上仓库根目录的 `启动桌面版.bat` 一次双击跑完这一串（按一次 Ctrl+C 直接退出）；`start-web.sh desktop` 是 macOS/Linux 的等价入口，已写好但未在 Mac 上跑过。
 
 `dev` 构建外壳、准备固定版本 Profile 和主运行时，再启动 Electron。图形启动保持显式。无界面验证使用：
 

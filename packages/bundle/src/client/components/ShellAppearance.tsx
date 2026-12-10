@@ -17,5 +17,21 @@ export function ShellAppearance() {
       width: 24px !important;
       overflow: hidden;
     }
+    /* Hide thumbs-up / thumbs-down feedback buttons across all turns. */
+    [data-turn-tail] [data-clock="end"] button[aria-label="好的回答"],
+    [data-turn-tail] [data-clock="end"] button[aria-label="有问题的回答"],
+    [data-turn-tail] [data-clock="end"] button[aria-label="取消标记"],
+    [data-turn-tail] [data-clock="end"] button[aria-label="Good response"],
+    [data-turn-tail] [data-clock="end"] button[aria-label="Bad response"],
+    [data-turn-tail] [data-clock="end"] button[aria-label="Remove rating"] {
+      display: none !important;
+    }
+    /* On turns with KB sources, hide the un-sourced built-in copy icon (replaced by KB copy-with-sources icon). */
+    [data-turn-tail]:has([data-source="kb-turn-tail"]) [data-clock="end"] button[aria-label="复制"],
+    [data-turn-tail]:has([data-source="kb-turn-tail"]) [data-clock="end"] button[aria-label="已复制"],
+    [data-turn-tail]:has([data-source="kb-turn-tail"]) [data-clock="end"] button[aria-label="Copy"],
+    [data-turn-tail]:has([data-source="kb-turn-tail"]) [data-clock="end"] button[aria-label="Copied"] {
+      display: none !important;
+    }
   `}</style>;
 }

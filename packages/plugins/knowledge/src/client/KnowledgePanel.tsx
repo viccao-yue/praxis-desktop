@@ -951,63 +951,75 @@ function DocumentsTab({ management, kbId, archived, libraryAvailable = true }: {
 
   return (
     <div>
-      <div className="wd-kb-form">
-        <select value={status} onChange={(event) => setStatus(event.currentTarget.value as KbIngestStatus | '')} aria-label="按状态过滤">
-          {DOCUMENT_STATUSES.map((option) => (
-            <option key={option.value} value={option.value}>{option.label}</option>
-          ))}
-        </select>
-        <button type="button" onClick={() => { void refreshRule(); void refresh(); }}>刷新</button>
-        {/* 文件清单导出（M2 优化一）：拿这份 CSV 和本地文件夹逐一比对有没有漏传。 */}
-        <button
-          type="button"
-          disabled={(documents ?? []).length === 0}
-          title="导出本库全部文件的相对路径与状态，便于和本地文件夹对照"
-          onClick={() => exportManifest()}
-        >
-          导出文件清单
-        </button>
-        <button type="button" disabled={archived || uploadBusy} onClick={() => { setNotice(''); setError(''); fileInputRef.current?.click(); }}>
-          {uploadBusy ? '上传中…' : '上传文档'}
-        </button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          hidden
-          aria-hidden="true"
-          tabIndex={-1}
-          onChange={(event) => void uploadPicked(event.currentTarget.files)}
-        />
-        <button type="button" disabled={archived || uploadBusy} onClick={() => { setNotice(''); setError(''); folderInputRef.current?.click(); }}>
-          上传文件夹
-        </button>
-        <input
-          ref={folderInputRef}
-          type="file"
-          multiple
-          hidden
-          aria-hidden="true"
-          tabIndex={-1}
-          {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
-          onChange={(event) => void uploadPicked(event.currentTarget.files)}
-        />
-        {/* library-optional：资料库未安装时隐藏登记入口（服务端同样拒绝）。 */}
-        {libraryAvailable && (
-          <button type="button" disabled={archived} onClick={() => { setNotice(''); setPickerOpen(true); }}>从资料库登记</button>
-        )}
-        {/* 填写元数据（2026-11-11 v39 用户指令）：与登记按钮同行；仅当规则开启元数据键时显示。
-            打开前刷新规则键值（v41），确保弹窗内容与最新规则一致。 */}
-        {(ruleMetadataKeys.length > 0 || requiredMetadataKeys.length > 0) && (
+      <div className="wd-kb-toolbar">
+        <div className="wd-kb-toolbar-group">
+          <button type="button" className="wd-kb-btn primary" disabled={archived || uploadBusy} onClick={() => { setNotice(''); setError(''); fileInputRef.current?.click(); }}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M8 10V2.5M4.5 5.5 8 2l3.5 3.5M2.5 11.5v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5" />
+            </svg>
+            {uploadBusy ? '上传中…' : '上传文档'}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            hidden
+            aria-hidden="true"
+            tabIndex={-1}
+            onChange={(event) => void uploadPicked(event.currentTarget.files)}
+          />
+          <button type="button" className="wd-kb-btn" disabled={archived || uploadBusy} onClick={() => { setNotice(''); setError(''); folderInputRef.current?.click(); }}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.2 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z" />
+            </svg>
+            上传文件夹
+          </button>
+          <input
+            ref={folderInputRef}
+            type="file"
+            multiple
+            hidden
+            aria-hidden="true"
+            tabIndex={-1}
+            {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+            onChange={(event) => void uploadPicked(event.currentTarget.files)}
+          />
+          {/* library-optional：资料库未安装时隐藏登记入口（服务端同样拒绝）。 */}
+          {libraryAvailable && (
+            <button type="button" className="wd-kb-btn" disabled={archived} onClick={() => { setNotice(''); setPickerOpen(true); }}>从资料库登记</button>
+          )}
+          {/* 填写元数据（2026-11-11 v39 用户指令）：与登记按钮同行；仅当规则开启元数据键时显示。
+              打开前刷新规则键值（v41），确保弹窗内容与最新规则一致。 */}
+          {(ruleMetadataKeys.length > 0 || requiredMetadataKeys.length > 0) && (
+            <button
+              type="button"
+              className="wd-kb-btn"
+              disabled={archived}
+              onClick={() => { setNotice(''); setError(''); void refreshRule().then(() => setMetaModalOpen(true)); }}
+            >
+              填写元数据
+            </button>
+          )}
+          {archived && <span className="wd-kb-muted">知识库已归档，不能登记新文档。</span>}
+        </div>
+        <div className="wd-kb-toolbar-group">
+          <select className="wd-kb-select" value={status} onChange={(event) => setStatus(event.currentTarget.value as KbIngestStatus | '')} aria-label="按状态过滤">
+            {DOCUMENT_STATUSES.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+          {/* 文件清单导出（M2 优化一）：拿这份 CSV 和本地文件夹逐一比对有没有漏传。 */}
           <button
             type="button"
-            disabled={archived}
-            onClick={() => { setNotice(''); setError(''); void refreshRule().then(() => setMetaModalOpen(true)); }}
+            className="wd-kb-btn"
+            disabled={(documents ?? []).length === 0}
+            title="导出本库全部文件的相对路径与状态，便于和本地文件夹对照"
+            onClick={() => exportManifest()}
           >
-            填写元数据
+            导出文件清单
           </button>
-        )}
-        {archived && <span className="wd-kb-muted">知识库已归档，不能登记新文档。</span>}
+          <button type="button" className="wd-kb-btn" onClick={() => { void refreshRule(); void refresh(); }}>刷新</button>
+        </div>
       </div>
       {/* 元数据过滤行（2026-11-11 v39）：仅过滤控件；「填写元数据」按钮已移至按钮行。 */}
       {availableMetadataKeys.length > 0 && (
@@ -1044,114 +1056,6 @@ function DocumentsTab({ management, kbId, archived, libraryAvailable = true }: {
           )}
         </div>
       )}
-      {/* 路径面包屑（M2ex）：当前路径 = 知识库内的一层目录，每段可回退。
-          目录由实体文件夹投影而来，空文件夹也在列表里。 */}
-      <nav className="wd-kb-crumbs" aria-label="当前路径">
-        <style>{`
-.wd-kb-crumbs{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:10px 0 6px;font-size:13px;color:var(--dsw-alias-label-secondary)}
-.wd-kb-crumbs button{border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;padding:2px 4px;border-radius:6px;max-width:22em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wd-kb-crumbs button:hover{background:var(--dsw-alias-fill-l2,rgba(0,0,0,.06))}
-.wd-kb-crumbs button[data-current]{color:var(--dsw-alias-label-primary);font-weight:600;cursor:default}
-.wd-kb-crumbs .sep{opacity:.5}
-.wd-kb-row{display:flex;align-items:center;gap:8px;padding:7px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;margin-bottom:6px;cursor:pointer}
-.wd-kb-row[data-picked]{border-color:var(--dsw-alias-label-tertiary);background:var(--dsw-alias-fill-l2,rgba(0,0,0,.04))}
-.wd-kb-row .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
-.wd-kb-row .count{font-size:12px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}
-.wd-kb-row .count.bad{color:var(--wd-kb-danger-color,#d33)}
-.wd-kb-row .icon{width:16px;text-align:center;opacity:.75}
-.wd-kb-row button{padding:2px 8px;border-radius:6px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:inherit;font:inherit;font-size:12px;cursor:pointer}
-.wd-kb-batch{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;border-radius:10px;background:var(--dsw-alias-fill-l2,rgba(0,0,0,.05));margin-bottom:8px;font-size:13px}
-.wd-kb-batch button{padding:3px 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:inherit;font:inherit;cursor:pointer}
-.wd-kb-batch button.wd-kb-danger{color:var(--wd-kb-danger-color,#d33)}
-.wd-kb-empty{padding:16px 8px;color:var(--dsw-alias-label-tertiary);font-size:13px;text-align:center}
-        `}</style>
-        <button type="button" data-current={listing.breadcrumb.length === 0 ? '' : undefined} onClick={() => setCurrentFolderId(undefined)}>
-          全部文件
-        </button>
-        {listing.breadcrumb.map((crumb, index) => (
-          <React.Fragment key={crumb.id}>
-            <span className="sep">/</span>
-            <button
-              type="button"
-              data-current={index === listing.breadcrumb.length - 1 ? '' : undefined}
-              title={crumb.name}
-              onClick={() => setCurrentFolderId(crumb.id)}
-            >
-              {crumb.name}
-            </button>
-          </React.Fragment>
-        ))}
-        {listing.breadcrumb.length > 0 && (
-          <button
-            type="button"
-            title="回到上一级"
-            onClick={() => setCurrentFolderId(listing.breadcrumb[listing.breadcrumb.length - 2]?.id)}
-          >
-            ↑ 上一级
-          </button>
-        )}
-        <span style={{ flex: 1 }} />
-        <label style={{ display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}>
-          <input
-            type="checkbox"
-            checked={selectedCount > 0 && selectedCount >= listing.folders.length + filteredDocuments.length}
-            onChange={() => toggleSelectAll()}
-          />
-          全选
-        </label>
-        <button type="button" disabled={archived} onClick={() => { setNewFolderOpen(true); setNameError(''); }}>新建文件夹</button>
-        <label style={{ display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }} title="归档文档默认不列出：它们保留在库里但不再参与检索">
-          <input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.currentTarget.checked)} />
-          显示已归档
-        </label>
-        {/* 库级搜索：跨路径按文件名找，命中后平铺并标出路径。 */}
-        <label style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-          <input
-            type="search"
-            value={query}
-            placeholder="在整库里找文件…"
-            aria-label="在整库里找文件"
-            style={{
-              width: 160, boxSizing: 'border-box', padding: '3px 8px', borderRadius: 8,
-              border: '1px solid var(--dsw-alias-border-l2)', background: 'transparent', color: 'inherit', font: 'inherit',
-            }}
-            onChange={(event) => setQuery(event.currentTarget.value)}
-          />
-        </label>
-      </nav>
-      {searching && (
-        <div style={{ margin: '4px 0 8px' }}>
-          <div className="wd-kb-muted" style={{ fontSize: 12, marginBottom: 6 }}>
-            全库搜索「{query.trim()}」：命中 {searchHits.length} 篇（点「打开所在文件夹」跳过去）
-          </div>
-          {searchHits.length === 0 && <div className="wd-kb-empty">整库里没有文件名匹配的文件。</div>}
-          {searchHits.map(({ document, path }) => (
-            <div key={document.id} className="wd-kb-row" style={{ cursor: 'default' }}>
-              <span className="icon" aria-hidden="true">📄</span>
-              <span className="name" title={document.name}>{displayDocumentName(document.name)}</span>
-              <span className="count" title={path === '' ? '根目录' : path}>{path === '' ? '全部文件' : path}</span>
-              <i className={`wd-kb-status ${document.status}`}>{STATUS_LABELS[document.status]}</i>
-              <button
-                type="button"
-                onClick={() => { setCurrentFolderId(document.folderId); setQuery(''); }}
-              >
-                打开所在文件夹
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-      {selectedCount > 0 && (
-        <div className="wd-kb-batch" role="group" aria-label="已选中的条目">
-          <span>已选 {selectedCount} 项</span>
-          <button type="button" disabled={archived} onClick={() => { setMoveError(''); setMoveOpen(true); }}>移动…</button>
-          <button type="button" disabled={archived || selectedDocumentIds.length === 0} onClick={() => void setSelectedArchived(true)}>归档</button>
-          <button type="button" disabled={archived || selectedDocumentIds.length === 0} onClick={() => void setSelectedArchived(false)}>取消归档</button>
-          <button type="button" disabled={selectedDocumentIds.length === 0} onClick={() => void downloadSelected()}>下载原件</button>
-          <button type="button" className="wd-kb-danger" disabled={archived || selectedDocumentIds.length === 0} onClick={() => void removeSelected()}>删除</button>
-          <button type="button" onClick={() => setSelected(new Set())}>清除选择</button>
-        </div>
-      )}
       {uploadProgress !== undefined && (
         <div className="wd-kb-progress" role="status" aria-live="polite">
           <div className="wd-kb-progress-bar">
@@ -1177,137 +1081,317 @@ function DocumentsTab({ management, kbId, archived, libraryAvailable = true }: {
       )}
       {notice && <Notice tone="ok" onClose={() => setNotice('')}>{notice}</Notice>}
       {error && <Notice tone="error" onClose={() => setError('')}>{error}</Notice>}
-      {!searching && listing.folders.map((row, folderIndex) => {
-        const record = folders.find((folder) => folder.id === row.id);
-        const selectionKey = keyOfFolder(row.id);
-        return (
-          <div
-            key={row.id}
-            className="wd-kb-row"
-            data-picked={selected.has(selectionKey) ? '' : undefined}
-            role="button"
-            tabIndex={0}
-            onClick={() => setCurrentFolderId(row.id)}
-            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') setCurrentFolderId(row.id); }}
-          >
-            <input
-              type="checkbox"
-              checked={selected.has(selectionKey)}
-              aria-label={`选择文件夹 ${row.name}`}
-              onClick={(event) => { event.stopPropagation(); toggleSelect(selectionKey, folderIndex, event.shiftKey); }}
-              onChange={() => undefined}
-            />
-            <span className="icon" aria-hidden="true">📁</span>
-            <span className="name" title={row.name}>{row.name}</span>
-            <span className="count">{row.total} 项</span>
-            {row.failed > 0 && <span className="count bad">{row.failed} 失败</span>}
-            <button type="button" onClick={(event) => { event.stopPropagation(); setCurrentFolderId(row.id); }}>打开</button>
-            <button
-              type="button"
-              disabled={archived || record === undefined}
-              onClick={(event) => {
-                event.stopPropagation();
-                if (record !== undefined) { setNameError(''); setRenameTarget(record); }
-              }}
-            >
-              重命名
+      {/* 文件管理器一体化容器（M2ex 界面优化）：路径面包屑 + 视图工具 + 批量操作 + 列表 */}
+      <div className="wd-kb-explorer">
+        <div className="wd-kb-explorer-bar">
+          {/* 路径面包屑（M2ex）：当前路径 = 知识库内的一层目录，每段可回退。 */}
+          <nav className="wd-kb-crumbs" aria-label="当前路径">
+            <button type="button" data-current={listing.breadcrumb.length === 0 ? '' : undefined} onClick={() => setCurrentFolderId(undefined)}>
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M2 6.5 8 2l6 4.5v7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-7Z" />
+              </svg>
+              全部文件
             </button>
-            <button
-              type="button"
-              className="wd-kb-danger"
-              disabled={archived || record === undefined}
-              onClick={(event) => { event.stopPropagation(); if (record !== undefined) void removeFolder(record); }}
-            >
-              删除
-            </button>
-          </div>
-        );
-      })}
-      {!searching && (filteredDocuments ?? []).map((document, fileIndex) => (
-        <article key={document.id} className="wd-kb-doc" data-picked={selected.has(keyOfDocument(document.id)) ? '' : undefined}>
-          <header>
-            <input
-              type="checkbox"
-              checked={selected.has(keyOfDocument(document.id))}
-              aria-label={`选择文件 ${document.name}`}
-              onClick={(event) => toggleSelect(keyOfDocument(document.id), listing.folders.length + fileIndex, event.shiftKey)}
-              onChange={() => undefined}
-            />
-            <strong title={document.name}>{displayDocumentName(document.name)}</strong>
-            <i className={`wd-kb-status ${document.status}`}>{STATUS_LABELS[document.status]}</i>
-            {/* 元数据标签（2026-11-11 需求 ②）：登记的键值随文档展示，chip 样式与状态徽标同语言。 */}
-            {Object.entries(document.metadata ?? {}).map(([key, value]) => (
-              <i key={key} className="wd-kb-meta-tag" title={`${key}: ${value}`}>
-                {key}: {displayDocumentName(value)}
-              </i>
+            {listing.breadcrumb.map((crumb, index) => (
+              <React.Fragment key={crumb.id}>
+                <span className="sep">/</span>
+                <button
+                  type="button"
+                  data-current={index === listing.breadcrumb.length - 1 ? '' : undefined}
+                  title={crumb.name}
+                  onClick={() => setCurrentFolderId(crumb.id)}
+                >
+                  {crumb.name}
+                </button>
+              </React.Fragment>
             ))}
-            <button
-              type="button"
-              className="wd-kb-preview-toggle"
-              aria-expanded={previewDoc === document.id}
-              disabled={previewBusy && previewDoc === document.id}
-              onClick={() => void togglePreview(document.id)}
-            >
-              {previewDoc === document.id ? '收起预览' : previewBusy && previewDoc === document.id ? '解析中…' : '分块预览'}
+            {listing.breadcrumb.length > 0 && (
+              <button
+                type="button"
+                className="wd-kb-crumbs-up"
+                title="回到上一级"
+                onClick={() => setCurrentFolderId(listing.breadcrumb[listing.breadcrumb.length - 2]?.id)}
+              >
+                ↑ 上一级
+              </button>
+            )}
+          </nav>
+          <div className="wd-kb-explorer-tools">
+            <button type="button" className="wd-kb-btn" disabled={archived} onClick={() => { setNewFolderOpen(true); setNameError(''); }}>
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.2 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7ZM8 7v3.5M6.25 8.75h3.5" />
+              </svg>
+              新建文件夹
             </button>
-            {/* 下载原件（M2 优化一）：原件在共享存储里，别人的上传同样可取；没有原件的
-                历史记录由服务端明确报 KB_ORIGINAL_MISSING，这里照原文提示，不静默失败。 */}
-            <button
-              type="button"
-              className="wd-kb-preview-toggle"
-              disabled={downloadBusy === document.id}
-              title="下载这份文档上传时的原始文件"
-              onClick={() => void downloadOne(document)}
-            >
-              {downloadBusy === document.id ? '下载中…' : '下载原件'}
-            </button>
-            <button
-              type="button"
-              className="wd-kb-preview-toggle wd-kb-danger"
-              disabled={archived || removeBusy}
-              onClick={() => { setRemoveError(''); setRemoveTarget(document); }}
-            >
-              删除
-            </button>
-          </header>
-          <small>
-            {document.chunkCount} 块 · 尝试 {document.attempts} · 更新于 {formatDate(document.updatedAt)}
-            {document.status === 'failed' && document.failure !== undefined && ` · ${document.failure.code}`}
-          </small>
-          {document.failure !== undefined && <span className="wd-kb-failure">失败：{document.failure.message}</span>}
-          {document.warnings.length > 0 && <span className="wd-kb-warning">警告：{document.warnings.join('；')}</span>}
-          {previewDoc === document.id && (
-            <div className="wd-kb-preview" aria-label={`分块预览：${document.name}`}>
-              {previewBusy && <div className="wd-kb-state">正在按当前规则预览分块…</div>}
-              {previewError !== '' && <Notice tone="error" onClose={() => setPreviewError('')}>{previewError}</Notice>}
-              {preview !== undefined && (
-                <>
-                  {preview.diagnostics.length > 0 && <p className="wd-kb-warning">诊断：{preview.diagnostics.join('；')}</p>}
-                  {preview.chunks.map((chunk) => (
-                    <article key={chunk.ordinal} className="wd-kb-chunk">
-                      <small>
-                        块 {chunk.ordinal} · 原文 {chunk.start}..{chunk.end}
-                        {chunk.contextHeader !== undefined ? ` · ${chunk.contextHeader}` : ''}
-                      </small>
-                      <pre>{chunk.content}</pre>
-                    </article>
-                  ))}
-                </>
-              )}
-            </div>
-          )}
-        </article>
-      ))}
-      {!searching && documents !== undefined && listing.folders.length === 0 && (filteredDocuments ?? []).length === 0 && (
-        <div className="wd-kb-empty">
-          {listing.breadcrumb.length === 0
-            ? (libraryAvailable
-              ? '该知识库还没有文档。用上方「上传文档」「上传文件夹」或「从资料库登记」选择资料，或让模型用 kb_upload 工具上传。'
-              : '该知识库还没有文档。用上方「上传文档」「上传文件夹」添加 markdown/纯文本资料，或让模型用 kb_upload 工具上传。')
-            : '这个文件夹是空的：可以直接上传文件到当前路径，或用「新建文件夹」继续分层。'}
+            <label className="wd-kb-toggle" title="归档文档默认不列出：它们保留在库里但不再参与检索">
+              <input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.currentTarget.checked)} />
+              显示已归档
+            </label>
+            {/* 库级搜索：跨路径按文件名找，命中后平铺并标出路径。 */}
+            <label className="wd-kb-search-box">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.5" />
+                <path d="m10.5 10.5 3 3" />
+              </svg>
+              <input
+                type="search"
+                value={query}
+                placeholder="在整库里找文件…"
+                aria-label="在整库里找文件"
+                onChange={(event) => setQuery(event.currentTarget.value)}
+              />
+            </label>
+          </div>
         </div>
-      )}
-      {documents === undefined && <div className="wd-kb-state">正在加载…</div>}
+        {selectedCount > 0 && (
+          <div className="wd-kb-batch" role="group" aria-label="已选中的条目">
+            <strong>已选 {selectedCount} 项</strong>
+            <button type="button" disabled={archived} onClick={() => { setMoveError(''); setMoveOpen(true); }}>移动…</button>
+            <button type="button" disabled={archived || selectedDocumentIds.length === 0} onClick={() => void setSelectedArchived(true)}>归档</button>
+            <button type="button" disabled={archived || selectedDocumentIds.length === 0} onClick={() => void setSelectedArchived(false)}>取消归档</button>
+            <button type="button" disabled={selectedDocumentIds.length === 0} onClick={() => void downloadSelected()}>下载原件</button>
+            <button type="button" className="wd-kb-danger" disabled={archived || selectedDocumentIds.length === 0} onClick={() => void removeSelected()}>删除</button>
+            <button type="button" className="wd-kb-batch-clear" onClick={() => setSelected(new Set())}>清除选择</button>
+          </div>
+        )}
+        {searching && (
+          <>
+            <div className="wd-kb-search-banner">
+              <span>全库搜索「{query.trim()}」：命中 {searchHits.length} 篇（点「打开所在文件夹」跳过去）</span>
+              <button type="button" className="wd-kb-row-btn" onClick={() => setQuery('')}>退出搜索</button>
+            </div>
+            {searchHits.length === 0 ? (
+              <div className="wd-kb-empty">整库里没有文件名匹配的文件。</div>
+            ) : (
+              <div className="wd-kb-explorer-list">
+                {searchHits.map(({ document, path }) => (
+                  <div key={document.id} className="wd-kb-item-wrap">
+                    <div className="wd-kb-item-row is-file">
+                      <span className="wd-kb-row-icon file" aria-hidden="true">
+                        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M9.5 2H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V5.5L9.5 2Z" />
+                          <path d="M9.5 2v3.5H13" />
+                        </svg>
+                      </span>
+                      <div className="wd-kb-row-main">
+                        <div className="wd-kb-row-title">
+                          <strong title={document.name}>{displayDocumentName(document.name)}</strong>
+                          <i className={`wd-kb-status ${document.status}`}>{STATUS_LABELS[document.status]}</i>
+                        </div>
+                        <div className="wd-kb-row-sub">
+                          <span title={path === '' ? '根目录' : path}>位置：{path === '' ? '全部文件' : path}</span>
+                        </div>
+                      </div>
+                      <div className="wd-kb-row-actions">
+                        <button
+                          type="button"
+                          className="wd-kb-row-btn"
+                          onClick={() => { setCurrentFolderId(document.folderId); setQuery(''); }}
+                        >
+                          打开所在文件夹
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+        {!searching && documents !== undefined && (listing.folders.length > 0 || (filteredDocuments ?? []).length > 0) && (
+          <div className="wd-kb-explorer-head">
+            <label>
+              <input
+                type="checkbox"
+                checked={selectedCount > 0 && selectedCount >= listing.folders.length + filteredDocuments.length}
+                onChange={() => toggleSelectAll()}
+              />
+              全选
+            </label>
+            <span className="wd-kb-head-count">
+              {listing.folders.length > 0 ? `${listing.folders.length} 个文件夹` : ''}
+              {listing.folders.length > 0 && filteredDocuments.length > 0 ? ' · ' : ''}
+              {filteredDocuments.length > 0 ? `${filteredDocuments.length} 份文档` : ''}
+            </span>
+          </div>
+        )}
+        {!searching && (
+          <div className="wd-kb-explorer-list">
+            {listing.folders.map((row, folderIndex) => {
+              const record = folders.find((folder) => folder.id === row.id);
+              const selectionKey = keyOfFolder(row.id);
+              return (
+                <div key={row.id} className="wd-kb-item-wrap">
+                  <div
+                    className="wd-kb-item-row is-folder"
+                    data-picked={selected.has(selectionKey) ? '' : undefined}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setCurrentFolderId(row.id)}
+                    onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') setCurrentFolderId(row.id); }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selected.has(selectionKey)}
+                      aria-label={`选择文件夹 ${row.name}`}
+                      onClick={(event) => { event.stopPropagation(); toggleSelect(selectionKey, folderIndex, event.shiftKey); }}
+                      onChange={() => undefined}
+                    />
+                    <span className="wd-kb-row-icon folder" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" fillOpacity="0.18" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.2 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z" />
+                      </svg>
+                    </span>
+                    <div className="wd-kb-row-main">
+                      <div className="wd-kb-row-title">
+                        <strong title={row.name}>{row.name}</strong>
+                        <span className="wd-kb-row-pill">{row.total} 项</span>
+                        {row.failed > 0 && <span className="wd-kb-row-pill bad">{row.failed} 失败</span>}
+                      </div>
+                    </div>
+                    <div className="wd-kb-row-actions">
+                      <button type="button" className="wd-kb-row-btn" onClick={(event) => { event.stopPropagation(); setCurrentFolderId(row.id); }}>打开</button>
+                      <button
+                        type="button"
+                        className="wd-kb-row-btn"
+                        disabled={archived || record === undefined}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          if (record !== undefined) { setNameError(''); setRenameTarget(record); }
+                        }}
+                      >
+                        重命名
+                      </button>
+                      <button
+                        type="button"
+                        className="wd-kb-row-btn wd-kb-danger"
+                        disabled={archived || record === undefined}
+                        onClick={(event) => { event.stopPropagation(); if (record !== undefined) void removeFolder(record); }}
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            {(filteredDocuments ?? []).map((document, fileIndex) => (
+              <article key={document.id} className="wd-kb-item-wrap">
+                <div
+                  className="wd-kb-item-row is-file"
+                  data-picked={selected.has(keyOfDocument(document.id)) ? '' : undefined}
+                >
+                  <input
+                    type="checkbox"
+                    checked={selected.has(keyOfDocument(document.id))}
+                    aria-label={`选择文件 ${document.name}`}
+                    onClick={(event) => toggleSelect(keyOfDocument(document.id), listing.folders.length + fileIndex, event.shiftKey)}
+                    onChange={() => undefined}
+                  />
+                  <span className="wd-kb-row-icon file" aria-hidden="true">
+                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M9.5 2H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V5.5L9.5 2Z" />
+                      <path d="M9.5 2v3.5H13" />
+                    </svg>
+                  </span>
+                  <div className="wd-kb-row-main">
+                    <div className="wd-kb-row-title">
+                      <strong title={document.name}>{displayDocumentName(document.name)}</strong>
+                      <i className={`wd-kb-status ${document.status}`}>{STATUS_LABELS[document.status]}</i>
+                      {document.archivedAt !== undefined && <span className="wd-kb-row-pill archived">已归档</span>}
+                      {/* 元数据标签（2026-11-11 需求 ②）：登记的键值随文档展示，chip 样式与状态徽标同语言。 */}
+                      {Object.entries(document.metadata ?? {}).map(([key, value]) => (
+                        <i key={key} className="wd-kb-meta-tag" title={`${key}: ${value}`}>
+                          {key}: {displayDocumentName(value)}
+                        </i>
+                      ))}
+                    </div>
+                    <div className="wd-kb-row-sub">
+                      <span>{document.chunkCount} 块</span>
+                      <span>·</span>
+                      <span>尝试 {document.attempts}</span>
+                      <span>·</span>
+                      <span>更新于 {formatDate(document.updatedAt)}</span>
+                      {document.status === 'failed' && document.failure !== undefined && (
+                        <>
+                          <span>·</span>
+                          <span>{document.failure.code}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="wd-kb-row-actions">
+                    <button
+                      type="button"
+                      className="wd-kb-row-btn"
+                      aria-expanded={previewDoc === document.id}
+                      disabled={previewBusy && previewDoc === document.id}
+                      onClick={() => void togglePreview(document.id)}
+                    >
+                      {previewDoc === document.id ? '收起预览' : previewBusy && previewDoc === document.id ? '解析中…' : '分块预览'}
+                    </button>
+                    {/* 下载原件（M2 优化一）：原件在共享存储里，别人的上传同样可取；没有原件的
+                        历史记录由服务端明确报 KB_ORIGINAL_MISSING，这里照原文提示，不静默失败。 */}
+                    <button
+                      type="button"
+                      className="wd-kb-row-btn"
+                      disabled={downloadBusy === document.id}
+                      title="下载这份文档上传时的原始文件"
+                      onClick={() => void downloadOne(document)}
+                    >
+                      {downloadBusy === document.id ? '下载中…' : '下载原件'}
+                    </button>
+                    <button
+                      type="button"
+                      className="wd-kb-row-btn wd-kb-danger"
+                      disabled={archived || removeBusy}
+                      onClick={() => { setRemoveError(''); setRemoveTarget(document); }}
+                    >
+                      删除
+                    </button>
+                  </div>
+                </div>
+                {(document.failure !== undefined || document.warnings.length > 0) && (
+                  <div className="wd-kb-row-alerts">
+                    {document.failure !== undefined && <span className="wd-kb-failure">失败：{document.failure.message}</span>}
+                    {document.warnings.length > 0 && <span className="wd-kb-warning">警告：{document.warnings.join('；')}</span>}
+                  </div>
+                )}
+                {previewDoc === document.id && (
+                  <div className="wd-kb-preview" aria-label={`分块预览：${document.name}`}>
+                    {previewBusy && <div className="wd-kb-state">正在按当前规则预览分块…</div>}
+                    {previewError !== '' && <Notice tone="error" onClose={() => setPreviewError('')}>{previewError}</Notice>}
+                    {preview !== undefined && (
+                      <>
+                        {preview.diagnostics.length > 0 && <p className="wd-kb-warning">诊断：{preview.diagnostics.join('；')}</p>}
+                        {preview.chunks.map((chunk) => (
+                          <article key={chunk.ordinal} className="wd-kb-chunk">
+                            <small>
+                              块 {chunk.ordinal} · 原文 {chunk.start}..{chunk.end}
+                              {chunk.contextHeader !== undefined ? ` · ${chunk.contextHeader}` : ''}
+                            </small>
+                            <pre>{chunk.content}</pre>
+                          </article>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+        {!searching && documents !== undefined && listing.folders.length === 0 && (filteredDocuments ?? []).length === 0 && (
+          <div className="wd-kb-empty">
+            {listing.breadcrumb.length === 0
+              ? (libraryAvailable
+                ? '该知识库还没有文档。用上方「上传文档」「上传文件夹」或「从资料库登记」选择资料，或让模型用 kb_upload 工具上传。'
+                : '该知识库还没有文档。用上方「上传文档」「上传文件夹」添加 markdown/纯文本资料，或让模型用 kb_upload 工具上传。')
+              : '这个文件夹是空的：可以直接上传文件到当前路径，或用「新建文件夹」继续分层。'}
+          </div>
+        )}
+        {documents === undefined && <div className="wd-kb-state">正在加载…</div>}
+      </div>
       {newFolderOpen && (
         <FolderNameDialog
           title="新建文件夹"
