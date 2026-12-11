@@ -3,13 +3,19 @@ import type { DocBlock, DocTemplate, FontSpec, OfficialDoc } from '../types.js';
 import { resolveTemplate } from '../templates/index.js';
 
 /**
- * 同源轻量 HTML + CSS 真·多页 A4 纸面预览器。
+ * 同源轻量 HTML + CSS 真·多页 A4 纸面预览器（严格 1:1 物理比例，对齐 WPS / Word）。
  *
- * 直接消费 `DocTemplate`（与 `export/docx.ts` 共享同一模板定义），按 A4 比例拆分为多张独立白纸：
+ * - 纸宽、纸高、页边距、字号与行距全部乘以同一个 `scale`（不再让纸宽 1.0× 而字号 0.88×），
+ *   确保任何缩放下每行字数恒定对齐国标 28 字 / 省动防 27 字；
+ * - 结合显式分页（文后附件另起一页）与按版心行容量自动分页（GB/T 9704 约 22 行/页、省动防约 22-23 行/页），
+ *   长篇公文自动拆分为多张独立 A4 白纸；
  * - 纸面在亮/暗色模式下均锁定纯白纸黑字，不渲染任何虚假虚线或占位提示；
- * - 遇到文后附件（`appendix_label` / 独立 `appendix_title`）真正另起一张独立 A4 白纸；
  * - 每页底部按真实奇偶页渲染外侧页码（单页居右空一字、双页居左空一字）。
  */
+
+const MM_TO_PX = 96 / 25.4;
+const PT_TO_PX = 96 / 72;
+const MM_TO_PT = 72 / 25.4;
 
 function fontFamilyCss(font: FontSpec): string {
   const fallbacks: string[] = [font.eastAsia];
@@ -40,19 +46,114 @@ function renderInlineBoldNodes(text: string): React.ReactNode {
 
 const HEADER_KINDS = new Set<DocBlock['kind']>(['security_level', 'header_org', 'doc_number', 'signer']);
 
-/** 按真实分页规则（文后附件另起一页）将正文块拆分为多页。 */
-function splitBlocksIntoPages(blocks: readonly DocBlock[]): DocBlock[][] {
+/** 估算字符串的等效全角汉字宽度（ASCII 按 0.52 字宽折算，剥离 ** 标记）。 */
+function weightedCharLength(text: string): number {
+  const clean = text.replace(/\*\*/g, '');
+  let width = 0;
+  for (const ch of clean) {
+    width += ch.charCodeAt(0) <= 0x7f ? 0.52 : 1;
+  }
+  return width;
+}
+
+/** 估算单个块在版心内占用的行数（含块前空行）。 */
+function estimateBlockLines(
+  block: DocBlock,
+  prevKind: DocBlock['kind'] | undefined,
+  charsPerLine: number,
+  template: DocTemplate,
+): number {
+  switch (block.kind) {
+    case 'salutation':
+      return Math.max(1, Math.ceil(weightedCharLength(block.text) / charsPerLine));
+    case 'heading':
+    case 'paragraph':
+      return Math.max(1, Math.ceil((template.firstLineIndentChars + weightedCharLength(block.text)) / charsPerLine));
+    case 'attachment_note': {
+      const gap = prevKind !== 'attachment_note' ? template.attachmentNote.blankLinesBefore : 0;
+      const effCols = Math.max(10, charsPerLine - template.attachmentNote.indentChars);
+      return gap + Math.max(1, Math.ceil(weightedCharLength(block.text) / effCols));
+    }
+    case 'signature': {
+      const gap = prevKind !== 'signature' ? 2 : 0;
+      const lines = block.text.split(/\\r\\n|\\n|\r?\n/).filter((s) => s.trim()).length || 1;
+      return gap + lines;
+    }
+    case 'date':
+    case 'contact':
+      return 1;
+    case 'cc': {
+      const gap = prevKind !== 'cc' ? 1 : 0;
+      const effCols = Math.max(10, charsPerLine - template.ccHangingChars);
+      return gap + Math.max(1, Math.ceil(weightedCharLength(block.text) / effCols));
+    }
+    case 'appendix_label':
+      return 1;
+    case 'appendix_title':
+      return 2;
+    case 'table': {
+      if (!block.table) return 1;
+      const headerRows = block.table.headers.length > 0 ? 1 : 0;
+      return headerRows + block.table.rows.length * 1.4 + 1;
+    }
+    default:
+      return 1;
+  }
+}
+
+/**
+ * 结合显式分页（文后附件另起一页）与版心行容量自动分页，把文档块拆分为多张独立 A4 页面。
+ */
+function paginateBlocks(
+  doc: OfficialDoc,
+  template: DocTemplate,
+  hasElectronicHeader: boolean,
+  securityCount: number,
+  titleLineCount: number,
+): DocBlock[][] {
+  const contentWidthMm = template.paper.widthMm - template.marginMm.left - template.marginMm.right;
+  const contentHeightMm = template.paper.heightMm - template.marginMm.top - template.marginMm.bottom;
+  const charsPerLine = Math.max(16, Math.floor((contentWidthMm * MM_TO_PT) / template.fonts.body.sizePt));
+  const linesPerPage = Math.max(12, Math.floor((contentHeightMm * MM_TO_PT) / template.lineSpacingPt));
+
+  let usedLines = 0;
+  if (hasElectronicHeader) {
+    usedLines += 4.5 + securityCount;
+  } else if (doc.reserveHeaderSpace && template.titleBlankLinesBefore > 0) {
+    usedLines += template.titleBlankLinesBefore;
+  }
+  usedLines += titleLineCount * 1.2 + 1;
+
   const pages: DocBlock[][] = [[]];
   let prevKind: DocBlock['kind'] | undefined;
 
-  for (const block of blocks) {
+  for (const block of doc.blocks) {
     if (HEADER_KINDS.has(block.kind)) continue;
-    const startsNewPage =
+
+    const explicitBreak =
       block.kind === 'appendix_label' || (block.kind === 'appendix_title' && prevKind !== 'appendix_label');
-    if (startsNewPage && pages[pages.length - 1]!.length > 0) {
-      pages.push([]);
+    const blockLines = estimateBlockLines(block, prevKind, charsPerLine, template);
+    const currentPage = pages[pages.length - 1]!;
+
+    if (explicitBreak && (currentPage.length > 0 || pages.length === 1)) {
+      if (currentPage.length > 0) {
+        pages.push([block]);
+        usedLines = blockLines;
+      } else {
+        currentPage.push(block);
+        usedLines += blockLines;
+      }
+      prevKind = block.kind;
+      continue;
     }
-    pages[pages.length - 1]!.push(block);
+
+    if (currentPage.length > 0 && usedLines + blockLines > linesPerPage) {
+      pages.push([block]);
+      usedLines = estimateBlockLines(block, undefined, charsPerLine, template);
+    } else {
+      currentPage.push(block);
+      usedLines += blockLines;
+    }
     prevKind = block.kind;
   }
 
@@ -61,9 +162,9 @@ function splitBlocksIntoPages(blocks: readonly DocBlock[]): DocBlock[][] {
 
 export const paperPreviewCss = `
 .wd-ow-paper-wrap{display:block;box-sizing:border-box;background:var(--ow-paper-backdrop,#e5e7eb);padding:18px 16px;overflow:auto}
-.wd-ow-paper-wrap[data-compact="true"]{padding:12px;max-height:380px}
-.wd-ow-paper-stack{display:flex;flex-direction:column;align-items:center;gap:20px;width:100%}
-.wd-ow-paper{background:#ffffff !important;color:#000000 !important;color-scheme:light;box-shadow:0 4px 18px rgba(0,0,0,0.22);border-radius:2px;box-sizing:border-box;width:100%;max-width:794px;height:auto;display:flex;flex-direction:column;text-align:justify}
+.wd-ow-paper-wrap[data-compact="true"]{padding:12px;max-height:400px}
+.wd-ow-paper-stack{display:flex;flex-direction:column;align-items:center;gap:20px;width:max-content;min-width:100%}
+.wd-ow-paper{background:#ffffff !important;color:#000000 !important;color-scheme:light;box-shadow:0 4px 18px rgba(0,0,0,0.22);border-radius:2px;box-sizing:border-box;flex:0 0 auto;display:flex;flex-direction:column;text-align:justify}
 .wd-ow-paper-content{flex:1 1 auto}
 .wd-ow-paper h1,.wd-ow-paper p,.wd-ow-paper td,.wd-ow-paper th,.wd-ow-paper strong{color:inherit}
 .wd-ow-header-space{display:block;pointer-events:none}
@@ -71,7 +172,7 @@ export const paperPreviewCss = `
 .wd-ow-docnum-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 .wd-ow-table{width:100%;border-collapse:collapse;margin:10px 0}
 .wd-ow-table th,.wd-ow-table td{border:1px solid #000000;padding:6px 8px;text-align:center;vertical-align:middle}
-.wd-ow-footer-preview{margin-top:24px;display:flex;color:#000000}
+.wd-ow-footer-preview{margin-top:16px;display:flex;color:#000000}
 `;
 
 export function OfficialDocPaper({
@@ -84,16 +185,17 @@ export function OfficialDocPaper({
   readonly compact?: boolean;
 }): React.ReactElement {
   const template = templateProp ?? resolveTemplate(doc.templateId);
-  // A4 210mm × 297mm ≈ 794px × 1123px (96dpi)，1mm ≈ 3.78px
-  const scale = compact ? 0.72 : 0.88;
-  const pxPerMm = 3.78 * scale;
-  const ptToPx = (pt: number) => `${(pt * 1.333 * scale).toFixed(1)}px`;
+  // 严格等比缩放：纸宽、纸高、页边距、字号与行距全部同乘 scale，彻底对齐 WPS/Word 每行字数与行距
+  const scale = compact ? 0.78 : 0.92;
+  const pxPerMm = MM_TO_PX * scale;
+  const ptToPx = (pt: number) => `${(pt * PT_TO_PX * scale).toFixed(2)}px`;
 
+  const paperWidthPx = Math.round(template.paper.widthMm * pxPerMm);
+  const paperHeightPx = Math.round(template.paper.heightMm * pxPerMm);
   const padTop = Math.round(template.marginMm.top * pxPerMm);
   const padRight = Math.round(template.marginMm.right * pxPerMm);
   const padBottom = Math.round(template.marginMm.bottom * pxPerMm);
   const padLeft = Math.round(template.marginMm.left * pxPerMm);
-  const pageMinHeight = compact ? 360 : Math.round(template.paper.heightMm * pxPerMm);
   const lineHeight = ptToPx(template.lineSpacingPt);
 
   const fontStyle = (font: FontSpec): React.CSSProperties => ({
@@ -121,7 +223,13 @@ export function OfficialDocPaper({
     headerSpec && (securityBlocks.length > 0 || orgBlock || docNumBlock || signerBlock),
   );
 
-  const pages = splitBlocksIntoPages(doc.blocks);
+  const pages = paginateBlocks(
+    doc,
+    template,
+    hasElectronicHeaderContent,
+    securityBlocks.length,
+    Math.max(1, titleLines.length),
+  );
 
   const renderBlock = (block: DocBlock, prev: DocBlock['kind'] | undefined): React.ReactNode => {
     switch (block.kind) {
@@ -307,8 +415,9 @@ export function OfficialDocPaper({
               className="wd-ow-paper"
               data-page-number={pageNo}
               style={{
+                width: `${paperWidthPx}px`,
+                minHeight: `${paperHeightPx}px`,
                 padding: `${padTop}px ${padRight}px ${Math.max(12, Math.round(padBottom * 0.65))}px ${padLeft}px`,
-                minHeight: `${pageMinHeight}px`,
               }}
             >
               <div className="wd-ow-paper-content">
@@ -366,7 +475,7 @@ export function OfficialDocPaper({
                         className="wd-ow-header-space"
                         aria-hidden="true"
                         style={{
-                          height: `${Math.round(template.titleBlankLinesBefore * template.lineSpacingPt * 1.333 * scale)}px`,
+                          height: `${Math.round(template.titleBlankLinesBefore * template.lineSpacingPt * PT_TO_PX * scale)}px`,
                         }}
                       />
                     ) : null}
