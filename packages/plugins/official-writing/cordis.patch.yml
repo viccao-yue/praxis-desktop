@@ -1,15 +1,14 @@
-# 公文写作插件（D18/P1-14，OW-10 起提供可装配入口）。
+# 公文轻 RT 插件（M4，依据 B4-001）。
 #
 # Host 插件 `workdsh-plugin-official-writing`：
-# - 自带唯一业务服务 `workdshOfficialWriting`（存储域 `workdsh_official_writing`）；
-# - integration scope `workdsh-official-writing-tools` 等官方 `tools` 注册 7 个 Agent 工具；
-# - integration scope `workdsh-official-writing-remote` 等官方 `connection` 挂载
-#   `/api/workdsh-official-writing` 页面桥（对内通道，仅服务自身 Web UI）。
+# - 托管公文对象存储 `OfficialDocStore`（`<DSH_HOME>/workdsh-official-docs/docs.json`）；
+# - 注册 3 个精简轻 RT 工具（`doc_create` / `doc_edit` / `doc_read`），不设模型导出工具；
+# - 挂载页面桥 `/api/workdsh-official-doc`（模板列表、对象读写、检查、导入/导出 `.docx`）；
+# - 全会话注入精简公文写作引导词（引导使用 `doc_*` 工具与 ```doc-ref 围栏）。
 #
-# Web Client（同包 `./client` 出口，经 dsh.client 注入浏览器侧）：
-# - `main` 面板 `workdsh-official-writing` 与 `sidebar.panellist` 同 key 配对；
-# - 面板与工具对应同一业务服务，无第二套状态真源。
-# 交付形态为 dsh web：不声明 MCP server，不提供对外 MCP 端点。
+# Web Client（`./client`）：
+# - `conversation.chat.markdown.fence`（`key: doc-ref`）正文内联公文预览与导出卡片；
+# - `main` + `sidebar.panellist`（`workdsh-official-writing`）轻量双栏公文工作台。
 - insert:
     - id: workdsh-official-writing
       name: workdsh-plugin-official-writing

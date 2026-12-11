@@ -1,13 +1,17 @@
 import JSZip from 'jszip';
-import type { OfficeBlockInput, OfficeDocumentLayout } from 'workdsh-contracts/office';
+import type { DocBlock, DocTableData, DocTemplate, FontSpec, OfficialDoc } from '../types.js';
+import { resolveTemplate } from '../templates/index.js';
 
 /**
- * 公文 `.docx` 生成器：区块 + GB/T 9704 版式 → OOXML 字节（纯函数）。
+ * 模板驱动的纯函数 OOXML `.docx` 生成器（WPS / Microsoft Office 兼容）。
  *
- * 写作插件自带导出，因为 `workdsh-plugin-office` 不在组合里；页面点导出当场拿字节。
- * 支持页面/页边距/固定行距/首行缩进/页码/页眉页脚、段落缩进与悬挂、run 字体字号与
- * 加粗/斜体/下划线/删除线、表格与列表；不支持图片与图表（公文正文不含）。
+ * 零外部进程、仅依赖 `jszip`；固定 zip 时间戳保证相同输入生成逐字节一致的 `.docx`。
+ * 支持 GB/T 9704 电子红头版头（密级、红头发文机关标志、发文字号、签发人、通栏红色分隔线）
+ * 与省动防内部公文（套红头留白、双行标题、行内加粗、联系人居中、分页文后附件表格、抄送悬挂）。
  */
+
+const DOCX_MIME_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const FIXED_ZIP_DATE = new Date('1980-01-01T00:00:00.000Z');
 
 const xml = (text: string): string =>
   text
@@ -18,253 +22,560 @@ const xml = (text: string): string =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
 
-/** 1 mm = 1440/25.4 twips。 */
+/** 1 mm = 1440 / 25.4 twips */
 const mmToTwips = (mm: number): number => Math.round((mm * 1440) / 25.4);
-/** 字号用半磅（`w:sz`）。 */
+/** 1 pt = 20 twips */
+const ptToTwips = (pt: number): number => Math.round(pt * 20);
+/** 字号半磅（w:sz） */
 const ptToHalfPoints = (pt: number): number => Math.round(pt * 2);
-/** 按字号折算的字符数 → twips 首行缩进（1 pt = 20 twips）。 */
+/** 按字号折算字符数 → twips */
 const charsToTwips = (chars: number, sizePt: number): number => Math.round(chars * sizePt * 20);
 
-const DOCX_MIME_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-
-/** 渲染入参：标题 + 区块 + 可选版式。与 office `renderDocx` 的语义一一对应。 */
-export interface OfficialDocxInput {
-  readonly title: string;
-  readonly blocks: OfficeBlockInput[];
-  readonly layout?: OfficeDocumentLayout;
-}
-
-/** 渲染产物。`bytes` 为纯 `.docx`（OOXML zip），`fileName` 已做文件系统安全化。 */
-export interface OfficialDocxBytes {
+export interface RenderedDocx {
   readonly bytes: Uint8Array;
   readonly fileName: string;
   readonly mimeType: typeof DOCX_MIME_TYPE;
 }
 
-/** `.docx` 下载文件名（标题 → 文件系统安全名）。与 office 的 `docxFileName` 同规则。 */
+/** 文件系统安全的 `.docx` 下载名。 */
 export function docxFileName(title: string): string {
   const stem = title
+    .replace(/\\r\\n|\\n|\r?\n/g, '')
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
     .replace(/[. ]+$/g, '')
     .slice(0, 120);
   return `${stem || '公文'}.docx`;
 }
 
-/**
- * 区块 + 版式 → `.docx`。
- *
- * 固定 zip 内每个部件的时间戳（1980-01-01），因此同一份冻结内容重试时产出
- * **逐字节相同**的文档——幂等、可对账、可缓存。
- *
- * @param input 标题、区块与可选 GB/T 9704 版式。
- * @returns docx 字节与交付元数据。
- */
-export async function renderOfficialDocx(input: OfficialDocxInput): Promise<OfficialDocxBytes> {
-  const zip = new JSZip();
-  const layout = input.layout;
-  const numbers: { abstract: string; num: string }[] = [];
-  const listStack: { type: string; start: number; numId: number }[] = [];
-
-  function paragraphXml(block: OfficeBlockInput, firstLine?: { chars: number; twips: number }, charTwips = 240): string {
-    const paragraph: string[] = [];
-    if (block.type === 'heading') paragraph.push(`<w:pStyle w:val="Heading${block.level ?? 1}"/>`);
-    const style = block.style;
-    if (style?.alignment) paragraph.push(`<w:jc w:val="${style.alignment === 'justify' ? 'both' : style.alignment}"/>`);
-    if (style?.lineHeight) paragraph.push(`<w:spacing w:line="${Math.round(style.lineHeight * 240)}" w:lineRule="auto"/>`);
-    const list = block.list;
-    if (!list) listStack.length = 0;
-    else {
-      listStack.length = Math.min(listStack.length, list.depth + 1);
-      const previous = listStack[list.depth];
-      const start = list.start ?? 1;
-      if (!previous || previous.type !== list.type || previous.start !== start) {
-        listStack.length = list.depth;
-        const numId = numbers.length + 1;
-        const levels = Array.from({ length: 6 }, (_, level) =>
-          `<w:lvl w:ilvl="${level}"><w:start w:val="1"/><w:numFmt w:val="${list.type === 'bullet' ? 'bullet' : 'decimal'}"/><w:lvlText w:val="${list.type === 'bullet' ? ['•', '◦', '▪'][level % 3] : `%${level + 1}.`}"/><w:lvlJc w:val="left"/><w:pPr><w:tabs><w:tab w:val="num" w:pos="${720 * (level + 1)}"/></w:tabs><w:ind w:left="${720 * (level + 1)}" w:hanging="360"/></w:pPr></w:lvl>`).join('');
-        numbers.push({
-          abstract: `<w:abstractNum w:abstractNumId="${numId}"><w:multiLevelType w:val="multilevel"/>${levels}</w:abstractNum>`,
-          num: `<w:num w:numId="${numId}"><w:abstractNumId w:val="${numId}"/><w:lvlOverride w:ilvl="${list.depth}"><w:startOverride w:val="${start}"/></w:lvlOverride></w:num>`,
-        });
-        listStack.push({ type: list.type, start, numId });
-      }
-      if (!list.continuation) paragraph.push(`<w:numPr><w:ilvl w:val="${list.depth}"/><w:numId w:val="${listStack[list.depth]!.numId}"/></w:numPr>`);
-    }
-    const left = (list ? 720 * (list.depth + 1) : 0) + (style?.indent ?? 0) * 360 + (style?.indentChars ? Math.round(style.indentChars * charTwips) : 0);
-    const hanging = style?.hangingChars ? Math.round(style.hangingChars * charTwips) : 0;
-    const indAttrs: string[] = [];
-    const bodyLeft = hanging ? Math.max(left, hanging) : left;
-    if (bodyLeft) indAttrs.push(`w:left="${bodyLeft}"`);
-    if (hanging) indAttrs.push(`w:hanging="${hanging}"`);
-    if (list && !list.continuation) indAttrs.push('w:hanging="360"');
-    if (firstLine && !hanging && !style?.indentChars) {
-      indAttrs.push(`w:firstLineChars="${firstLine.chars * 100}"`, `w:firstLine="${firstLine.twips}"`);
-    }
-    if (indAttrs.length) paragraph.push(`<w:ind ${indAttrs.join(' ')}/>`);
-    const runs = block.runs
-      .map((run) => {
-        const marks = run.marks
-          .map((mark) => ({ bold: '<w:b/>', italic: '<w:i/>', underline: '<w:u w:val="single"/>', strike: '<w:strike/>' })[mark])
-          .join('');
-        const runStyle = run.style;
-        const props = marks
-          + (runStyle?.fontFamily ? `<w:rFonts w:ascii="${xml(runStyle.fontFamily)}" w:hAnsi="${xml(runStyle.fontFamily)}" w:eastAsia="${xml(runStyle.fontFamily)}"/>` : '')
-          + (runStyle?.fontSize ? `<w:sz w:val="${Math.round(runStyle.fontSize * 2)}"/><w:szCs w:val="${Math.round(runStyle.fontSize * 2)}"/>` : '')
-          + (runStyle?.color ? `<w:color w:val="${runStyle.color.slice(1)}"/>` : '')
-          + (runStyle?.backgroundColor ? `<w:shd w:val="clear" w:fill="${runStyle.backgroundColor.slice(1)}"/>` : '');
-        const text = run.text.split(/\r\n|\r|\n/).map((line) => `<w:t xml:space="preserve">${xml(line)}</w:t>`).join('<w:br/>');
-        return `<w:r><w:rPr>${props}</w:rPr>${text}</w:r>`;
-      })
-      .join('');
-    return `<w:p>${paragraph.length ? `<w:pPr>${paragraph.join('')}</w:pPr>` : ''}${runs}</w:p>`;
-  }
-
-  function blockXml(block: OfficeBlockInput, firstLine?: { chars: number; twips: number }, charTwips = 240): string {
-    if (!block) throw new Error('ow/export-failed: 文档结构不完整，无法导出。');
-    if (block.type === 'image' || block.type === 'chart') {
-      // 公文导出链不产图片/图表块；静默丢弃会让用户以为内容丢失，因此明确失败。
-      throw new Error(`ow/export-failed: 公文导出不支持 ${block.type} 块。`);
-    }
-    if (block.type !== 'table') return paragraphXml(block, firstLine, charTwips);
-    listStack.length = 0;
-    const rows = block.table!.rows;
-    const grid: ({ cell: (typeof rows)[number]['cells'][number]; origin: boolean } | undefined)[][] = rows.map(() => []);
-    rows.forEach((row, y) => {
-      let x = 0;
-      row.cells.forEach((cell) => {
-        while (grid[y]![x]) x += 1;
-        for (let dy = 0; dy < cell.rowspan; dy += 1) for (let dx = 0; dx < cell.colspan; dx += 1) grid[y + dy]![x + dx] = { cell, origin: dy === 0 };
-        x += cell.colspan;
-      });
-    });
-    const width = grid[0]!.length;
-    const widths = Array.from({ length: width }, (_, x) => {
-      for (const row of grid) {
-        let col = 0;
-        while (col < row.length) {
-          const slot = row[col]!;
-          if (x >= col && x < col + slot.cell.colspan && slot.cell.colwidth?.[x - col]) return slot.cell.colwidth[x - col]! * 15;
-          col += slot.cell.colspan;
-        }
-      }
-      return Math.floor(9746 / width);
-    });
-    const borders = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map((side) => `<w:${side} w:val="single" w:sz="4" w:color="C7CED8"/>`).join('');
-    return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblLayout w:type="fixed"/><w:tblBorders>${borders}</w:tblBorders></w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${grid.map((row) => {
-      const cells: string[] = [];
-      for (let x = 0; x < width;) {
-        const { cell, origin } = row[x]!;
-        const props = `<w:tcW w:w="${widths.slice(x, x + cell.colspan).reduce((a, b) => a + b, 0)}" w:type="dxa"/>${cell.colspan > 1 ? `<w:gridSpan w:val="${cell.colspan}"/>` : ''}${cell.rowspan > 1 ? `<w:vMerge${origin ? ' w:val="restart"' : ''}/>` : ''}${cell.header ? '<w:shd w:fill="F0F3F8"/>' : ''}`;
-        listStack.length = 0;
-        cells.push(`<w:tc><w:tcPr>${props}</w:tcPr>${origin ? cell.paragraphs.map((p) => paragraphXml(p)).join('') : '<w:p/>'}</w:tc>`);
-        x += cell.colspan;
-      }
-      return `<w:tr>${row.every((slot) => slot?.cell.header) ? '<w:trPr><w:tblHeader/></w:trPr>' : ''}${cells.join('')}</w:tr>`;
-    }).join('')}</w:tbl>`;
-  }
-
-  const body = input.blocks.map((block) => {
-    // 首行缩进只作用于未显式排版（非居中、无自定义缩进）的普通段落——公文标题居中、
-    // 附件说明左空 N 字、抄送悬挂对齐等自带 ind，不再叠加全局首行缩进。
-    const firstLine = layout?.firstLineIndentChars != null && block.type === 'paragraph' && !block.list
-      && block.style?.alignment !== 'center' && block.style?.indentChars == null && block.style?.hangingChars == null
-      ? { chars: layout.firstLineIndentChars, twips: charsToTwips(layout.firstLineIndentChars, layout.defaultFont?.sizePt ?? 12) }
-      : undefined;
-    return blockXml(block, firstLine, (layout?.defaultFont?.sizePt ?? 12) * 20);
-  }).join('');
-
-  // ── 版式部件：页眉页脚、PAGE 域、奇偶页外侧对齐 ──────────────────
-  const WNS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
-  const layoutOverrides: string[] = [];
-  const layoutRels: string[] = [];
-  const outside = layout?.pageNumber?.alignment === 'outside';
-  const pageFontRPr = (font: string, sizePt: number) =>
-    `<w:rPr><w:rFonts w:ascii="${xml(font)}" w:hAnsi="${xml(font)}" w:eastAsia="${xml(font)}"/><w:sz w:val="${ptToHalfPoints(sizePt)}"/><w:szCs w:val="${ptToHalfPoints(sizePt)}"/></w:rPr>`;
-  const textRuns = (part: { text: string; fontEastAsia: string; sizePt: number }) =>
-    part.text.split(/\r\n|\r|\n/).map((line) => `<w:r>${pageFontRPr(part.fontEastAsia, part.sizePt)}<w:t xml:space="preserve">${xml(line)}</w:t></w:r>`).join('<w:br/>');
-  const pageNumberRuns = (pageNumber: NonNullable<OfficeDocumentLayout['pageNumber']>) => {
-    const rPr = pageFontRPr(pageNumber.fontEastAsia, pageNumber.sizePt);
-    const field = `<w:r>${rPr}<w:fldChar w:fldCharType="begin"/></w:r><w:r>${rPr}<w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r>${rPr}<w:fldChar w:fldCharType="separate"/></w:r><w:r>${rPr}<w:t>1</w:t></w:r><w:r>${rPr}<w:fldChar w:fldCharType="end"/></w:r>`;
-    return pageNumber.decorator === '一字线'
-      ? `<w:r>${rPr}<w:t xml:space="preserve">— </w:t></w:r>${field}<w:r>${rPr}<w:t xml:space="preserve"> —</w:t></w:r>`
-      : field;
-  };
-  if (layout?.header) {
-    const part = `<?xml version="1.0" encoding="UTF-8"?><w:hdr ${WNS}><w:p><w:pPr><w:jc w:val="center"/></w:pPr>${textRuns(layout.header)}</w:p></w:hdr>`;
-    zip.file('word/header1.xml', part);
-    layoutOverrides.push('<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>');
-    layoutRels.push('<Relationship Id="header1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>');
-    if (outside) {
-      zip.file('word/header2.xml', part);
-      layoutOverrides.push('<Override PartName="/word/header2.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>');
-      layoutRels.push('<Relationship Id="header2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header2.xml"/>');
-    }
-  }
-  if (layout?.footer || layout?.pageNumber) {
-    const footer = layout.footer;
-    const pageNumber = layout.pageNumber;
-    const part = (jc: string) => `<?xml version="1.0" encoding="UTF-8"?><w:ftr ${WNS}><w:p><w:pPr><w:jc w:val="${jc}"/></w:pPr>${footer ? textRuns(footer) : ''}${pageNumber ? pageNumberRuns(pageNumber) : ''}</w:p></w:ftr>`;
-    zip.file('word/footer1.xml', part(pageNumber ? (outside ? 'right' : 'center') : 'center'));
-    layoutOverrides.push('<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>');
-    layoutRels.push('<Relationship Id="footer1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>');
-    if (outside) {
-      zip.file('word/footer2.xml', part('left'));
-      layoutOverrides.push('<Override PartName="/word/footer2.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>');
-      layoutRels.push('<Relationship Id="footer2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer2.xml"/>');
-    }
-  }
-  if (outside) {
-    zip.file('word/settings.xml', `<?xml version="1.0" encoding="UTF-8"?><w:settings ${WNS}><w:evenAndOddHeaders/></w:settings>`);
-    layoutOverrides.push('<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>');
-    layoutRels.push('<Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>');
-  }
-
-  let sectPr: string;
-  if (layout) {
-    const refs: string[] = [];
-    if (layout.header) refs.push('<w:headerReference w:type="default" r:id="header1"/>');
-    if (layout.footer || layout.pageNumber) refs.push('<w:footerReference w:type="default" r:id="footer1"/>');
-    if (outside) {
-      if (layout.header) refs.push('<w:headerReference w:type="even" r:id="header2"/>');
-      if (layout.footer || layout.pageNumber) refs.push('<w:footerReference w:type="even" r:id="footer2"/>');
-    }
-    const marginAttrs = [
-      `w:top="${mmToTwips(layout.marginMm.top)}"`,
-      `w:right="${mmToTwips(layout.marginMm.right)}"`,
-      `w:bottom="${mmToTwips(layout.marginMm.bottom)}"`,
-      `w:left="${mmToTwips(layout.marginMm.left)}"`,
-    ];
-    if (layout.pageNumber?.distanceFromBodyMm != null) {
-      marginAttrs.push(`w:footer="${Math.max(0, mmToTwips(layout.marginMm.bottom - layout.pageNumber.distanceFromBodyMm))}"`);
-    }
-    marginAttrs.push('w:gutter="0"');
-    sectPr = `<w:sectPr>${refs.join('')}<w:pgSz w:w="${mmToTwips(layout.paper.widthMm)}" w:h="${mmToTwips(layout.paper.heightMm)}"/><w:pgMar ${marginAttrs.join(' ')}/>${layout.pageNumber ? '<w:pgNumType w:fmt="decimal"/>' : ''}</w:sectPr>`;
-  } else {
-    sectPr = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080"/></w:sectPr>';
-  }
-
-  zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>${numbers.length ? '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>' : ''}${layoutOverrides.join('')}</Types>`);
-  zip.file('_rels/.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
-  zip.file('word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${numbers.length ? '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>' : ''}${layoutRels.join('')}</Relationships>`);
-  if (numbers.length) {
-    zip.file('word/numbering.xml', `<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${numbers.map((n) => n.abstract).join('')}${numbers.map((n) => n.num).join('')}</w:numbering>`);
-  }
-  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><w:body>${body}${sectPr}</w:body></w:document>`);
-
-  const defaultFont = layout?.defaultFont;
-  const rprDefault = defaultFont
-    ? `<w:rPr><w:rFonts w:ascii="${xml(defaultFont.latin)}" w:hAnsi="${xml(defaultFont.latin)}" w:eastAsia="${xml(defaultFont.eastAsia)}"/><w:sz w:val="${ptToHalfPoints(defaultFont.sizePt)}"/><w:szCs w:val="${ptToHalfPoints(defaultFont.sizePt)}"/></w:rPr>`
-    : '<w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="等线"/><w:sz w:val="24"/></w:rPr>';
-  const pprDefault = layout?.lineSpacingPt != null
-    ? `<w:pPr><w:spacing w:before="0" w:after="0" w:line="${Math.round(layout.lineSpacingPt * 20)}" w:lineRule="exact"/></w:pPr>`
-    : '<w:pPr><w:spacing w:after="160" w:line="360" w:lineRule="auto"/></w:pPr>';
-  zip.file('word/styles.xml', `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault>${rprDefault}</w:rPrDefault><w:pPrDefault>${pprDefault}</w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${[1, 2, 3, 4, 5, 6].map((level) => `<w:style w:type="paragraph" w:styleId="Heading${level}"><w:name w:val="heading ${level}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="160"/><w:outlineLvl w:val="${level - 1}"/></w:pPr><w:rPr><w:b/><w:sz w:val="${[40, 32, 28, 26, 24, 24][level - 1]}"/></w:rPr></w:style>`).join('')}</w:styles>`);
-
-  // 固定元数据：同一份冻结语义的重试产出相同字节。
-  zip.forEach((_path, entry) => { (entry as { date?: Date }).date = new Date(1980, 0, 1, 0, 0, 0); });
-  const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', mimeType: DOCX_MIME_TYPE });
-  return { bytes, fileName: docxFileName(input.title), mimeType: DOCX_MIME_TYPE };
+interface TextSegment {
+  readonly text: string;
+  readonly bold: boolean;
 }
 
-/** 导出工具与页面共用的一份媒体类型常量。 */
-export const OFFICIAL_DOCX_MIME_TYPE = DOCX_MIME_TYPE;
+/** 解析正文中的行内 `**加粗**` 片段（兼容省动防长文总结重点加粗）。 */
+export function parseInlineBold(text: string): readonly TextSegment[] {
+  const segments: TextSegment[] = [];
+  const regex = /\*\*([^*]+)\*\*/g;
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > cursor) {
+      segments.push({ text: text.slice(cursor, match.index), bold: false });
+    }
+    segments.push({ text: match[1]!, bold: true });
+    cursor = regex.lastIndex;
+  }
+  if (cursor < text.length) {
+    segments.push({ text: text.slice(cursor), bold: false });
+  }
+  return segments.length > 0 ? segments : [{ text, bold: false }];
+}
+
+function rPrXml(font: FontSpec, extraBold = false, colorHex = '000000'): string {
+  const sz = ptToHalfPoints(font.sizePt);
+  const boldTag = font.bold || extraBold ? '<w:b/><w:bCs/>' : '';
+  const color = colorHex.replace(/^#/, '');
+  return `<w:rPr><w:rFonts w:ascii="${xml(font.latin)}" w:hAnsi="${xml(font.latin)}" w:eastAsia="${xml(font.eastAsia)}" w:cs="${xml(font.latin)}"/>${boldTag}<w:color w:val="${xml(color)}"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr>`;
+}
+
+function runsXml(text: string, font: FontSpec, allowInlineBold: boolean, colorHex = '000000'): string {
+  const segments = allowInlineBold ? parseInlineBold(text) : [{ text, bold: false }];
+  return segments
+    .map((seg) => {
+      const content = seg.text
+        .split(/\r\n|\r|\n/)
+        .map((line) => `<w:t xml:space="preserve">${xml(line)}</w:t>`)
+        .join('<w:br/>');
+      return `<w:r>${rPrXml(font, seg.bold, colorHex)}${content}</w:r>`;
+    })
+    .join('');
+}
+
+interface ParagraphOptions {
+  readonly alignment?: 'left' | 'center' | 'right' | 'both';
+  readonly firstLineChars?: number;
+  readonly leftChars?: number;
+  readonly rightChars?: number;
+  readonly hangingChars?: number;
+  readonly pageBreakBefore?: boolean;
+  readonly lineSpacingPt?: number;
+  readonly allowInlineBold?: boolean;
+  readonly colorHex?: string;
+  readonly bottomBorder?: { readonly colorHex: string; readonly sizeEighthsPt: number };
+  readonly spaceAfterPt?: number;
+  readonly baseSizePt: number;
+}
+
+function paragraphXml(text: string, font: FontSpec, opts: ParagraphOptions): string {
+  const pPr: string[] = [];
+  if (opts.pageBreakBefore) pPr.push('<w:pageBreakBefore/>');
+  if (opts.bottomBorder) {
+    const color = opts.bottomBorder.colorHex.replace(/^#/, '');
+    pPr.push(`<w:pBdr><w:bottom w:val="single" w:sz="${opts.bottomBorder.sizeEighthsPt}" w:space="6" w:color="${xml(color)}"/></w:pBdr>`);
+  }
+  if (opts.alignment) pPr.push(`<w:jc w:val="${opts.alignment}"/>`);
+  if (opts.lineSpacingPt !== undefined || opts.spaceAfterPt !== undefined) {
+    const after = opts.spaceAfterPt !== undefined ? ptToTwips(opts.spaceAfterPt) : 0;
+    const lineAttr = opts.lineSpacingPt !== undefined ? ` w:line="${ptToTwips(opts.lineSpacingPt)}" w:lineRule="exact"` : '';
+    pPr.push(`<w:spacing w:before="0" w:after="${after}"${lineAttr}/>`);
+  }
+  const ind: string[] = [];
+  if (opts.hangingChars) {
+    const left = Math.max(opts.leftChars ?? 0, opts.hangingChars);
+    ind.push(
+      `w:leftChars="${left * 100}"`,
+      `w:left="${charsToTwips(left, opts.baseSizePt)}"`,
+      `w:hangingChars="${opts.hangingChars * 100}"`,
+      `w:hanging="${charsToTwips(opts.hangingChars, opts.baseSizePt)}"`,
+    );
+  } else {
+    if (opts.leftChars) {
+      ind.push(`w:leftChars="${opts.leftChars * 100}"`, `w:left="${charsToTwips(opts.leftChars, opts.baseSizePt)}"`);
+    }
+    if (opts.firstLineChars) {
+      ind.push(
+        `w:firstLineChars="${opts.firstLineChars * 100}"`,
+        `w:firstLine="${charsToTwips(opts.firstLineChars, opts.baseSizePt)}"`,
+      );
+    }
+  }
+  if (opts.rightChars) {
+    ind.push(`w:rightChars="${opts.rightChars * 100}"`, `w:right="${charsToTwips(opts.rightChars, opts.baseSizePt)}"`);
+  }
+  if (ind.length > 0) pPr.push(`<w:ind ${ind.join(' ')}/>`);
+  const body = text === '' ? '' : runsXml(text, font, opts.allowInlineBold ?? false, opts.colorHex);
+  return `<w:p>${pPr.length > 0 ? `<w:pPr>${pPr.join('')}</w:pPr>` : ''}${body}</w:p>`;
+}
+
+function blankParagraphs(count: number, template: DocTemplate): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) {
+    out.push(
+      paragraphXml('', template.fonts.body, {
+        lineSpacingPt: template.lineSpacingPt,
+        baseSizePt: template.fonts.body.sizePt,
+      }),
+    );
+  }
+  return out;
+}
+
+/**
+ * GB/T 9704 §7.2.5/7.2.6：有签发人时，发文字号居左空1字、签发人居右空1字同行排布，底部带通栏红色分隔线。
+ */
+function docNumberWithSignerXml(docNumberText: string, signerText: string, template: DocTemplate): string {
+  const header = template.electronicHeader!;
+  const contentWidthMm = template.paper.widthMm - template.marginMm.left - template.marginMm.right;
+  const totalWidthTwips = mmToTwips(contentWidthMm);
+  const half = Math.floor(totalWidthTwips / 2);
+  const dividerColor = header.dividerColorHex.replace(/^#/, '');
+
+  const signerMatch = /^(签发人[：:])(.*)$/.exec(signerText.trim());
+  const signerRuns = signerMatch
+    ? `<w:r>${rPrXml(header.docNumberFont)}<w:t xml:space="preserve">${xml(signerMatch[1]!)}</w:t></w:r>` +
+      `<w:r>${rPrXml(header.signerFont)}<w:t xml:space="preserve">${xml(signerMatch[2]!.trim())}</w:t></w:r>`
+    : runsXml(signerText, header.signerFont, false);
+
+  const leftP = `<w:p><w:pPr><w:jc w:val="left"/><w:ind w:leftChars="100" w:left="${charsToTwips(1, header.docNumberFont.sizePt)}"/><w:spacing w:before="0" w:after="120" w:line="${ptToTwips(template.lineSpacingPt)}" w:lineRule="exact"/></w:pPr>${runsXml(docNumberText, header.docNumberFont, false)}</w:p>`;
+  const rightP = `<w:p><w:pPr><w:jc w:val="right"/><w:ind w:rightChars="100" w:right="${charsToTwips(1, header.docNumberFont.sizePt)}"/><w:spacing w:before="0" w:after="120" w:line="${ptToTwips(template.lineSpacingPt)}" w:lineRule="exact"/></w:pPr>${signerRuns}</w:p>`;
+
+  return (
+    `<w:tbl><w:tblPr><w:tblW w:w="${totalWidthTwips}" w:type="dxa"/><w:jc w:val="center"/>` +
+    `<w:tblBorders><w:top w:val="none"/><w:left w:val="none"/><w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/>` +
+    `<w:bottom w:val="single" w:sz="18" w:space="0" w:color="${xml(dividerColor)}"/></w:tblBorders></w:tblPr>` +
+    `<w:tblGrid><w:gridCol w:w="${half}"/><w:gridCol w:w="${totalWidthTwips - half}"/></w:tblGrid>` +
+    `<w:tr><w:tc><w:tcPr><w:tcW w:w="${half}" w:type="dxa"/></w:tcPr>${leftP}</w:tc>` +
+    `<w:tc><w:tcPr><w:tcW w:w="${totalWidthTwips - half}" w:type="dxa"/></w:tcPr>${rightP}</w:tc></w:tr></w:tbl>`
+  );
+}
+
+function tableXml(table: DocTableData, template: DocTemplate): string {
+  const colCount = Math.max(
+    table.headers.length,
+    ...table.rows.map((r) => r.length),
+    1,
+  );
+  const contentWidthMm = template.paper.widthMm - template.marginMm.left - template.marginMm.right;
+  const totalWidthTwips = mmToTwips(contentWidthMm);
+  const colWidthTwips = Math.floor(totalWidthTwips / colCount);
+  const tblGrid = Array.from({ length: colCount }, () => `<w:gridCol w:w="${colWidthTwips}"/>`).join('');
+
+  const renderRow = (cells: readonly string[], isHeader: boolean): string => {
+    const font = isHeader ? template.fonts.tableHeader : template.fonts.tableCell;
+    const trPr = isHeader ? '<w:trPr><w:tblHeader/></w:trPr>' : '';
+    const tds = Array.from({ length: colCount }, (_, idx) => {
+      const value = cells[idx] ?? '';
+      const p = paragraphXml(value, font, {
+        alignment: 'center',
+        lineSpacingPt: Math.min(template.lineSpacingPt, 24),
+        baseSizePt: font.sizePt,
+      });
+      return `<w:tc><w:tcPr><w:tcW w:w="${colWidthTwips}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>${p}</w:tc>`;
+    }).join('');
+    return `<w:tr>${trPr}${tds}</w:tr>`;
+  };
+
+  const rows: string[] = [];
+  if (table.headers.length > 0) rows.push(renderRow(table.headers, true));
+  for (const row of table.rows) rows.push(renderRow(row, false));
+
+  return `<w:tbl><w:tblPr><w:tblW w:w="${totalWidthTwips}" w:type="dxa"/><w:jc w:val="center"/><w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:left w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:right w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="000000"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="000000"/></w:tblBorders><w:tblCellMar><w:top w:w="80" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:bottom w:w="80" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${tblGrid}</w:tblGrid>${rows.join('')}</w:tbl>`;
+}
+
+function footerPageNumberXml(alignment: 'left' | 'right' | 'center', template: DocTemplate): string {
+  const pn = template.pageNumber;
+  const sz = ptToHalfPoints(pn.sizePt);
+  const rPr = `<w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:eastAsia="${xml(pn.fontEastAsia)}"/><w:color w:val="000000"/><w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr>`;
+  const dash = pn.decorator === '一字线' ? `<w:r>${rPr}<w:t xml:space="preserve">— </w:t></w:r>` : '';
+  const dashAfter = pn.decorator === '一字线' ? `<w:r>${rPr}<w:t xml:space="preserve"> —</w:t></w:r>` : '';
+  const ind =
+    alignment === 'right'
+      ? `<w:ind w:rightChars="100" w:right="${charsToTwips(1, pn.sizePt)}"/>`
+      : alignment === 'left'
+        ? `<w:ind w:leftChars="100" w:left="${charsToTwips(1, pn.sizePt)}"/>`
+        : '';
+  const field = `<w:r>${rPr}<w:fldChar w:fldCharType="begin"/></w:r><w:r>${rPr}<w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r>${rPr}<w:fldChar w:fldCharType="separate"/></w:r><w:r>${rPr}<w:t>1</w:t></w:r><w:r>${rPr}<w:fldChar w:fldCharType="end"/></w:r>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:pPr><w:jc w:val="${alignment}"/>${ind}</w:pPr>${dash}${field}${dashAfter}</w:p></w:ftr>`;
+}
+
+function headingFontOf(template: DocTemplate, level?: 1 | 2 | 3 | 4): FontSpec {
+  if (level === 1) return template.fonts.heading1;
+  if (level === 2) return template.fonts.heading2;
+  if (level === 4) return template.fonts.heading4;
+  return template.fonts.heading3;
+}
+
+const HEADER_KINDS = new Set<DocBlock['kind']>(['security_level', 'header_org', 'doc_number', 'signer']);
+
+function renderElectronicHeaderXml(doc: OfficialDoc, template: DocTemplate): string[] {
+  const header = template.electronicHeader;
+  if (!header) return [];
+
+  const securityBlocks = doc.blocks.filter((b) => b.kind === 'security_level' && b.text.trim());
+  const orgBlock = doc.blocks.find((b) => b.kind === 'header_org' && b.text.trim());
+  const docNumBlock = doc.blocks.find((b) => b.kind === 'doc_number' && b.text.trim());
+  const signerBlock = doc.blocks.find((b) => b.kind === 'signer' && b.text.trim());
+
+  if (securityBlocks.length === 0 && !orgBlock && !docNumBlock && !signerBlock) return [];
+
+  const parts: string[] = [];
+  for (const sb of securityBlocks) {
+    parts.push(
+      paragraphXml(sb.text.trim(), header.securityFont, {
+        alignment: 'left',
+        lineSpacingPt: template.lineSpacingPt,
+        baseSizePt: header.securityFont.sizePt,
+      }),
+    );
+  }
+
+  if (orgBlock) {
+    const orgLines = orgBlock.text.split(/\\r\\n|\\n|\r?\n/).map((s) => s.trim()).filter(Boolean);
+    for (const line of orgLines) {
+      parts.push(
+        paragraphXml(line, header.orgFont, {
+          alignment: 'center',
+          colorHex: header.orgColorHex,
+          lineSpacingPt: Math.max(header.orgFont.sizePt + 8, 44),
+          spaceAfterPt: 8,
+          baseSizePt: header.orgFont.sizePt,
+        }),
+      );
+    }
+  }
+
+  if (docNumBlock && signerBlock) {
+    parts.push(docNumberWithSignerXml(docNumBlock.text.trim(), signerBlock.text.trim(), template));
+  } else if (docNumBlock) {
+    parts.push(
+      paragraphXml(docNumBlock.text.trim(), header.docNumberFont, {
+        alignment: 'center',
+        lineSpacingPt: template.lineSpacingPt,
+        bottomBorder: { colorHex: header.dividerColorHex, sizeEighthsPt: 18 },
+        spaceAfterPt: 10,
+        baseSizePt: header.docNumberFont.sizePt,
+      }),
+    );
+  } else if (signerBlock) {
+    parts.push(
+      paragraphXml(signerBlock.text.trim(), header.signerFont, {
+        alignment: 'right',
+        rightChars: 1,
+        lineSpacingPt: template.lineSpacingPt,
+        bottomBorder: { colorHex: header.dividerColorHex, sizeEighthsPt: 18 },
+        spaceAfterPt: 10,
+        baseSizePt: header.signerFont.sizePt,
+      }),
+    );
+  } else if (orgBlock) {
+    // 只有红头机关标志、无发文字号时也补通栏红色分隔线
+    parts.push(
+      paragraphXml('', header.docNumberFont, {
+        alignment: 'center',
+        lineSpacingPt: 12,
+        bottomBorder: { colorHex: header.dividerColorHex, sizeEighthsPt: 18 },
+        spaceAfterPt: 10,
+        baseSizePt: header.docNumberFont.sizePt,
+      }),
+    );
+  }
+
+  // 红线下空一行接公文标题
+  parts.push(...blankParagraphs(1, template));
+  return parts;
+}
+
+function renderBlocksXml(doc: OfficialDoc, template: DocTemplate): string {
+  const parts: string[] = [];
+  const baseSizePt = template.fonts.body.sizePt;
+
+  // 1) 版头：电子红头（如 gb9704）或实体红头留白（如 gddf-internal）
+  if (template.electronicHeader) {
+    parts.push(...renderElectronicHeaderXml(doc, template));
+  } else if (doc.reserveHeaderSpace && template.titleBlankLinesBefore > 0) {
+    parts.push(...blankParagraphs(template.titleBlankLinesBefore, template));
+  }
+
+  // 2) 公文标题（支持 \n 或字面量 \\n 显式双行标题）
+  const titleLines = doc.title.split(/\\r\\n|\\n|\r?\n/).map((s) => s.trim()).filter(Boolean);
+  for (const line of titleLines.length > 0 ? titleLines : ['公文']) {
+    parts.push(
+      paragraphXml(line, template.fonts.title, {
+        alignment: 'center',
+        lineSpacingPt: template.lineSpacingPt,
+        baseSizePt: template.fonts.title.sizePt,
+      }),
+    );
+  }
+  // 标题下空一行
+  parts.push(...blankParagraphs(1, template));
+
+  // 3) 逐块渲染（跳过已于版头渲染的块）
+  let prevKind: DocBlock['kind'] | undefined;
+  let seenAppendix = false;
+
+  for (const block of doc.blocks) {
+    if (HEADER_KINDS.has(block.kind)) continue;
+
+    switch (block.kind) {
+      case 'salutation':
+        parts.push(
+          paragraphXml(block.text, template.fonts.body, {
+            alignment: 'left',
+            lineSpacingPt: template.lineSpacingPt,
+            baseSizePt,
+          }),
+        );
+        break;
+      case 'heading':
+        parts.push(
+          paragraphXml(block.text, headingFontOf(template, block.level), {
+            alignment: 'both',
+            firstLineChars: template.firstLineIndentChars,
+            lineSpacingPt: template.lineSpacingPt,
+            baseSizePt,
+          }),
+        );
+        break;
+      case 'paragraph':
+        parts.push(
+          paragraphXml(block.text, template.fonts.body, {
+            alignment: 'both',
+            firstLineChars: template.firstLineIndentChars,
+            lineSpacingPt: template.lineSpacingPt,
+            allowInlineBold: true,
+            baseSizePt,
+          }),
+        );
+        break;
+      case 'attachment_note':
+        if (prevKind !== 'attachment_note' && template.attachmentNote.blankLinesBefore > 0) {
+          parts.push(...blankParagraphs(template.attachmentNote.blankLinesBefore, template));
+        }
+        parts.push(
+          paragraphXml(block.text, template.fonts.body, {
+            alignment: 'left',
+            leftChars: template.attachmentNote.indentChars,
+            lineSpacingPt: template.lineSpacingPt,
+            baseSizePt,
+          }),
+        );
+        break;
+      case 'signature': {
+        if (prevKind !== 'signature') {
+          parts.push(...blankParagraphs(2, template));
+        }
+        const sigLines = block.text.split(/\\r\\n|\\n|\r?\n/).map((s) => s.trim()).filter(Boolean);
+        for (const line of sigLines) {
+          parts.push(
+            paragraphXml(line, template.fonts.body, {
+              alignment: 'right',
+              rightChars: template.signatureRightIndentChars,
+              lineSpacingPt: template.lineSpacingPt,
+              baseSizePt,
+            }),
+          );
+        }
+        break;
+      }
+      case 'date':
+        parts.push(
+          paragraphXml(block.text, template.fonts.body, {
+            alignment: 'right',
+            rightChars: template.signatureRightIndentChars,
+            lineSpacingPt: template.lineSpacingPt,
+            baseSizePt,
+          }),
+        );
+        break;
+      case 'contact':
+        parts.push(
+          paragraphXml(block.text, template.fonts.body, {
+            alignment: template.contactAlignment,
+            lineSpacingPt: template.lineSpacingPt,
+            baseSizePt,
+          }),
+        );
+        break;
+      case 'cc':
+        if (prevKind !== 'cc') {
+          parts.push(...blankParagraphs(1, template));
+        }
+        parts.push(
+          paragraphXml(block.text, template.fonts.body, {
+            alignment: 'both',
+            hangingChars: template.ccHangingChars,
+            lineSpacingPt: template.lineSpacingPt,
+            baseSizePt,
+          }),
+        );
+        break;
+      case 'appendix_label':
+        parts.push(
+          paragraphXml(block.text, template.fonts.appendixLabel, {
+            alignment: 'left',
+            pageBreakBefore: true,
+            lineSpacingPt: template.lineSpacingPt,
+            baseSizePt,
+          }),
+        );
+        seenAppendix = true;
+        break;
+      case 'appendix_title':
+        parts.push(
+          paragraphXml(block.text, template.fonts.appendixTitle, {
+            alignment: 'center',
+            pageBreakBefore: !seenAppendix && prevKind !== 'appendix_label',
+            lineSpacingPt: template.lineSpacingPt,
+            baseSizePt: template.fonts.appendixTitle.sizePt,
+          }),
+        );
+        seenAppendix = true;
+        break;
+      case 'table':
+        if (block.table) {
+          parts.push(tableXml(block.table, template));
+        }
+        break;
+    }
+    prevKind = block.kind;
+  }
+
+  return parts.join('');
+}
+
+/**
+ * 将托管公文对象按其锁定的模板渲染为 `.docx` 字节。
+ */
+export async function renderOfficialDocx(doc: OfficialDoc, templateOverride?: DocTemplate): Promise<RenderedDocx> {
+  const template = templateOverride ?? resolveTemplate(doc.templateId);
+  const zip = new JSZip();
+  const put = (path: string, content: string) => zip.file(path, content, { date: FIXED_ZIP_DATE });
+
+  const outside = template.pageNumber.alignment === 'outside';
+  const footerDistMm = Math.max(5, template.marginMm.bottom - template.pageNumber.distanceFromBodyMm - 4);
+  const sectPr =
+    `<w:sectPr>` +
+    `<w:footerReference w:type="default" r:id="rIdFooterOdd"/>` +
+    (outside ? `<w:footerReference w:type="even" r:id="rIdFooterEven"/>` : '') +
+    `<w:pgSz w:w="${mmToTwips(template.paper.widthMm)}" w:h="${mmToTwips(template.paper.heightMm)}"/>` +
+    `<w:pgMar w:top="${mmToTwips(template.marginMm.top)}" w:right="${mmToTwips(template.marginMm.right)}" w:bottom="${mmToTwips(template.marginMm.bottom)}" w:left="${mmToTwips(template.marginMm.left)}" w:header="${mmToTwips(15)}" w:footer="${mmToTwips(footerDistMm)}" w:gutter="0"/>` +
+    `<w:docGrid w:type="lines" w:linePitch="${ptToTwips(template.lineSpacingPt)}"/>` +
+    `</w:sectPr>`;
+
+  const bodyXml = renderBlocksXml(doc, template);
+  const documentXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+    `<w:body>${bodyXml}${sectPr}</w:body></w:document>`;
+
+  const bodyFont = template.fonts.body;
+  const stylesXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+    `<w:docDefaults><w:rPrDefault><w:rPr>` +
+    `<w:rFonts w:ascii="${xml(bodyFont.latin)}" w:hAnsi="${xml(bodyFont.latin)}" w:eastAsia="${xml(bodyFont.eastAsia)}" w:cs="${xml(bodyFont.latin)}"/>` +
+    `<w:color w:val="000000"/><w:sz w:val="${ptToHalfPoints(bodyFont.sizePt)}"/><w:szCs w:val="${ptToHalfPoints(bodyFont.sizePt)}"/>` +
+    `</w:rPr></w:rPrDefault><w:pPrDefault><w:pPr>` +
+    `<w:spacing w:before="0" w:after="0" w:line="${ptToTwips(template.lineSpacingPt)}" w:lineRule="exact"/>` +
+    `</w:pPr></w:pPrDefault></w:docDefaults>` +
+    `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>` +
+    `</w:styles>`;
+
+  const settingsXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+    (outside ? '<w:evenAndOddHeaders/>' : '') +
+    `<w:defaultTabStop w:val="420"/>` +
+    `</w:settings>`;
+
+  const relsEntries = [
+    `<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`,
+    `<Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>`,
+    `<Relationship Id="rIdFooterOdd" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>`,
+  ];
+  if (outside) {
+    relsEntries.push(
+      `<Relationship Id="rIdFooterEven" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer2.xml"/>`,
+    );
+  }
+
+  const contentTypeOverrides = [
+    `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>`,
+    `<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>`,
+    `<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>`,
+    `<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>`,
+  ];
+  if (outside) {
+    contentTypeOverrides.push(
+      `<Override PartName="/word/footer2.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>`,
+    );
+  }
+
+  put(
+    '[Content_Types].xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${contentTypeOverrides.join('')}</Types>`,
+  );
+  put(
+    '_rels/.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdDoc" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+  );
+  put('word/document.xml', documentXml);
+  put('word/styles.xml', stylesXml);
+  put('word/settings.xml', settingsXml);
+  put('word/footer1.xml', footerPageNumberXml(outside ? 'right' : 'center', template));
+  if (outside) {
+    put('word/footer2.xml', footerPageNumberXml('left', template));
+  }
+  put(
+    'word/_rels/document.xml.rels',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relsEntries.join('')}</Relationships>`,
+  );
+
+  const bytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  return {
+    bytes,
+    fileName: docxFileName(doc.title),
+    mimeType: DOCX_MIME_TYPE,
+  };
+}

@@ -18,8 +18,7 @@
   "files": [
     "dist",
     "NOTICE",
-    "cordis.patch.yml",
-    "resources/skills"
+    "cordis.patch.yml"
   ],
   "scripts": {
     "build": "pnpm --filter workdsh-contracts build && pnpm --filter workdsh-converters build && tsc -p tsconfig.json && node ../../../packages/tooling/scripts/build-official-writing.mjs",
@@ -75,7 +74,11 @@
       "inject": [
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-renderer",
-        "@deepseek-ai/dsh-client-ui-slots"
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-api-workspace-controller",
+        "@deepseek-ai/dsh-client-ui-conversation"
       ]
     }
   }
