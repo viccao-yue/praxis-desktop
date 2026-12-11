@@ -1,21 +1,21 @@
 ---
 name: kubercon-kubectl
-description: 通过 kubectl 与 kc 运维常青云容器云平台（KuberCon，基于 KubeSphere 商业发行版）。查询平台组件、启停可插拔组件、排查 Pod 与流水线故障、盘点多租户资源（企业空间/项目/DevOps 项目）、核对监控日志栈、处理 License 授权与验签失败、排查 DeepFlow 链路追踪、核对 etcd 备份与容灾能力。当用户提到常青云、KuberCon、kubercon-system、kc 命令、企业空间、ClusterConfiguration、授权文件、链路追踪、etcd 备份，或在常青云集群上做容器云运维时使用。Operate the Changqingyun KuberCon container platform via kubectl and kc.
+description: 通过 kubectl 与 kc 运维常青云容器云平台。查询平台组件、启停可插拔组件、排查 Pod 与流水线故障、盘点多租户资源（企业空间/项目/DevOps 项目）、核对监控日志栈、处理 License 授权与验签失败、排查 DeepFlow 链路追踪、核对 etcd 备份与容灾能力。当用户提到常青云、KuberCon、kubercon-system、kc 命令、企业空间、ClusterConfiguration、授权文件、链路追踪、etcd 备份，或在常青云集群上做容器云运维时使用。Operate the Changqingyun KuberCon container platform via kubectl and kc.
 license: 内部使用
 metadata:
   author: 常青云交付与运维
   version: "1.5.0"
-  keywords: "常青云,KuberCon,KubeSphere,kubectl,kc,kubernetes,容器云,企业空间,ClusterConfiguration,多租户,License,授权,DeepFlow,链路追踪,OpenTelemetry,etcd,备份,容灾,快照"
-  compatibility: 需要 kubectl 与可用的 kubeconfig（平台管理员或等价 RBAC 权限）。目标平台为常青云容器云 v22.x，内容以 v22.6.0 为基线（KubeSphere v3.4.1 商业发行）。kc 为可选增强工具，缺失时全部操作均有 kubectl 等价写法。
+  keywords: "常青云,KuberCon,kubectl,kc,kubernetes,容器云,企业空间,ClusterConfiguration,多租户,License,授权,DeepFlow,链路追踪,OpenTelemetry,etcd,备份,容灾,快照"
+  compatibility: 需要 kubectl 与可用的 kubeconfig（平台管理员或等价 RBAC 权限）。目标平台为常青云容器云 v22.x，内容以 v22.6.0 为基线。kc 为可选增强工具，缺失时全部操作均有 kubectl 等价写法。
 ---
 
 # 常青云容器云 kubectl 运维技能
 
-在常青云容器云（KuberCon）集群上执行查询、排障与组件运维。常青云是基于 KubeSphere 的商业发行版，**API group、命名空间、组件名都与上游不同**，直接套用 KubeSphere 或原生 Kubernetes 的命令会失败。
+在常青云容器云（KuberCon）集群上执行查询、排障与组件运维。常青云的 **API group、命名空间、组件名都有自有约定**，直接套用上游开源发行或原生 Kubernetes 的命令会失败。
 
 ## 三条硬性纪律（先读，违反会误判或误操作）
 
-**1. 组件名是** `kubercon-`***，不是上游的** `ks-`***。** 上游 KubeSphere 的 `ks-apiserver` / `ks-console` / `ks-controller-manager` 在常青云里分别叫 `kubercon-apiserver` / `kubercon-ui` / `kubercon-controller-manager`（注意 console 改名为 ui，不是简单换前缀）。部分内部文档仍沿用 `ks-`* 写法，那是上游习惯名，照抄会查不到资源。仍然建议先取真实清单再操作：
+**1. 组件名是** `kubercon-`***，不是上游的** `ks-`***。** 上游习惯名 `ks-apiserver` / `ks-console` / `ks-controller-manager` 在常青云里分别叫 `kubercon-apiserver` / `kubercon-ui` / `kubercon-controller-manager`（注意 console 改名为 ui，不是简单换前缀）。部分内部文档仍沿用 `ks-`* 写法，那是上游习惯名，照抄会查不到资源。仍然建议先取真实清单再操作：
 
 ```bash
 kubectl -n kubercon-system get deploy -o name
@@ -23,7 +23,7 @@ kubectl -n kubercon-system get deploy -o name
 kc component list
 ```
 
-**2. 不要假设 API group 是** `kubesphere.io`**。** 常青云全部改为 `*.kubercloud.com`（见下方 CRD 表）。写命令前用 `kubectl api-resources` 核实。
+**2. 不要假设 API group 是上游默认值。** 常青云全部改为 `*.kubercloud.com`（见下方 CRD 表）。写命令前用 `kubectl api-resources` 核实。
 
 **3. 生产集群默认只读。** 未经确认不要执行 `delete`、`drain`、`scale`、`rollout restart`、改 `ClusterConfiguration`。这些操作在常青云交付规范里属于 P0/P1 变更，需要变更单与窗口期。写操作前一律先 `--dry-run=client` 或 `--dry-run=server`。
 
@@ -79,7 +79,7 @@ kubectl get sc local-path -o jsonpath='{.provisioner}{"\n"}'
 
 ## 命名空间地图
 
-常青云把上游的 `kubesphere-*` 系列命名空间改成了 `kubercon-*`：
+常青云使用自有的 `kubercon-*` 命名空间（勿套用上游开源发行的命名）：
 
 
 | 命名空间                            | 关键工作负载                                                                                                                                                                 | 说明                                                                                                     |
@@ -378,7 +378,7 @@ kubectl -n kubercon-devops-system get deploy,sts     # 第一步永远是这个
 | --- | --- | --- |
 | `devops-jenkins` | `devops/kubercon-devops`、`kubesphere/kubercon-upgrade` 模块 | Deployment（**v22.5.0 实测集群即此**，同命名空间还有 `devops-apiserver`、`devops-controller`、`s2ioperator`） |
 | `kubercon-jenkins` | `kubercon-installer/roles/kubercon-devops`、`kc` 内置快捷方式 | Deployment |
-| `ks-jenkins` | 上游 KubeSphere 遗留 | Deployment |
+| `ks-jenkins` | 上游遗留命名 | Deployment |
 
 探测到实际名字后再取日志（把 `<jenkins>` 换成实际名）：
 
@@ -976,7 +976,7 @@ kubectl -n kubercon-system rollout restart deploy/<组件> --dry-run=server
 
 ---
 
-**版本：** 1.5.0　**适配：** 常青云容器云 v22.x，内容以 **v22.6.0** 为基线（KubeSphere v3.4.1）
+**版本：** 1.5.0　**适配：** 常青云容器云 v22.x，内容以 **v22.6.0** 为基线
 **改编自：** SkillHub 社区 kubectl skill（MIT），已按常青云 API group、命名空间、组件命名与运维规范重写
 
 **v1.5.0 的修正（2026-09-09，基于 20.44 cc 回退事故核查；此前页脚版本号停留在 1.1.0 与 frontmatter 不同步，已一并统一）：**

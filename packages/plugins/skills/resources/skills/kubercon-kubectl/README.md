@@ -1,6 +1,6 @@
 # 常青云容器云 kubectl 运维技能包
 
-给 AI Agent 用的技能包（Agent Skills 格式），让 Agent 能正确操作**常青云容器云（KuberCon）**集群，而不是把它当成原生 Kubernetes 或上游 KubeSphere。
+给 AI Agent 用的技能包（Agent Skills 格式），让 Agent 能正确操作**常青云容器云（KuberCon）**集群，而不是把它当成原生 Kubernetes 或上游开源发行。
 
 ## 内容
 
