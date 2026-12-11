@@ -13,7 +13,7 @@ import {
 import { buildTemplateSampleDoc, listTemplates, resolveTemplate } from '../templates/index.js';
 import { consumePendingOpenDocId, downloadBase64Docx, officialDocApi, OPEN_DOC_EVENT, readFileAsBase64 } from './api.js';
 import { OfficialDocPaper } from './paper.js';
-import { owThemeVarsCss, useOwTheme } from './theme.js';
+import { owThemeVarsCss } from './theme.js';
 
 export interface WorkbenchPanelProps {
   readonly openChatWithDoc?: (doc: OfficialDoc) => Promise<void> | void;
@@ -90,8 +90,6 @@ function detectMissingFonts(template: DocTemplate): string[] {
 }
 
 export function WorkbenchPanel({ openChatWithDoc, startDraftWithTemplate }: WorkbenchPanelProps): React.ReactElement {
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const theme = useOwTheme(rootRef);
   const [sideTab, setSideTab] = useState<'docs' | 'templates'>('docs');
   const [docs, setDocs] = useState<OfficialDoc[]>([]);
   const [templates, setTemplates] = useState<DocTemplate[]>(() => [...listTemplates()]);
@@ -269,7 +267,7 @@ export function WorkbenchPanel({ openChatWithDoc, startDraftWithTemplate }: Work
   };
 
   return (
-    <div ref={rootRef} className="wd-ow-wb" data-source="official-doc-workbench" data-ow-theme={theme}>
+    <div className="wd-ow-wb" data-source="official-doc-workbench">
       <style>{workbenchCss}</style>
 
       <aside className="wd-ow-wb-side">

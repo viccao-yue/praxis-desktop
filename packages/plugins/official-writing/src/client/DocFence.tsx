@@ -1,11 +1,11 @@
 import * as React from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { docTypeLabel, type OfficialDoc } from '../types.js';
 import { resolveTemplate } from '../templates/index.js';
 import { dispatchOpenDocInWorkbench, downloadBase64Docx, officialDocApi } from './api.js';
 import { OfficialDocPaper } from './paper.js';
-import { owThemeVarsCss, useOwTheme } from './theme.js';
+import { owThemeVarsCss } from './theme.js';
 
 export interface FenceLayerProps {
   readonly lang?: string;
@@ -41,8 +41,6 @@ const docCardCss = `${owThemeVarsCss}
 
 export function createDocRefFenceLayer(openWorkbench: (docId: string) => void): React.ComponentType<FenceLayerProps> {
   return function DocRefFenceLayer({ code, streaming, children }: FenceLayerProps): React.ReactNode {
-    const cardRef = useRef<HTMLElement | null>(null);
-    const theme = useOwTheme(cardRef);
     const id = code.trim().split(/\s+/)[0] ?? '';
     const [doc, setDoc] = useState<OfficialDoc | undefined>(() => (id ? docCache.get(id) : undefined));
     const [failed, setFailed] = useState(false);
@@ -108,7 +106,7 @@ export function createDocRefFenceLayer(openWorkbench: (docId: string) => void): 
         );
 
       return (
-        <section ref={cardRef} className="wd-ow-card" data-source="official-doc-card" data-doc-id={doc.id} data-ow-theme={theme}>
+        <section className="wd-ow-card" data-source="official-doc-card" data-doc-id={doc.id}>
           <style>{docCardCss}</style>
           <header className="wd-ow-card-head">
             <span className="wd-ow-badge wd-ow-badge-type">{docTypeLabel(doc.docType)}</span>
@@ -167,7 +165,7 @@ export function createDocRefFenceLayer(openWorkbench: (docId: string) => void): 
 
           {fullscreen && typeof document !== 'undefined'
             ? createPortal(
-                <div className="wd-ow-modal" data-ow-theme={theme} onClick={() => setFullscreen(false)}>
+                <div className="wd-ow-modal" onClick={() => setFullscreen(false)}>
                   <div className="wd-ow-modal-panel" onClick={(e) => e.stopPropagation()}>
                     <header className="wd-ow-card-head">
                       <span className="wd-ow-badge wd-ow-badge-type">{docTypeLabel(doc.docType)}</span>
@@ -197,7 +195,7 @@ export function createDocRefFenceLayer(openWorkbench: (docId: string) => void): 
 
     if (streaming || (!failed && id !== '')) {
       return (
-        <section ref={cardRef} className="wd-ow-card" data-source="official-doc-card" data-state="loading" data-ow-theme={theme}>
+        <section className="wd-ow-card" data-source="official-doc-card" data-state="loading">
           <style>{docCardCss}</style>
           <div className="wd-ow-card-head">
             <span className="wd-ow-card-title">正在加载公文预览…</span>

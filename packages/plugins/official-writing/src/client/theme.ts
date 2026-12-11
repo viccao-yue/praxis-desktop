@@ -1,127 +1,27 @@
-import { useEffect, useState, type RefObject } from 'react';
-
-function parseOpaqueLuminance(color: string): number | undefined {
-  const match = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i.exec(color);
-  if (!match) return undefined;
-  const alpha = match[4] !== undefined ? Number(match[4]) : 1;
-  if (!Number.isFinite(alpha) || alpha < 0.1) return undefined;
-  return (Number(match[1]) * 299 + Number(match[2]) * 587 + Number(match[3]) * 114) / 1000;
-}
-
 /**
- * 可靠检测当前节点是否处于暗色主题：
- * 1) 优先读取自身及祖先节点的真实计算背景色（由 DSH `--dsw-alias-bg-layer-*` 决定）；
- * 2) 其次检查 `color-scheme` 与 `[data-theme]` / `.dark`；
- * 3) 最后回退 `prefers-color-scheme`。
+ * 公文 UI 语义配色表：直接基于 DSH 官方 `--dsw-alias-*` 亮/暗色原生 Token 与 `color-mix`。
+ *
+ * 不再依赖 JS 猜主题（避免 oklch/color() 格式或挂载时序导致暗色误判为亮色）：
+ * - 所有容器/徽章/横幅背景均由当前主题的 `--dsw-alias-bg-layer-1` 混合语义色派生，亮色自动浅底、暗色自动深底；
+ * - 所有文字色均走 `--dsw-alias-label-*` / `--dsw-alias-state-*`，亮暗色下对比度始终一致；
+ * - 预览区公文纸面（`.wd-ow-paper`）在 `paper.tsx` 内显式锁定 `#ffffff` 白纸与 `#000000` 黑字。
  */
-export function detectDarkMode(element?: Element | null): boolean {
-  if (typeof document === 'undefined') return false;
-
-  // 1) 沿当前元素向上找第一个不透明计算背景色，直接按亮度判定（最可靠，不依赖主题属性名）
-  let cursor: Element | null = element ?? document.body;
-  while (cursor) {
-    const cs = getComputedStyle(cursor);
-    const lum = parseOpaqueLuminance(cs.backgroundColor);
-    if (lum !== undefined) {
-      return lum < 128;
-    }
-    const scheme = cs.colorScheme?.toLowerCase() ?? '';
-    if (scheme === 'dark') return true;
-    if (scheme === 'light') return false;
-    cursor = cursor.parentElement;
-  }
-
-  // 2) 检查属性与类名
-  const themedEl = element?.closest?.('[data-theme], [data-color-scheme], .dark') ?? document.documentElement;
-  const attr = (
-    themedEl.getAttribute('data-theme') ??
-    themedEl.getAttribute('data-color-scheme') ??
-    document.documentElement.getAttribute('data-theme') ??
-    document.body?.getAttribute('data-theme') ??
-    ''
-  ).toLowerCase();
-  if (attr.includes('dark')) return true;
-  if (attr.includes('light')) return false;
-  if (themedEl.classList.contains('dark') || document.documentElement.classList.contains('dark')) return true;
-
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
-}
-
-/** 响应式主题 hook：绑定容器 ref，实时感知 DSH 亮/暗色切换。 */
-export function useOwTheme(ref?: RefObject<HTMLElement | null>): 'dark' | 'light' {
-  const [dark, setDark] = useState<boolean>(() => detectDarkMode(ref?.current));
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const sync = () => setDark(detectDarkMode(ref?.current));
-    sync();
-    // 首次挂载后下一帧复测（等待 DSH 主题样式应用完成）
-    const raf = window.requestAnimationFrame(sync);
-
-    const observer = new MutationObserver(sync);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      subtree: false,
-      attributeFilter: ['data-theme', 'data-color-scheme', 'class', 'style'],
-    });
-    if (document.body) {
-      observer.observe(document.body, {
-        attributes: true,
-        subtree: false,
-        attributeFilter: ['data-theme', 'data-color-scheme', 'class', 'style'],
-      });
-    }
-    // 同时监听直接包裹宿主容器的主题属性变化
-    const themedAncestor = ref?.current?.closest?.('[data-theme], [data-color-scheme]');
-    if (themedAncestor && themedAncestor !== document.documentElement && themedAncestor !== document.body) {
-      observer.observe(themedAncestor, { attributes: true, attributeFilter: ['data-theme', 'data-color-scheme', 'class', 'style'] });
-    }
-    const media = window.matchMedia?.('(prefers-color-scheme: dark)');
-    media?.addEventListener?.('change', sync);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      observer.disconnect();
-      media?.removeEventListener?.('change', sync);
-    };
-  }, [ref]);
-
-  return dark ? 'dark' : 'light';
-}
-
-/** 公文 UI 亮/暗色语义变量表（暗色使用实底高对比配色；预览区纸面本身固定白纸黑字）。 */
 export const owThemeVarsCss = `
-[data-ow-theme="light"]{
-  --ow-accent:#b91c1c;
-  --ow-accent-fg:#991b1b;
-  --ow-accent-bg:#fef2f2;
-  --ow-accent-border:rgba(185,28,28,0.28);
-  --ow-primary-bg:#b91c1c;
-  --ow-primary-hover:#991b1b;
-  --ow-ok-fg:#065f46;
-  --ow-ok-bg:#ecfdf5;
-  --ow-warn-fg:#92400e;
-  --ow-warn-bg:#fef3c7;
-  --ow-warn-border:#f59e0b;
-  --ow-err-fg:#b91c1c;
-  --ow-err-bg:#fee2e2;
-  --ow-paper-backdrop:#e5e7eb;
-  --ow-muted:#6b7280;
-}
-[data-ow-theme="dark"]{
-  --ow-accent:#f87171;
-  --ow-accent-fg:#fecaca;
-  --ow-accent-bg:#3b1a1a;
-  --ow-accent-border:rgba(248,113,113,0.48);
+.wd-ow-wb,.wd-ow-card,.wd-ow-modal{
+  --ow-accent:var(--dsw-alias-state-error-primary,#dc2626);
+  --ow-accent-fg:var(--dsw-alias-state-error-primary,#dc2626);
+  --ow-accent-bg:color-mix(in srgb,var(--dsw-alias-state-error-primary,#dc2626) 14%,var(--dsw-alias-bg-layer-1,transparent));
+  --ow-accent-border:color-mix(in srgb,var(--dsw-alias-state-error-primary,#dc2626) 40%,var(--dsw-alias-border-l2,transparent));
   --ow-primary-bg:#dc2626;
-  --ow-primary-hover:#ef4444;
-  --ow-ok-fg:#6ee7b7;
-  --ow-ok-bg:#0d2f24;
-  --ow-warn-fg:#fde68a;
-  --ow-warn-bg:#3b2a08;
-  --ow-warn-border:#b45309;
-  --ow-err-fg:#fca5a5;
-  --ow-err-bg:#451a1a;
-  --ow-paper-backdrop:#1f2430;
-  --ow-muted:#9ca3af;
+  --ow-primary-hover:#b91c1c;
+  --ow-ok-fg:var(--dsw-alias-state-success-primary,#10b981);
+  --ow-ok-bg:var(--dsw-alias-state-success-tertiary,color-mix(in srgb,var(--dsw-alias-state-success-primary,#10b981) 14%,var(--dsw-alias-bg-layer-1,transparent)));
+  --ow-warn-fg:var(--dsw-alias-state-warn-primary,#d97706);
+  --ow-warn-bg:var(--dsw-alias-state-warn-tertiary,color-mix(in srgb,var(--dsw-alias-state-warn-primary,#d97706) 16%,var(--dsw-alias-bg-layer-1,transparent)));
+  --ow-warn-border:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#d97706) 38%,var(--dsw-alias-border-l2,transparent));
+  --ow-err-fg:var(--dsw-alias-state-error-primary,#dc2626);
+  --ow-err-bg:color-mix(in srgb,var(--dsw-alias-state-error-primary,#dc2626) 16%,var(--dsw-alias-bg-layer-1,transparent));
+  --ow-paper-backdrop:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-0,#e5e7eb));
+  --ow-muted:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,#6b7280));
 }
 `;
