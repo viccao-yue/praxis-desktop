@@ -8,19 +8,19 @@
  */
 export const owThemeVarsCss = `
 .wd-ow-wb,.wd-ow-card,.wd-ow-modal{
-  --ow-accent:var(--dsw-alias-state-error-primary,#dc2626);
-  --ow-accent-fg:var(--dsw-alias-state-error-primary,#dc2626);
-  --ow-accent-bg:color-mix(in srgb,var(--dsw-alias-state-error-primary,#dc2626) 14%,var(--dsw-alias-bg-layer-1,transparent));
-  --ow-accent-border:color-mix(in srgb,var(--dsw-alias-state-error-primary,#dc2626) 40%,var(--dsw-alias-border-l2,transparent));
+  --ow-accent:color-mix(in srgb,#ef4444 74%,var(--dsw-alias-label-primary,#111827));
+  --ow-accent-fg:color-mix(in srgb,#ef4444 68%,var(--dsw-alias-label-primary,#111827));
+  --ow-accent-bg:color-mix(in srgb,#ef4444 16%,var(--dsw-alias-bg-layer-1,transparent));
+  --ow-accent-border:color-mix(in srgb,#ef4444 55%,var(--dsw-alias-label-primary,transparent));
   --ow-primary-bg:#dc2626;
-  --ow-primary-hover:#b91c1c;
-  --ow-ok-fg:var(--dsw-alias-state-success-primary,#10b981);
-  --ow-ok-bg:var(--dsw-alias-state-success-tertiary,color-mix(in srgb,var(--dsw-alias-state-success-primary,#10b981) 14%,var(--dsw-alias-bg-layer-1,transparent)));
-  --ow-warn-fg:var(--dsw-alias-state-warn-primary,#d97706);
-  --ow-warn-bg:var(--dsw-alias-state-warn-tertiary,color-mix(in srgb,var(--dsw-alias-state-warn-primary,#d97706) 16%,var(--dsw-alias-bg-layer-1,transparent)));
-  --ow-warn-border:color-mix(in srgb,var(--dsw-alias-state-warn-primary,#d97706) 38%,var(--dsw-alias-border-l2,transparent));
-  --ow-err-fg:var(--dsw-alias-state-error-primary,#dc2626);
-  --ow-err-bg:color-mix(in srgb,var(--dsw-alias-state-error-primary,#dc2626) 16%,var(--dsw-alias-bg-layer-1,transparent));
+  --ow-primary-hover:#ef4444;
+  --ow-ok-fg:color-mix(in srgb,#10b981 74%,var(--dsw-alias-label-primary,#111827));
+  --ow-ok-bg:var(--dsw-alias-state-success-tertiary,color-mix(in srgb,#10b981 16%,var(--dsw-alias-bg-layer-1,transparent)));
+  --ow-warn-fg:color-mix(in srgb,#f59e0b 72%,var(--dsw-alias-label-primary,#111827));
+  --ow-warn-bg:var(--dsw-alias-state-warn-tertiary,color-mix(in srgb,#f59e0b 18%,var(--dsw-alias-bg-layer-1,transparent)));
+  --ow-warn-border:color-mix(in srgb,#f59e0b 48%,var(--dsw-alias-border-l2,transparent));
+  --ow-err-fg:color-mix(in srgb,#ef4444 72%,var(--dsw-alias-label-primary,#111827));
+  --ow-err-bg:color-mix(in srgb,#ef4444 18%,var(--dsw-alias-bg-layer-1,transparent));
   --ow-paper-backdrop:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-0,#e5e7eb));
   --ow-muted:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,#6b7280));
 }

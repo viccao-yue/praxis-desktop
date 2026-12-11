@@ -41,7 +41,7 @@ const workbenchCss = `${owThemeVarsCss}
 .wd-ow-wb-btn:hover{background:rgba(127,127,127,0.12)}
 .wd-ow-wb-btn-primary{background:var(--ow-primary-bg);border-color:var(--ow-primary-bg);color:#ffffff}
 .wd-ow-wb-btn-primary:hover{background:var(--ow-primary-hover)}
-.wd-ow-wb-btn-danger{color:var(--ow-accent);border-color:var(--ow-accent-border)}
+.wd-ow-wb-btn-danger{color:var(--ow-accent-fg);background:var(--ow-accent-bg);border-color:var(--ow-accent-border);font-weight:600}
 .wd-ow-wb-select,.wd-ow-wb-input,.wd-ow-wb-textarea{border:1px solid var(--dsw-alias-border-l2,#d1d5db);border-radius:6px;padding:5px 8px;font:inherit;background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#111827)}
 .wd-ow-wb-editor{max-width:860px;margin:16px auto;padding:0 16px 40px;display:flex;flex-direction:column;gap:12px}
 .wd-ow-wb-block{border:1px solid var(--dsw-alias-border-l2,#e5e7eb);border-radius:8px;padding:10px;background:var(--dsw-alias-bg-layer-1,#fff);display:flex;flex-direction:column;gap:8px}
