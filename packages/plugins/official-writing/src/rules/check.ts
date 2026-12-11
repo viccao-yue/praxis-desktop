@@ -1,4 +1,4 @@
-import type { DocBlock, DocCheckIssue, DocCheckReport, DocTemplate, OfficialDoc } from '../types.js';
+import { BLOCK_KIND_LABELS, type DocBlock, type DocCheckIssue, type DocCheckReport, type DocTemplate, type OfficialDoc } from '../types.js';
 import { resolveTemplate } from '../templates/index.js';
 
 const LEVEL_PATTERNS: Readonly<Record<1 | 2 | 3 | 4, { readonly re: RegExp; readonly hint: string }>> = {
@@ -61,7 +61,7 @@ export function checkOfficialDoc(
       rule: 'DOC-004',
       severity: 'error',
       message: '公文缺少正文内容。',
-      suggestion: '至少添加一段正文（kind: "paragraph"）。',
+      suggestion: '至少添加一段正文段落。',
     });
   }
 
@@ -81,22 +81,24 @@ export function checkOfficialDoc(
     const text = block.text.trim();
 
     if (!allowed.has(block.kind)) {
+      const kindLabel = BLOCK_KIND_LABELS[block.kind] ?? block.kind;
       issues.push({
         rule: 'DOC-008',
         severity: 'error',
         blockId: block.id,
-        message: `模板「${template.name}」不支持块类型 ${block.kind}。`,
-        suggestion: `请删除该块（${block.id}），或改用该模板支持的板块。`,
+        message: `模板「${template.name}」不支持「${kindLabel}」板块。`,
+        suggestion: '请删除该板块，或改用当前模板支持的板块类型。',
       });
       return;
     }
 
     if (block.kind !== 'table' && !text) {
+      const kindLabel = BLOCK_KIND_LABELS[block.kind] ?? block.kind;
       issues.push({
         rule: 'DOC-005',
         severity: 'warn',
         blockId: block.id,
-        message: `块 ${block.id}（${block.kind}）文本为空。`,
+        message: `存在空白的「${kindLabel}」段落。`,
         suggestion: '删除空白块或补全内容。',
       });
       return;
@@ -107,8 +109,8 @@ export function checkOfficialDoc(
         rule: 'DOC-006',
         severity: 'error',
         blockId: block.id,
-        message: `块 ${block.id} 包含裸 Markdown 标题前缀（#）。`,
-        suggestion: '请去掉“# ”前缀，并用 heading 块 + level 表达标题层级。',
+        message: '正文包含裸 Markdown 标题前缀（#）。',
+        suggestion: '请去掉“# ”前缀，并改用「结构标题」板块及对应层级。',
       });
     }
 
@@ -272,8 +274,8 @@ export function checkOfficialDoc(
             rule: 'DOC-060',
             severity: 'error',
             blockId: block.id,
-            message: `表格块 ${block.id} 缺少表头或数据行。`,
-            suggestion: '补充 table.headers 与 table.rows，或删除空表格块。',
+            message: '表格板块缺少表头或数据行。',
+            suggestion: '补充表头与表格行内容，或删除空表格。',
           });
         }
         break;
@@ -289,30 +291,30 @@ export function checkOfficialDoc(
       issues.push({
         rule: 'DOC-014',
         severity: 'warn',
-        message: '国标红头公文未填写发文机关标志（header_org，如“××省农业农村厅文件”）。',
-        suggestion: '补充 header_org 块以生成标准红头版头。',
+        message: '国标红头公文未填写发文机关标志（如“××省农业农村厅文件”）。',
+        suggestion: '补充「红头发文机关标志」板块以生成标准红头版头。',
       });
     }
     if (!hasDocNumber) {
       issues.push({
         rule: 'DOC-015',
         severity: 'warn',
-        message: '国标红头公文未填写发文字号（doc_number，如“粤农农〔2026〕12号”）。',
-        suggestion: '补充 doc_number 块以完善版头要素。',
+        message: '国标红头公文未填写发文字号（如“粤农农〔2026〕12号”）。',
+        suggestion: '补充「发文字号」板块以完善版头要素。',
       });
     }
     if (!hasSecurityLevel) {
       issues.push({
         rule: 'DOC-016',
         severity: 'warn',
-        message: '未标注密级/保密期限（security_level，可选要素；涉密公文须标注）。',
+        message: '未标注密级与保密期限（可选要素，涉密公文须标注）。',
       });
     }
     if (!hasSigner) {
       issues.push({
         rule: 'DOC-017',
         severity: 'warn',
-        message: '未标注签发人（signer，可选要素；上行文如请示/报告通常须标注）。',
+        message: '未标注签发人（可选要素，上行文如请示、报告通常须标注）。',
       });
     }
   }
@@ -322,7 +324,7 @@ export function checkOfficialDoc(
       rule: 'DOC-032',
       severity: 'error',
       message: '附件说明应位于正文之后、落款（发文机关与日期）之前。',
-      suggestion: '将 attachment_note 移到 signature 之前。',
+      suggestion: '将「附件说明」移到「落款署名」之前。',
     });
   }
 
@@ -331,7 +333,7 @@ export function checkOfficialDoc(
       rule: 'DOC-041',
       severity: 'warn',
       message: '有落款发文机关但缺少成文日期。',
-      suggestion: '在落款下方补充 date 块（如“2025年9月5日”）。',
+      suggestion: '在落款下方补充「成文日期」（如“2025年9月5日”）。',
     });
   }
 
@@ -339,7 +341,7 @@ export function checkOfficialDoc(
     issues.push({
       rule: 'DOC-070',
       severity: 'info',
-      message: `${doc.docType === 'letter' ? '函' : doc.docType === 'request' ? '请示' : '通知'}类公文通常包含主送机关（salutation）。`,
+      message: `${doc.docType === 'letter' ? '函' : doc.docType === 'request' ? '请示' : '通知'}类公文通常包含主送机关。`,
     });
   }
 

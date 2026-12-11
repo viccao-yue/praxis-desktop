@@ -127,7 +127,7 @@ export function createDocRefFenceLayer(openWorkbench: (docId: string) => void): 
               <ul>
                 {doc.checkReport.issues.map((issue, idx) => (
                   <li key={idx}>
-                    [{issue.severity}] {issue.rule}：{issue.message}
+                    [{issue.severity === 'error' ? '错误' : issue.severity === 'warn' ? '提醒' : '提示'}] {issue.rule}：{issue.message}
                     {issue.suggestion ? `（建议：${issue.suggestion}）` : ''}
                   </li>
                 ))}
