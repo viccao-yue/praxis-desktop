@@ -54,39 +54,17 @@ const workbenchCss = `${owThemeVarsCss}
 .wd-ow-tpl-spec-item strong{color:var(--ow-muted);font-weight:600;margin-right:4px}
 `;
 
-/** 轻量检测本机是否安装了公文常用专用字体（仅提示、不阻断）。 */
-function detectMissingFonts(template: DocTemplate): string[] {
-  if (typeof document === 'undefined' || !('fonts' in document) || typeof document.fonts?.check !== 'function') {
-    return [];
-  }
-  const required = new Set<string>([
+/** 汇总模板涉及的专用中文字体名（静态说明，不做易误判的浏览器本地字体探测）。 */
+function requiredFontNames(template: DocTemplate): string[] {
+  const names = new Set<string>([
     template.fonts.title.eastAsia,
     template.fonts.body.eastAsia,
     template.fonts.heading2.eastAsia,
   ]);
   if (template.electronicHeader) {
-    required.add(template.electronicHeader.orgFont.eastAsia);
+    names.add(template.electronicHeader.orgFont.eastAsia);
   }
-  const missing: string[] = [];
-  for (const family of required) {
-    // 使用 canvas 宽度对比比 document.fonts.check 更准确检测系统本地字体
-    try {
-      const canvas = document.createElement('canvas');
-      const ctx = canvas.getContext('2d');
-      if (!ctx) continue;
-      const sample = '中华人民共和国公文测试123';
-      ctx.font = '24px monospace';
-      const baseWidth = ctx.measureText(sample).width;
-      ctx.font = `24px "${family}", monospace`;
-      const testWidth = ctx.measureText(sample).width;
-      if (Math.abs(testWidth - baseWidth) < 0.5) {
-        missing.push(family);
-      }
-    } catch {
-      // 忽略环境差异
-    }
-  }
-  return missing;
+  return [...names];
 }
 
 export function WorkbenchPanel({ openChatWithDoc, startDraftWithTemplate }: WorkbenchPanelProps): React.ReactElement {
@@ -147,7 +125,7 @@ export function WorkbenchPanel({ openChatWithDoc, startDraftWithTemplate }: Work
   const inspectedTemplate =
     templates.find((t) => t.id === selectedTemplateId) ?? templates[0] ?? resolveTemplate();
   const sampleDoc = useMemo(() => buildTemplateSampleDoc(inspectedTemplate), [inspectedTemplate]);
-  const missingFonts = useMemo(() => detectMissingFonts(inspectedTemplate), [inspectedTemplate]);
+  const templateFonts = useMemo(() => requiredFontNames(inspectedTemplate), [inspectedTemplate]);
 
   const handleSave = async (docToSave: OfficialDoc, successText = '已保存新版本') => {
     setBusy(true);
@@ -412,13 +390,11 @@ export function WorkbenchPanel({ openChatWithDoc, startDraftWithTemplate }: Work
                 <strong>支持板块：</strong>
                 {inspectedTemplate.allowedBlocks.map((k) => BLOCK_KIND_LABELS[k]).join('、')}
               </div>
-            </div>
-
-            {missingFonts.length > 0 ? (
-              <div className="wd-ow-wb-banner wd-ow-wb-banner-warn">
-                <strong>本机字体提示：</strong>当前设备未检测到 {missingFonts.join('、')}。导出 `.docx` 已写入标准字体名，建议在本机安装公文字体以保证 WPS / Word 与预览效果完全一致。
+              <div className="wd-ow-tpl-spec-item">
+                <strong>字体说明：</strong>
+                导出 `.docx` 使用 {templateFonts.join('、')}，本机安装对应公文字体后在 WPS / Word 中可精确还原版式。
               </div>
-            ) : null}
+            </div>
 
             <div className="wd-ow-wb-body">
               <OfficialDocPaper doc={sampleDoc} template={inspectedTemplate} />
