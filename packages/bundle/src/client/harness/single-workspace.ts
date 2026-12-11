@@ -28,14 +28,44 @@
 const STYLE = `
 html[data-workdsh-workspaces='single'] [data-sidebar-workspace-header] [class*='sectionLabel'],
 html[data-workdsh-workspaces='single'] [data-sidebar-workspace-header] [class*='headerActions'],
-html[data-workdsh-workspaces='single'] [data-row-key^='workspace:'] { display: none !important }
-/* With the label and the action cluster gone the header is just the search
-   affordance; the official row right-aligns it, which would leave it floating at
-   the far edge of an otherwise empty line. */
-html[data-workdsh-workspaces='single'] [data-sidebar-workspace-header] { justify-content: flex-start }
-html[data-workdsh-workspaces='single'] [data-sidebar-workspace-header] [class*='searchSlot'] { margin-left: 0 }`
+html[data-workdsh-workspaces='single'] [data-row-key^='workspace:'],
+html[data-workdsh-workspaces='single'] button[data-row-key^='overflow:'] { display: none !important }
+/* With the label and action cluster gone, keep the search box permanently expanded
+   across the full header row instead of collapsing into a lone icon. */
+html[data-workdsh-workspaces='single'] [data-sidebar-workspace-header] {
+  justify-content: flex-start;
+  margin-top: 8px !important;
+  margin-bottom: 6px !important;
+  margin-right: 0 !important;
+  padding-inline: calc(var(--dsh-sidebar-paint-inset, 3px) + 1px) !important;
+  gap: 0 !important;
+}
+html[data-workdsh-workspaces='single'] [data-sidebar-workspace-header] [class*='searchSlot'] {
+  margin-left: 0 !important;
+  max-width: 100% !important;
+  width: 100% !important;
+}
+html[data-workdsh-workspaces='single'] [data-sidebar-workspace-header] [class*='searchSlot'] > [class*='search'] {
+  width: 100% !important;
+  height: 32px !important;
+  padding: 0 4px 0 0 !important;
+  border: 0.5px solid var(--dsw-alias-border-l4) !important;
+  border-radius: var(--dsw-radius-md) !important;
+  color: var(--dsw-alias-label-caption) !important;
+}
+html[data-workdsh-workspaces='single'] [data-sidebar-workspace-header] [class*='searchButton'] {
+  width: 28px !important;
+  height: 32px !important;
+}
+html[data-workdsh-workspaces='single'] [data-sidebar-workspace-header] [class*='searchInput'] {
+  width: auto !important;
+  margin-left: -2px !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}`
 
 let installed = false
+let observerInstalled = false
 
 function installStyle(): void {
   if (installed || typeof document === 'undefined') return
@@ -46,6 +76,26 @@ function installStyle(): void {
   document.head.append(style)
 }
 
+/** Auto-expand any truncated session list in single-workspace mode so all sessions show directly. */
+function installAutoExpandSessions(): void {
+  if (observerInstalled || typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
+  observerInstalled = true
+  let pending = false
+  const expandAll = (): void => {
+    pending = false
+    const buttons = document.querySelectorAll<HTMLButtonElement>("button[data-row-key^='overflow:'][aria-expanded='false']")
+    for (const btn of buttons) btn.click()
+  }
+  const schedule = (): void => {
+    if (pending) return
+    pending = true
+    queueMicrotask(expandAll)
+  }
+  const observer = new MutationObserver(schedule)
+  observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded'] })
+  schedule()
+}
+
 export function installSingleWorkspace(): void {
   if (typeof document === 'undefined') return
   void fetch('/whoami', { credentials: 'same-origin', headers: { accept: 'application/json' } })
@@ -54,6 +104,7 @@ export function installSingleWorkspace(): void {
       if (body?.workspaces !== 'single') return
       installStyle()
       document.documentElement.dataset.workdshWorkspaces = 'single'
+      installAutoExpandSessions()
     })
     .catch(() => {})
 }

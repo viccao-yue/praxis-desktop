@@ -202,4 +202,18 @@ export function apply(ctx: Context): void {
   installSingleWorkspace();
   // Inline Mermaid diagram rendering for ```mermaid-ref and ```mermaid fences.
   installDiagramFence(ctx);
+  // Keep wheel scrolling inside the top sidebar nav list when it has its own scrollbar,
+  // preventing the outer sidebar scroll-handoff handler from hijacking and scrolling the main sidebar area.
+  ctx.effect(() => {
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return () => {};
+    const onWheel = (event: WheelEvent): void => {
+      if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      const target = event.target instanceof Element ? event.target : null;
+      const nav = target?.closest('[data-sidebar-scrollport] > nav') as HTMLElement | null;
+      if (!nav || nav.scrollHeight <= nav.clientHeight + 1) return;
+      event.stopPropagation();
+    };
+    document.addEventListener('wheel', onWheel, { capture: true, passive: true });
+    return () => document.removeEventListener?.('wheel', onWheel, { capture: true });
+  }, 'workdsh.sidebar-nav.wheel-isolation');
 }

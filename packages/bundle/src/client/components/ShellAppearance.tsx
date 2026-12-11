@@ -33,5 +33,6 @@ export function ShellAppearance() {
     [data-turn-tail]:has([data-source="kb-turn-tail"]) [data-clock="end"] button[aria-label="Copied"] {
       display: none !important;
     }
+    [data-sidebar-scrollport] > nav { overscroll-behavior: contain; }
   `}</style>;
 }
