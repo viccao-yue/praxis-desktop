@@ -159,6 +159,38 @@ export function credentialsPatchRow(credentialsPath) {
 /** An organization that has not configured a model yet. */
 export const emptyModelPolicy = () => ({ providers: {}, defaultModel: null })
 
+const KNOWN_MODEL_FIELDS = new Set(['id', 'name', 'contextWindow', 'maxTokens', 'reasoningEfforts', 'input', 'compat', 'reasoning', 'cost', 'headers'])
+const KNOWN_PROVIDER_FIELDS = new Set([
+  'apiKeyEnv', 'displayName', 'api', 'baseURL', 'models',
+  'compat', 'defaultContextWindow', 'defaultMaxTokens', 'defaultInput', 'modelOverrides',
+  'headers', 'reasoning', 'thinkingBudgets', 'cacheRetention', 'transport',
+  'timeoutMs', 'websocketConnectTimeoutMs', 'streamIdleTimeoutMs',
+  'maxRequestImageBytes', 'maxRequestImages', 'imageOffloadCountQuantum',
+  'requestImagePixelBudget', 'requestImageMaxBytes', 'retryPolicy',
+])
+
+const cloneDefinedJson = value => {
+  if (Array.isArray(value)) return value.filter(item => item !== undefined).map(cloneDefinedJson)
+  if (isRecord(value)) {
+    const out = {}
+    for (const [k, v] of Object.entries(value)) {
+      if (v !== undefined) out[k] = cloneDefinedJson(v)
+    }
+    return out
+  }
+  return value
+}
+
+const assertStringList = (route, label, value, { allowEmpty = true } = {}) => {
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string' || !item)) {
+    fail(`provider ${route}: ${label} must be a list of strings`)
+  }
+  if (!allowEmpty && value.length === 0) {
+    fail(`provider ${route}: ${label} must not be empty`)
+  }
+  return [...value]
+}
+
 const normalizeModel = (route, model) => {
   if (typeof model === 'string' && model.length > 0) return { id: model }
   if (!isRecord(model)) fail(`provider ${route}: each model must be a model id or a mapping`)
@@ -170,9 +202,25 @@ const normalizeModel = (route, model) => {
     if (!Number.isInteger(model[field]) || model[field] <= 0) fail(`provider ${route}: ${model.id}.${field} must be a positive integer`)
     next[field] = model[field]
   }
+  if (model.input !== undefined) {
+    next.input = assertStringList(route, `${model.id}.input`, model.input)
+  }
+  if (model.reasoning !== undefined) {
+    if (typeof model.reasoning !== 'boolean') fail(`provider ${route}: ${model.id}.reasoning must be a boolean`)
+    next.reasoning = model.reasoning
+  }
   if (model.reasoningEfforts !== undefined) {
     if (!isRecord(model.reasoningEfforts)) fail(`provider ${route}: ${model.id}.reasoningEfforts must be a mapping`)
-    next.reasoningEfforts = { ...model.reasoningEfforts }
+    next.reasoningEfforts = cloneDefinedJson(model.reasoningEfforts)
+  }
+  for (const field of ['compat', 'cost', 'headers']) {
+    if (model[field] === undefined) continue
+    if (!isRecord(model[field])) fail(`provider ${route}: ${model.id}.${field} must be a mapping`)
+    next[field] = cloneDefinedJson(model[field])
+  }
+  for (const [key, value] of Object.entries(model)) {
+    if (KNOWN_MODEL_FIELDS.has(key) || value === undefined) continue
+    next[key] = cloneDefinedJson(value)
   }
   return next
 }
@@ -196,6 +244,40 @@ const normalizeProvider = (route, value) => {
   if (value.baseURL !== undefined) {
     if (typeof value.baseURL !== 'string' || !/^https?:\/\//.test(value.baseURL)) fail(`provider ${route}: baseURL must be an http(s) URL`)
     next.baseURL = value.baseURL
+  }
+  for (const field of ['defaultContextWindow', 'defaultMaxTokens']) {
+    if (value[field] === undefined) continue
+    if (!Number.isInteger(value[field]) || value[field] <= 0) fail(`provider ${route}: ${field} must be a positive integer`)
+    next[field] = value[field]
+  }
+  if (value.defaultInput !== undefined) {
+    next.defaultInput = assertStringList(route, 'defaultInput', value.defaultInput, { allowEmpty: false })
+  }
+  for (const field of ['compat', 'headers', 'thinkingBudgets', 'retryPolicy']) {
+    if (value[field] === undefined) continue
+    if (!isRecord(value[field])) fail(`provider ${route}: ${field} must be a mapping`)
+    next[field] = cloneDefinedJson(value[field])
+  }
+  if (value.modelOverrides !== undefined) {
+    if (!isRecord(value.modelOverrides)) fail(`provider ${route}: modelOverrides must be a mapping`)
+    const overrides = {}
+    for (const [modelId, override] of Object.entries(value.modelOverrides)) {
+      if (!isRecord(override)) fail(`provider ${route}: modelOverrides.${modelId} must be a mapping`)
+      overrides[modelId] = cloneDefinedJson(override)
+    }
+    next.modelOverrides = overrides
+  }
+  for (const field of [
+    'reasoning', 'cacheRetention', 'transport',
+    'timeoutMs', 'websocketConnectTimeoutMs', 'streamIdleTimeoutMs',
+    'maxRequestImageBytes', 'maxRequestImages', 'imageOffloadCountQuantum',
+    'requestImagePixelBudget', 'requestImageMaxBytes',
+  ]) {
+    if (value[field] !== undefined) next[field] = value[field]
+  }
+  for (const [key, entry] of Object.entries(value)) {
+    if (KNOWN_PROVIDER_FIELDS.has(key) || entry === undefined) continue
+    next[key] = cloneDefinedJson(entry)
   }
   if (value.models !== undefined) {
     if (!Array.isArray(value.models)) fail(`provider ${route}: models must be a list`)

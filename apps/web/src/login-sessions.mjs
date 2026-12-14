@@ -50,9 +50,10 @@ export function createMemberLoginSessions(options) {
    *
    * @returns `{ token, member, expiresAt, pendingActivation }`, or `{ error }` when refused.
    */
-  const login = (memberId, secret) => {
+  const login = (identifier, secret) => {
     sweep()
-    const result = authenticate(rosterOf(), memberId, secret, now)
+    const result = authenticate(rosterOf(), identifier, secret, now)
+    if (result.outcome === 'ambiguous') return { error: 'ambiguous-name' }
     if (result.outcome === 'suspended') return { error: 'suspended', member: result.member }
     if (result.outcome === 'expired') return { error: 'otp-expired' }
     if (result.outcome !== 'ok' && result.outcome !== 'pending') return { error: 'invalid-credentials' }

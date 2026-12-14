@@ -117,9 +117,44 @@
 
 ---
 
-## 后续方向（M5+，按需排期）
+## M5：侧栏入口收敛与 Mermaid 全量导出 DrawIO：进行中（Web 端及无头门禁已验收，待 Desktop 实机确认）
 
-M5 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不要直接进代码。
+依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-010](../adr/batch1/B1-010：补丁只许两处外框，未知字节即失败.md) · [B3-001](../adr/batch3/B3-001：清出drawai，全量流程图走轻RT与markdown.fence内联.md)
+
+目标：清理侧边栏与会话顶栏的重复/散落入口，并修复 Mermaid 图表导出 DrawIO 按钮丢失与图表类型覆盖不全的问题，双壳同步生效。任务清单见 [m5.md](m5.md)。
+
+范围：
+- **去掉侧边栏重复 IM 入口**：移除 `@xmanrui/dsh-im` 的侧边栏 `sidebar.panellist` 注册、30 秒状态轮询及设置页「侧边栏入口」开关，统一只保留「设置 → IM机器人」。
+- **ComfyUI 迁入侧边栏「更多」**：移除每次会话顶栏的 `conversation.session.header.actions` 按钮，改为 `sidebar.panellist` + `main` 主面板（自适应全栏宽高与页内连接提示），并默认取消固定收进「更多」菜单。
+- **Mermaid 全图表类型原生导出 DrawIO**：修复 `:::className`、`direction`、`&` 并行连线与多形状在流程图解析器上的丢失，并以零新增依赖的方式直接消费 `beautiful-mermaid` 语义输出，支持流程图、状态图、时序图、类图、ER 图与统计图全量导出原生可编辑 `.drawio` XML。
+
+验收：
+- `pnpm check`（退出 0）、20 个 `scripts/praxis/patch-*.mjs --self-test`、`workdsh-bundle` 单测（19/19）及 `pnpm run runtime` 同步安装根全部通过。
+- **Web 端真实 Chromium 验收通过**：侧边栏无重复 IM、设置→IM机器人（含通用设置）可用且无「侧边栏入口」；会话顶部无 ComfyUI 按钮且侧栏「更多」可打开 ComfyUI 主面板；Mermaid 卡片（含 `diag_3a09c971bf` 复杂流程图与其余 5 类图表）均正常出图、常驻显示「导出DrawIO版图」并实际下载有效浅色底 `.drawio` 文件（零页面报错）。
+- **Desktop 端实机**：待人工手点桌面客户端最终确认（共用同一套安装根与补丁链）。
+
+---
+
+## M6：老版本 Web 数据迁移与海光 / openEuler 容器化部署：方案定案（待开工实现与内网调试）
+
+依据：[B1-002](../adr/batch1/B1-002：隔离单位是进程与DSH_HOME而非principal.md) · [B1-005](../adr/batch1/B1-005：一份共享profile，每人一份门层.md) · [B1-006](../adr/batch1/B1-006：安装根优先解析，成员profile零依赖.md) · [B1-007](../adr/batch1/B1-007：组织模型只在admin，经门层投影.md) · [B1-008](../adr/batch1/B1-008：一次性口令加进程播种owner.md) · [B2-001](../adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md) · [B2-002](../adr/batch2/B2-002：知识库原件自持，脱离成员私有library.md) · [B4-001](../adr/batch4/B4-001：公文重写为轻RT对象与markdown.fence内联，去工作台双轨.md)
+
+目标：在不破坏主服务架构、不丢客户核心资产的前提下，完成从老版 `praxis_web`（DSH `0.1.7-alpha.1` 单进程单目录）到当前 `praxis-neo`（DSH `0.2.2-rc.5` 门层 + 每成员独立 Host）的可验证离线数据迁移，并以 Docker 容器化形态交付海光 x86_64 + openEuler 22.03 客户环境。任务清单与详细口径见 [m6.md](m6.md)。
+
+范围：
+- **前置兼容修复（基于 `10.10.1.61` 实机摸底）**：`apps/web/src/roster.mjs` 增加老版 UTF-8 hex 盐 `scrypt-N32768-r8-p1` 只读校验分支；修复 `door.patch.yml` 整块覆写导致 `workdsh-knowledge` Embedding 配置丢失的问题（改走 `WORKDSH_KNOWLEDGE_STORAGE_ROOT`）；`packages/instance/src/models.mjs` 与 `/admin` 保留本地 vLLM/Qwen 必需的 `compat` 等字段并允许空密钥；隔离每成员 `DSH_AGENTS_HOME`，增加可选 `--secure-cookie`。
+- **老根不动、交互式前置离线迁移与可复现执行**：老环境 `/home/kaiwu` 全目录原地只读保留、新版统一落独立目录（如 Docker 卷或 `/home/kaiwu-neo/`）；默认通过终端交互向导完成盘点、账号/孤儿/个人知识库逐库拍板与风险告知，确认后生成 `migration-plan.json` 供 `--plan --yes` 复现或续跑，同时保留 `--scan`（只读预检）与 `--yes`（CI/单测无头执行）。转换前冷备 `DSH_HOME` 与 `~/.agents`，随后生成全新 `<instance>` 并输出《迁移报告》。
+- **Docker 容器化打包与海光 / openEuler 离线交付**：提供精简多阶段 Web `Dockerfile`（Node `24.21.0` + linux-x64 `workdsh-runtime` + `Noto Sans CJK SC` + `tini` + 非 root 用户）、`compose.yml` 与 `nginx.conf.example`（沿用 Nginx 容器反代 `127.0.0.1:39077`，默认 `--network host` 直连本机 vLLM/Embedding，数据挂载自独立新目录 `/home/kaiwu-neo/instance`），输出 `docker save` 离线交付包与运维手册。
+
+验收：
+- `pnpm check` 退出 0；老密码兼容、防覆写、`compat` 保留、向导决策与 `--plan`/`--yes` 复现、多帧 `zstd` 迁移与各域转换测试全绿。
+- **真实副本迁移 + 海光实机容器调试验收**：在 `10.10.1.61`（隔离目录 `/home/kaiwu-neo` 或临时高端口目录，零影响 `80`/`8518` 与原 `/home/kaiwu`）用 `/home/kaiwu/dsh-home` 副本走通交互向导迁移 → `--plan --yes` 复跑 → 容器启服 → 接本机 Qwen vLLM（6069）与 Embedding（8082），真实浏览器验证登录、199 份历史会话、知识库检索下载、公文导出、资料库与容器重启回退全通。
+
+---
+
+## 后续方向（M7+，按需排期）
+
+M7 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不要直接进代码。
 
 候选方向，按依赖顺序：
 

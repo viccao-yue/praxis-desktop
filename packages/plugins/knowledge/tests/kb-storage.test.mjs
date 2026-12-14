@@ -18,6 +18,7 @@ import {
   kbVectorRecordSchema,
   knowledgeBaseRecordSchema,
   openKnowledgeStore,
+  resolveStorageRoot,
   ruleKey,
   sessionKey,
   vectorKey,
@@ -138,4 +139,17 @@ test('stored failure codes must be members of the KbErrorCode union', () => {
     false,
     'an unknown code is rejected',
   );
+});
+
+test('resolveStorageRoot falls back to WORKDSH_KNOWLEDGE_STORAGE_ROOT before DSH_HOME', () => {
+  const prevEnv = process.env.WORKDSH_KNOWLEDGE_STORAGE_ROOT;
+  try {
+    process.env.WORKDSH_KNOWLEDGE_STORAGE_ROOT = join(tmpdir(), 'shared-kb-env-root');
+    assert.equal(resolveStorageRoot(''), join(tmpdir(), 'shared-kb-env-root'));
+    assert.equal(resolveStorageRoot('  '), join(tmpdir(), 'shared-kb-env-root'));
+    assert.equal(resolveStorageRoot(join(tmpdir(), 'explicit-kb')), join(tmpdir(), 'explicit-kb'));
+  } finally {
+    if (prevEnv === undefined) delete process.env.WORKDSH_KNOWLEDGE_STORAGE_ROOT;
+    else process.env.WORKDSH_KNOWLEDGE_STORAGE_ROOT = prevEnv;
+  }
 });

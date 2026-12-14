@@ -119,3 +119,17 @@ test('revoking one member leaves the others signed in, and can keep one session'
   sessions.revokeAll()
   assert.equal(sessions.size, 0)
 })
+
+test('login resolves unique display names and reports ambiguous-name on duplicates', () => {
+  let roster = emptyRoster('acme')
+  roster = provision(roster, 'owner')
+  roster = provision(roster, 'member-u1', { name: '张伟' })
+  const sessions = createMemberLoginSessions({ rosterOf: () => roster })
+  const ok = sessions.login('张伟', 'member-u1-secret')
+  assert.equal(ok.member.id, 'member-u1')
+  assert.equal(ok.member.name, '张伟')
+
+  roster = provision(roster, 'member-u2', { name: '张伟' })
+  assert.equal(sessions.login('张伟', 'member-u1-secret').error, 'ambiguous-name')
+  assert.equal(sessions.login('member-u2', 'member-u2-secret').member.id, 'member-u2')
+})

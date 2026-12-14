@@ -1,0 +1,17 @@
+.git
+node_modules
+**/node_modules
+.praxis-web
+.praxis-web-*
+.praxis-migration*
+apps/desktop/build
+apps/desktop/dist
+apps/desktop/release
+apps/desktop/out
+packages/**/dist
+release-out
+*.log
+*.tar
+*.tar.gz
+*.tgz
+*.zip

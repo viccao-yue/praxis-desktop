@@ -13,7 +13,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createSupervisor, staleReplaced } from '../src/supervisor.mjs'
+import { createSupervisor, memberHostEnv, staleReplaced } from '../src/supervisor.mjs'
 import { doorLayerOf, instanceLayout, prepareMemberInstance, sharedProfileOf } from '../src/instance.mjs'
 import { readProfileManifest, setCredentialRef, writeModelPolicy, writeProfileManifest } from 'workdsh-instance'
 
@@ -191,4 +191,18 @@ test('a stale host is replaced even while a page keeps its stream open', () => {
   // Only stale hosts are replaced by this rule.
   assert.equal(staleReplaced({ stale: false, unary: 0, streams: 3, staleSince: 0 }, now), false)
   assert.equal(staleReplaced(undefined, now), false)
+})
+
+test('member host env isolates DSH_AGENTS_HOME and injects shared knowledge storage root', () => {
+  const root = workspace()
+  try {
+    const layout = instanceLayout(root)
+    const home = layout.memberHome('alice')
+    const env = memberHostEnv(layout, home, { PATH: '/usr/bin', DSH_AGENTS_HOME: '/root/.agents' })
+    assert.equal(env.DSH_HOME, home)
+    assert.equal(env.DSH_AGENTS_HOME, join(home, 'agents'))
+    assert.equal(env.WORKDSH_KNOWLEDGE_STORAGE_ROOT, layout.sharedKnowledge)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

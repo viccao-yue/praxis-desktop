@@ -47,6 +47,7 @@ const usage = `praxis Web — one organization, one Host process per member
                       Desktop build produces)
   --idle <minutes>    stop a member host after this much inactivity (default 15, 0 = never)
   --host-port <n>     first loopback port a member host may use (default 39400; busy ports are skipped)
+  --secure-cookie     always mark login session cookies as Secure (by default, auto-detected from HTTPS / X-Forwarded-Proto)
   --rotate-owner-otp  re-issue the owner's one-time password, print it, and exit
                       (use when the seeded credential was lost or has expired)
   --help              this text
@@ -57,7 +58,7 @@ password before anything else opens. Member hosts listen on loopback ports chose
 by the supervisor; nothing but this front door is reachable from outside the machine.
 `
 
-const options = { port: 39_077, bind: '127.0.0.1', instance: undefined, installation: undefined, idle: undefined, hostPort: 39_400, rotateOwnerOtp: false }
+const options = { port: 39_077, bind: '127.0.0.1', instance: undefined, installation: undefined, idle: undefined, hostPort: 39_400, rotateOwnerOtp: false, secureCookie: undefined }
 for (let index = 2; index < process.argv.length; index += 1) {
   const flag = process.argv[index]
   const value = () => {
@@ -75,6 +76,8 @@ for (let index = 2; index < process.argv.length; index += 1) {
   else if (flag === '--installation') options.installation = value()
   else if (flag === '--idle') options.idle = Number(value())
   else if (flag === '--host-port') options.hostPort = Number(value())
+  else if (flag === '--secure-cookie') options.secureCookie = true
+  else if (flag === '--no-secure-cookie') options.secureCookie = false
   else if (flag === '--rotate-owner-otp') options.rotateOwnerOtp = true
   else throw new Error(`unknown option ${flag}\n\n${usage}`)
 }
@@ -159,7 +162,14 @@ const supervisor = createSupervisor({
   portBase: options.hostPort,
   log,
 })
-const frontDoor = createFrontDoor({ layout, sessions, supervisor, audit, log })
+const frontDoor = createFrontDoor({
+  layout,
+  sessions,
+  supervisor,
+  audit,
+  log,
+  ...(options.secureCookie === undefined ? {} : { secureCookie: options.secureCookie }),
+})
 
 // Nobody at the front door sees the install a member performs inside their own Host,
 // so a poll on the shared composition is the only honest record of it: one audit entry

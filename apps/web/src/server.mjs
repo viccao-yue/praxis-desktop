@@ -73,8 +73,8 @@ const loginPage = (organization, message) => `<!doctype html>
 <title>登录 — ${escapeHtml(organization)}</title><style>${PAGE_STYLE}</style></head><body>
 <main><h1>${escapeHtml(organization)}</h1><p class="sub">用你的账号与口令进入</p>
 <form id="login">
-<label for="memberId">账号</label>
-<input id="memberId" name="memberId" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="如 xiaochen">
+<label for="memberId">用户名或账号 ID</label>
+<input id="memberId" name="memberId" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="如 李三 或 xiaochen">
 <label for="secret">口令</label>
 <input id="secret" name="secret" type="password" autocomplete="current-password" required>
 <button type="submit">进入</button><div id="error" role="alert">${escapeHtml(message ?? '')}</div>
@@ -102,11 +102,11 @@ document.getElementById('login').addEventListener('submit', async event => {
  */
 const passwordPage = (member, pending) => `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${pending ? '设定密码' : '修改密码'} — ${escapeHtml(member.id)}</title><style>${PAGE_STYLE}</style></head><body>
+<title>${pending ? '设定密码' : '修改密码'} — ${escapeHtml(member.name ? `${member.name} (${member.id})` : member.id)}</title><style>${PAGE_STYLE}</style></head><body>
 <main><h1>${pending ? '设定你自己的密码' : '修改密码'}</h1>
 <p class="sub">${pending
-  ? `账号 <strong>${escapeHtml(member.id)}</strong> 正在用一次性口令登录。设定密码后才能进入。`
-  : `账号 <strong>${escapeHtml(member.id)}</strong>。改完密码后，其他设备上的会话会结束。`}</p>
+  ? `账号 <strong>${escapeHtml(member.name ? `${member.name} (${member.id})` : member.id)}</strong> 正在用一次性口令登录。设定密码后才能进入。`
+  : `账号 <strong>${escapeHtml(member.name ? `${member.name} (${member.id})` : member.id)}</strong>。改完密码后，其他设备上的会话会结束。`}</p>
 <form id="password">
 ${pending ? '' : `<label for="current">当前口令</label>
 <input id="current" name="current" type="password" autocomplete="current-password" required>`}
@@ -142,18 +142,35 @@ const noticePage = (title, message, status = 200) => `<!doctype html>
 <main><h1>${escapeHtml(title)}</h1><p class="sub">${escapeHtml(message)}</p><p class="note"><a href="/login" style="color:#8fb6ff">回到登录</a></p></main>
 </body></html>`
 
+const isSecureRequest = (request, setting) => {
+  if (setting === true) return true
+  if (setting === false) return false
+  if (request?.socket?.encrypted === true) return true
+  const proto = String(request?.headers?.['x-forwarded-proto'] ?? '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase()
+  return proto === 'https'
+}
+
 /**
  * Build the front door.
  *
- * @param options - `{ layout, sessions, supervisor, log }`.
+ * @param options - `{ layout, sessions, supervisor, log, secureCookie }`.
  */
 export function createFrontDoor(options) {
   const { layout, sessions, supervisor } = options
   const logLine = options.log ?? (() => {})
   const audit = options.audit ?? { record: () => {}, read: () => [] }
   const admin = options.admin ?? createAdminApi({ layout, sessions, supervisor, audit, log: logLine })
+  const secureCookie = options.secureCookie
 
-  const cookieFor = (token, maxAge) => serializeCookie(MEMBER_COOKIE, token, { maxAge, sameSite: 'Lax', httpOnly: true })
+  const cookieFor = (token, maxAge, request) => serializeCookie(MEMBER_COOKIE, token, {
+    maxAge,
+    sameSite: 'Lax',
+    httpOnly: true,
+    secure: isSecureRequest(request, secureCookie),
+  })
   const memberOf = request => sessions.resolve(parseCookies(request.headers.cookie)[MEMBER_COOKIE])
   const organizationId = () => readRoster(layout).id
 
@@ -268,6 +285,13 @@ export function createFrontDoor(options) {
         return true
       }
       const opened = sessions.login(body.value?.memberId, body.value?.secret)
+      if (opened.error === 'ambiguous-name') {
+        json(response, 409, {
+          error: 'ambiguous-name',
+          message: '机构内存在多个同名用户，请改用英文账号 ID 登录（或联系管理员在用户名后加注部门区分）',
+        })
+        return true
+      }
       if (opened.error === 'suspended') {
         json(response, 403, { error: 'suspended', message: '该账号已停用' })
         return true
@@ -288,7 +312,7 @@ export function createFrontDoor(options) {
         response,
         200,
         { member: publicMember(opened.member), redirect: opened.pendingActivation === true ? '/password' : '/' },
-        { 'set-cookie': cookieFor(opened.token, maxAge) },
+        { 'set-cookie': cookieFor(opened.token, maxAge, request) },
       )
       return true
     }
@@ -363,8 +387,8 @@ export function createFrontDoor(options) {
       // The identity badge signs out with a plain form post, so a browser must be
       // moved back to the login page rather than shown a JSON body.
       const wantsJson = String(request.headers.accept ?? '').includes('application/json')
-      if (wantsJson) json(response, 200, { signedOut: true }, { 'set-cookie': cookieFor('', 0) })
-      else redirect(response, '/login', 303, { 'set-cookie': cookieFor('', 0) })
+      if (wantsJson) json(response, 200, { signedOut: true }, { 'set-cookie': cookieFor('', 0, request) })
+      else redirect(response, '/login', 303, { 'set-cookie': cookieFor('', 0, request) })
       return true
     }
 

@@ -303,12 +303,8 @@ export function doorPatch(layout, memberId, policy, role = 'member') {
     '# The organization owns the credential store; every member host reads it.',
     credentialsPatchRow(layout.credentialsFile).trimEnd(),
     '',
-    '# One instance-wide knowledge store shared by every member host (file lock + atomic replace).',
-    '- id: workdsh-knowledge',
-    "  name: 'workdsh-plugin-knowledge'",
-    '  config:',
-    `    storageRoot: ${JSON.stringify(layout.sharedKnowledge)}`,
-    '',
+    '# Shared knowledge root is passed via WORKDSH_KNOWLEDGE_STORAGE_ROOT in supervisor env',
+    '# (do not set it in door.patch.yml, as applyPatches shallow-replaces plugin config blocks).',
     '# Keep the first-use Workspace inside this member home.',
     '- id: workspace-controller',
     "  name: '@deepseek-ai/dsh-api-workspace-controller'",
@@ -407,6 +403,8 @@ export function prepareMemberInstance(layout, memberId) {
   // The first-use Workspace root exists up front: the controller creates its leaf
   // directory lazily, but the root is this member's, never the host account's.
   mkdirSync(layout.memberDocuments(memberId), { recursive: true })
+  // Each member gets an isolated DSH_AGENTS_HOME inside their own home.
+  mkdirSync(join(home, 'agents'), { recursive: true })
   // The shared knowledge store exists before any member host opens it.
   mkdirSync(layout.sharedKnowledge, { recursive: true })
   const profile = ensureSharedProfile(layout)

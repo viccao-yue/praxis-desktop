@@ -145,8 +145,16 @@ function canManage(target) {
   return ROLE_RANK[state.self.role] > ROLE_RANK[target.role]
 }
 
+function memberLabel(member) {
+  return member.name ? member.name + ' (' + member.id + ')' : member.id
+}
+
 function memberButtons(member) {
   const buttons = []
+  const isSelf = Boolean(state.self && state.self.id === member.id)
+  if (canManage(member) || isSelf) {
+    buttons.push(el('button', { className: 'act', onClick: () => renameMember(member) }, '改用户名'))
+  }
   if (!canManage(member)) return buttons
   const base = '/admin/members/' + encodeURIComponent(member.id)
   const send = (path, method, body, message) => act(function () {
@@ -174,9 +182,12 @@ function memberButtons(member) {
   return buttons
 }
 
-/** The account cell: the name is the identity, and a pending one says so. */
+/** The account cell: show human-readable username when present alongside immutable id. */
 function memberCell(member) {
-  const children = [el('strong', {}, member.id)]
+  const children = [el('strong', {}, member.name || member.id)]
+  if (member.name) {
+    children.push(el('span', { style: 'color:#7d8798;font-size:.8rem;margin-left:.5rem' }, member.id))
+  }
   if (member.pendingActivation) {
     children.push(el('div', { style: 'color:#ffd479;font-size:.8rem' },
       '待激活 · 口令至 ' + (member.otpExpiresAt ? new Date(member.otpExpiresAt).toLocaleString('zh-CN') : '未知')))
@@ -202,16 +213,24 @@ function renderMembers() {
   const targets = state.members.filter(member => !state.self || member.id !== state.self.id)
   const activeTargets = targets.filter(member => member.state === 'active' && !member.pendingActivation)
   select.replaceChildren.apply(select, activeTargets.map(function (member) {
-    return el('option', { value: member.id }, member.id)
+    return el('option', { value: member.id }, memberLabel(member))
   }))
   const submit = byId('transferOwner').querySelector('button')
   submit.disabled = !(state.self && state.self.role === 'owner') || activeTargets.length === 0
 }
 
+const ADMIN_VIEW_ONLY_FIELDS = ['route', 'catalog', 'credentialRef', 'credentialSet', 'displayName', 'api', 'baseURL', 'models', 'apiKeyEnv']
+
 function providerMap() {
   const map = {}
   state.models.providers.forEach(function (provider) {
-    const entry = { apiKeyEnv: provider.credentialRef }
+    const entry = {}
+    Object.keys(provider).forEach(function (key) {
+      if (ADMIN_VIEW_ONLY_FIELDS.indexOf(key) < 0 && provider[key] !== undefined && provider[key] !== null) {
+        entry[key] = provider[key]
+      }
+    })
+    entry.apiKeyEnv = provider.credentialRef
     if (provider.displayName && provider.displayName !== provider.route) entry.displayName = provider.displayName
     if (provider.api) entry.api = provider.api
     if (provider.baseURL) entry.baseURL = provider.baseURL
@@ -270,11 +289,16 @@ function providerCard(provider) {
   }
   row.append(el('button', { className: 'act', onClick: () => removeProvider(provider) }, '移除提供商'))
 
+  const extras = []
+  if (provider.compat && Object.keys(provider.compat).length > 0) extras.push('compat')
+  if (provider.defaultContextWindow) extras.push('默认上下文 ' + provider.defaultContextWindow)
+  if (provider.defaultMaxTokens) extras.push('默认上限 ' + provider.defaultMaxTokens)
   const facts = el('dl', {},
     el('dt', {}, '提供商'), el('dd', {}, provider.route),
     el('dt', {}, 'API 类型'), el('dd', {}, apiText(provider)),
     el('dt', {}, 'baseURL'), el('dd', {}, baseText(provider)),
     el('dt', {}, '模型'), el('dd', {}, modelsText(provider)),
+    extras.length > 0 ? [el('dt', {}, '高级参数'), el('dd', {}, extras.join(' · '))] : null,
     el('dt', {}, '密钥引用'), el('dd', {}, provider.credentialRef),
     el('dt', {}, '密钥'), el('dd', {}, pill(keyed ? '已配置' : '未配置', keyed ? 'active' : 'suspended')))
 
@@ -403,8 +427,9 @@ function syncForm() {
   }
 
   const keyed = existing !== undefined && existing.credentialSet === true
-  // A key is only ever required for a provider that does not exist yet.
-  secret.placeholder = isEdit || keyed ? '留空 = 保持现有密钥不变' : '必填：写入组织凭据库，不回显'
+  secret.placeholder = isEdit || keyed
+    ? '留空 = 保持现有密钥不变'
+    : '可选：本地免密接口可留空；需要鉴权请填写（不回显）'
   byId('keyState').textContent = existing === undefined
     ? ''
     : keyed ? '已配置' : '未配置（可留空先保存，之后在卡片上补）'
@@ -420,22 +445,51 @@ function syncForm() {
   })
 }
 
-function addModelRow(id) {
+function modelMetaSummary(model) {
+  if (!model || typeof model !== 'object') return ''
+  const parts = []
+  if (model.name && model.name !== model.id) parts.push(model.name)
+  if (model.contextWindow) parts.push('ctx ' + model.contextWindow)
+  if (model.maxTokens) parts.push('max ' + model.maxTokens)
+  if (model.input && model.input.length > 0) parts.push(model.input.join('+'))
+  if (model.compat && Object.keys(model.compat).length > 0) parts.push('compat')
+  if (model.reasoningEfforts && Object.keys(model.reasoningEfforts).length > 0) parts.push('efforts')
+  return parts.join(' · ')
+}
+
+function addModelRow(modelOrId) {
+  const model = typeof modelOrId === 'string'
+    ? { id: modelOrId }
+    : (modelOrId && typeof modelOrId === 'object' ? Object.assign({}, modelOrId) : { id: '' })
+  const id = model.id || ''
   const row = el('div', { className: 'modelRow' })
+  row._modelMeta = model
   const input = el('input', { placeholder: '模型 id，如 deepseek-flash', autocapitalize: 'none', spellcheck: 'false' })
-  input.value = id || ''
-  row.append(input, el('button', { className: 'act danger', type: 'button', onClick: () => row.remove() }, '移除'))
+  input.value = id
+  const summary = modelMetaSummary(model)
+  const remove = el('button', { className: 'act danger', type: 'button', onClick: () => row.remove() }, '移除')
+  if (summary) row.append(input, el('span', { className: 'hint', style: 'margin:0;white-space:nowrap' }, summary), remove)
+  else row.append(input, remove)
   byId('modelRows').append(row)
   if (!id) input.focus()
 }
 
-function collectModels() {
-  const ids = []
-  byId('modelRows').querySelectorAll('input').forEach(function (input) {
-    const id = input.value.trim()
-    if (id && ids.indexOf(id) < 0) ids.push(id)
+function collectModels(existingModels) {
+  const seen = {}
+  const models = []
+  const existingById = {}
+  ;(existingModels || []).forEach(function (item) {
+    if (item && item.id) existingById[item.id] = item
   })
-  return ids
+  byId('modelRows').querySelectorAll('.modelRow').forEach(function (row) {
+    const input = row.querySelector('input')
+    const id = input ? input.value.trim() : ''
+    if (!id || seen[id]) return
+    seen[id] = true
+    const meta = row._modelMeta && Object.keys(row._modelMeta).length > 1 ? row._modelMeta : existingById[id]
+    models.push(meta ? Object.assign({}, meta, { id: id }) : { id: id })
+  })
+  return models
 }
 
 /** Load an existing provider into the form, and stay in edit mode until it is saved. */
@@ -447,11 +501,14 @@ function loadRoute(route) {
   byId('addProvider').dataset.mode = formMode
   clearFormError()
   if (formMode === 'preset') byId('presetRoute').value = route
-  else byId('routeInput').value = route
+  else {
+    byId('routeInput').value = route
+    if (provider.api) byId('apiSelect').value = provider.api
+  }
   byId('baseUrlInput').value = provider.baseURL || ''
   byId('secretInput').value = ''
   byId('modelRows').replaceChildren()
-  ;(provider.models || []).forEach(model => addModelRow(model.id))
+  ;(provider.models || []).forEach(model => addModelRow(model))
   syncForm()
   byId('addProvider').scrollIntoView({ block: 'center' })
 }
@@ -520,6 +577,8 @@ async function refresh() {
   state.capabilities = results[3]
   state.plugins = results[4]
   state.catalog = results[5]
+  const whoName = byId('whoName')
+  if (whoName) whoName.textContent = memberLabel(self.member)
   const rolePill = byId('rolePill')
   rolePill.textContent = self.member.role
   rolePill.className = 'pill ' + self.member.role
@@ -644,20 +703,31 @@ function copyOtp(payload) {
   }
 }
 
+async function renameMember(member) {
+  const next = window.prompt('设置 ' + member.id + ' 的用户名（允许中文与重名；留空清除）', member.name || '')
+  if (next === null) return
+  await act(function () {
+    return api('/admin/members/' + encodeURIComponent(member.id), {
+      method: 'PATCH',
+      body: JSON.stringify({ name: next }),
+    })
+  }, '用户名已更新')
+}
+
 async function reissuePassword(member) {
-  if (!window.confirm('为 ' + member.id + ' 重新签发一次性口令？旧密码和该成员的全部会话会立即失效。')) return
+  if (!window.confirm('为 ' + memberLabel(member) + ' 重新签发一次性口令？旧密码和该成员的全部会话会立即失效。')) return
   errorBox.textContent = ''
   try {
     const result = await api('/admin/members/' + encodeURIComponent(member.id) + '/otp', { method: 'POST' })
     await refresh()
-    showOtp({ member: member.id, oneTimePassword: result.oneTimePassword, expiresAt: result.expiresAt })
+    showOtp({ member: memberLabel(member), oneTimePassword: result.oneTimePassword, expiresAt: result.expiresAt })
   } catch (error) {
     errorBox.textContent = error && error.message ? error.message : String(error)
   }
 }
 
 async function removeMember(member) {
-  if (!window.confirm('删除成员 ' + member.id + '？其 home 目录默认保留。')) return
+  if (!window.confirm('删除成员 ' + memberLabel(member) + '？其 home 目录默认保留。')) return
   await act(function () {
     return api('/admin/members/' + encodeURIComponent(member.id), { method: 'DELETE' })
   }, '已删除')
@@ -701,11 +771,13 @@ byId('createMember').addEventListener('submit', function (event) {
   const formElement = event.currentTarget
   const form = new FormData(formElement)
   const payload = { id: form.get('id'), role: form.get('role') }
+  const nameVal = String(form.get('name') || '').trim()
+  if (nameVal) payload.name = nameVal
   errorBox.textContent = ''
   api('/admin/members', { method: 'POST', body: JSON.stringify(payload) })
     .then(function (created) {
       formElement.reset()
-      showOtp({ member: created.member.id, oneTimePassword: created.oneTimePassword, expiresAt: created.expiresAt })
+      showOtp({ member: memberLabel(created.member), oneTimePassword: created.oneTimePassword, expiresAt: created.expiresAt })
       return refresh()
     })
     .catch(function (error) { errorBox.textContent = error && error.message ? error.message : String(error) })
@@ -754,11 +826,6 @@ byId('addProvider').addEventListener('submit', async function (event) {
   }
   const secret = byId('secretInput').value
   const existing = state.models.providers.find(provider => provider.route === route)
-  // Editing never demands the key again: empty means "keep whatever is stored".
-  if (!isEdit && secret === '') {
-    showFormError('新增提供商必须填写 API Key', 'secretInput')
-    return
-  }
 
   const providers = providerMap()
   const entry = Object.assign({}, providers[route] || { apiKeyEnv: credentialRefFor(route) })
@@ -771,8 +838,8 @@ byId('addProvider').addEventListener('submit', async function (event) {
     entry.api = byId('apiSelect').value
     entry.baseURL = baseURL
   }
-  const models = collectModels()
-  if (models.length > 0) entry.models = models.map(id => ({ id }))
+  const models = collectModels(existing && existing.models)
+  if (models.length > 0) entry.models = models
   else delete entry.models
   providers[route] = entry
   byId('saveRoute').disabled = true
@@ -793,10 +860,18 @@ byId('addProvider').addEventListener('submit', async function (event) {
       }
     }
     const saved = route
-    const keptKey = secret === ''
+    const keptOrUnset = secret === ''
+    const hasKeyNow = !keptOrUnset || (existing !== undefined && existing.credentialSet === true) || Boolean(entry.headers && entry.headers.Authorization)
+    const isLoopback = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(baseURL || '')
     resetForm()
     await refresh()
-    toast(keptKey ? '提供商 ' + saved + ' 已保存（密钥未改动），成员 Host 正在轮换' : '提供商 ' + saved + ' 与密钥已保存，成员 Host 正在轮换')
+    toast(keptOrUnset
+      ? (hasKeyNow
+        ? '提供商 ' + saved + ' 已保存（密钥未改动），成员 Host 正在轮换'
+        : isLoopback
+          ? '提供商 ' + saved + ' 已保存（未填密钥；若使用本地无鉴权接口如 vLLM 需确保服务不需要或已配占位头），成员 Host 正在轮换'
+          : '提供商 ' + saved + ' 已保存（未配置 API Key，远端服务请在卡片上补填密钥），成员 Host 正在轮换')
+      : '提供商 ' + saved + ' 与密钥已保存，成员 Host 正在轮换')
   } catch (error) {
     showFormError(error && error.message ? error.message : String(error))
   } finally {
@@ -869,7 +944,7 @@ const SHELL = (member, organization) => `<!doctype html>
 <title>${escapeHtml(organization)} — 组织管理</title><style>${STYLE}</style></head><body>
 <header>
   <h1>${escapeHtml(organization)}</h1>
-  <span class="who">${escapeHtml(member.id)} · <span id="rolePill" class="pill">${escapeHtml(member.role)}</span></span>
+  <span class="who"><span id="whoName">${escapeHtml(member.name ? `${member.name} (${member.id})` : member.id)}</span> · <span id="rolePill" class="pill">${escapeHtml(member.role)}</span></span>
   <span class="spacer"></span>
   <button class="act" id="signOut">退出</button>
 </header>
@@ -885,11 +960,12 @@ const SHELL = (member, organization) => `<!doctype html>
 
   <section data-tab="members" data-active="true">
     <h2>成员</h2>
-    <p class="hint">账号就是身份：只有一个字段（拼音、小写，如 xiaochen），登录名、主目录与审计记录都用它，所以不能改成中文，也不做改名。
-      角色层级 owner &gt; admin &gt; member。同级不能互管，任何人都不能对自己执行成员动作；所有权只能转让。</p>
-    <table><thead><tr><th>账号</th><th>角色</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody id="memberRows"></tbody></table>
+    <p class="hint">底层账号 ID 唯一且不可变（拼音、小写，如 xiaochen），决定成员主目录与审计主体；「用户名」支持中文、允许重名且可随时修改——组织内不重名时可直接用用户名登录。
+      角色层级 owner &gt; admin &gt; member。同级不能互管；所有权只能转让。</p>
+    <table><thead><tr><th>用户名 / 账号 ID</th><th>角色</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody id="memberRows"></tbody></table>
     <form class="inline" id="createMember">
-      <label>账号<input name="id" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*" placeholder="如 xiaochen" autocapitalize="none" spellcheck="false"></label>
+      <label>账号 ID（唯一）<input name="id" required pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*" placeholder="如 lisan" autocapitalize="none" spellcheck="false"></label>
+      <label>用户名（可选，支持中文）<input name="name" maxlength="64" placeholder="如 李三"></label>
       <label>角色<select name="role"><option value="member">member</option><option value="admin">admin</option></select></label>
       <button class="act primary" type="submit">添加</button>
     </form>

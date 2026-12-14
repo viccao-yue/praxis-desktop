@@ -302,3 +302,57 @@ test('a seed with no rows is refused instead of writing an empty layer', () => {
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('a model policy preserves vLLM compat, input modalities and route defaults end-to-end', () => {
+  const root = workspace()
+  try {
+    const path = join(root, 'models.yml')
+    const policy = writeModelPolicy(path, {
+      providers: {
+        vllm: {
+          displayName: 'Local vLLM',
+          api: 'openai-completions',
+          baseURL: 'http://127.0.0.1:6069/v1',
+          compat: {
+            supportsDeveloperRole: false,
+            supportsFinishReason: false,
+            thinkingFormat: 'qwen-chat-template',
+          },
+          defaultContextWindow: 131_072,
+          defaultMaxTokens: 8_192,
+          defaultInput: ['text'],
+          headers: { Authorization: 'Bearer EMPTY' },
+          models: [
+            {
+              id: 'Qwen3.8-27B',
+              name: 'Qwen 3.8 27B',
+              contextWindow: 131_072,
+              maxTokens: 16_384,
+              input: ['text', 'image'],
+              compat: { supportsDeveloperRole: false, chatTemplateKwargs: { enable_thinking: { $var: 'thinking.enabled' } } },
+              reasoningEfforts: { off: null, high: 'high' },
+            },
+          ],
+        },
+      },
+      defaultModel: { provider: 'vllm', model: 'Qwen3.8-27B' },
+    })
+
+    const roundtripped = readModelPolicy(path)
+    assert.deepEqual(roundtripped, policy)
+    assert.equal(roundtripped.providers.vllm.compat.thinkingFormat, 'qwen-chat-template')
+    assert.equal(roundtripped.providers.vllm.defaultContextWindow, 131_072)
+    assert.equal(roundtripped.providers.vllm.defaultMaxTokens, 8_192)
+    assert.deepEqual(roundtripped.providers.vllm.defaultInput, ['text'])
+    assert.deepEqual(roundtripped.providers.vllm.models[0].input, ['text', 'image'])
+    assert.equal(roundtripped.providers.vllm.models[0].compat.supportsDeveloperRole, false)
+
+    const patch = modelPatchRows(roundtripped)
+    assert.match(patch, /thinkingFormat: qwen-chat-template/)
+    assert.match(patch, /supportsFinishReason: false/)
+    assert.match(patch, /defaultContextWindow: 131072/)
+    assert.match(patch, /Qwen3\.8-27B/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

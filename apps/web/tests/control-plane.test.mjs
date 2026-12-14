@@ -75,7 +75,13 @@ async function startInstance(options = {}) {
   }
 
   const sessions = createMemberLoginSessions({ rosterOf: () => readRoster(layout) })
-  const door = createFrontDoor({ layout, sessions, supervisor, audit })
+  const door = createFrontDoor({
+    layout,
+    sessions,
+    supervisor,
+    audit,
+    ...(options.secureCookie === undefined ? {} : { secureCookie: options.secureCookie }),
+  })
   const origin = await listen(door)
 
   return {
@@ -936,6 +942,128 @@ test('the ops surface reports the composition, the members and the snapshots', a
     const cleared = await instance.owner.del('/admin/plugins/breaker')
     assert.equal(cleared.status, 200)
     assert.equal(cleared.body.cleared, null)
+  } finally {
+    await instance.close()
+  }
+})
+
+test('the admin models API preserves vLLM compat and model metadata across reads', async () => {
+  const instance = await bootstrapped()
+  try {
+    const saved = await instance.owner.put('/admin/models', {
+      providers: {
+        vllm: {
+          displayName: 'Local Qwen',
+          api: 'openai-completions',
+          baseURL: 'http://127.0.0.1:6069/v1',
+          compat: { supportsDeveloperRole: false, supportsFinishReason: false, thinkingFormat: 'qwen-chat-template' },
+          defaultContextWindow: 131_072,
+          defaultMaxTokens: 8_192,
+          defaultInput: ['text'],
+          headers: { Authorization: 'Bearer EMPTY' },
+          models: [{ id: 'Qwen3.8-27B', contextWindow: 131_072, maxTokens: 16_384, input: ['text'], compat: { supportsDeveloperRole: false } }],
+        },
+      },
+      defaultModel: { provider: 'vllm', model: 'Qwen3.8-27B' },
+    })
+    assert.equal(saved.status, 200)
+    const vllm = saved.body.providers.find(provider => provider.route === 'vllm')
+    assert.equal(vllm.compat.thinkingFormat, 'qwen-chat-template')
+    assert.equal(vllm.defaultContextWindow, 131_072)
+    assert.equal(vllm.defaultMaxTokens, 8_192)
+    assert.deepEqual(vllm.defaultInput, ['text'])
+    assert.equal(vllm.models[0].contextWindow, 131_072)
+    assert.equal(vllm.models[0].compat.supportsDeveloperRole, false)
+
+    // Ensure admin console script keeps metadata preservation & allows empty keys for new local routes.
+    const page = await instance.owner.get('/admin')
+    assert.equal(page.status, 200)
+    assert.equal(page.body.includes('新增提供商必须填写 API Key'), false)
+    assert.match(page.body, /collectModels/)
+  } finally {
+    await instance.close()
+  }
+})
+
+test('session cookies omit Secure over plain HTTP, add Secure on X-Forwarded-Proto: https, and obey secureCookie: true', async () => {
+  const instance = await bootstrapped()
+  try {
+    const plain = await fetch(`${instance.origin}/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ memberId: 'carol', secret: 'carol-secret' }),
+    })
+    assert.equal(plain.status, 200)
+    assert.equal(plain.headers.get('set-cookie').includes('Secure'), false)
+
+    const proxiedHttps = await fetch(`${instance.origin}/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-proto': 'https' },
+      body: JSON.stringify({ memberId: 'carol', secret: 'carol-secret' }),
+    })
+    assert.equal(proxiedHttps.status, 200)
+    assert.match(proxiedHttps.headers.get('set-cookie'), /; Secure/)
+  } finally {
+    await instance.close()
+  }
+
+  const forced = await startInstance({ secureCookie: true })
+  try {
+    const res = await fetch(`${forced.origin}/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ memberId: forced.bootstrap.member, secret: forced.bootstrap.otp }),
+    })
+    assert.equal(res.status, 200)
+    assert.match(res.headers.get('set-cookie'), /; Secure/)
+  } finally {
+    await forced.close()
+  }
+})
+
+test('members support Chinese usernames, unambiguous name login, admin renaming, and duplicate-name 409', async () => {
+  const instance = await bootstrapped()
+  try {
+    const created = await instance.owner.post('/admin/members', { id: 'member-h8xehn7y', name: '王晶', role: 'member' })
+    assert.equal(created.status, 201)
+    assert.equal(created.body.member.name, '王晶')
+
+    // Pending activation works by typing the Chinese name directly too.
+    const wangBrowser = client(instance.origin)
+    const pendingLogin = await wangBrowser.post('/login', { memberId: '王晶', secret: created.body.oneTimePassword })
+    assert.equal(pendingLogin.status, 200)
+    assert.equal(pendingLogin.body.redirect, '/password')
+    const activated = await wangBrowser.post('/password', { secret: 'wang-real-pass' })
+    assert.equal(activated.status, 200)
+
+    // Activated login by Chinese name + /whoami projection keeps name.
+    const secondBrowser = client(instance.origin)
+    const loggedIn = await secondBrowser.post('/login', { memberId: ' 王晶 ', secret: 'wang-real-pass' })
+    assert.equal(loggedIn.status, 200)
+    const whoami = await secondBrowser.get('/whoami')
+    assert.equal(whoami.status, 200)
+    assert.equal(whoami.body.member.id, 'member-h8xehn7y')
+    assert.equal(whoami.body.member.name, '王晶')
+
+    // Owner can edit their own display name without loosening role/state self-forbid.
+    const selfNamed = await instance.owner.patch('/admin/members/owner', { name: '组织所有者' })
+    assert.equal(selfNamed.status, 200)
+    assert.equal(selfNamed.body.member.name, '组织所有者')
+    const selfWho = await instance.owner.get('/whoami')
+    assert.equal(selfWho.body.member.name, '组织所有者')
+
+    // Duplicate display name triggers explicit 409 ambiguous-name while id still works.
+    const dup = await instance.owner.post('/admin/members', { id: 'member-wang2', name: '王晶', role: 'member' })
+    assert.equal(dup.status, 201)
+    const ambig = await client(instance.origin).post('/login', { memberId: '王晶', secret: 'wang-real-pass' })
+    assert.equal(ambig.status, 409)
+    assert.equal(ambig.body.error, 'ambiguous-name')
+
+    // Differentiating one name in /admin unblocks name login for both.
+    const renamed = await instance.owner.patch('/admin/members/member-wang2', { name: '王晶（财务）' })
+    assert.equal(renamed.status, 200)
+    const afterRename = await client(instance.origin).post('/login', { memberId: '王晶', secret: 'wang-real-pass' })
+    assert.equal(afterRename.status, 200)
   } finally {
     await instance.close()
   }

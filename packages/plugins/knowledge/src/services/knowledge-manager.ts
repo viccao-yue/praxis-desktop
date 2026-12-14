@@ -122,14 +122,18 @@ export interface KnowledgeManagerOptions {
 /**
  * 解析共享存储根。
  *
- * 两级顺序：调用方显式配置（Web 门层把 `storageRoot` 指到
- * `<instance>/shared/knowledge`）优先；否则落本机 `DSH_HOME/knowledge`。
+ * 三级顺序：调用方显式配置（测试或桌面覆盖）优先；其次读取 Web 门层注入的
+ * `WORKDSH_KNOWLEDGE_STORAGE_ROOT` 环境变量（避免在 `door.patch.yml` 整块
+ * 覆写 `workdsh-knowledge.config` 冲掉用户设置的 embedding/rerank 参数）；
+ * 否则落本机 `DSH_HOME/knowledge`（Desktop 单机形态）。
  * **绝不**落到成员私有 `DSH_HOME/library`：成员 A 上传的原件必须成员 B 也能读，
  * 那是「全员共库」的最低条件。
  */
 export function resolveStorageRoot(configured?: string): string {
   const explicit = configured?.trim();
   if (explicit) return resolve(explicit);
+  const envRoot = process.env.WORKDSH_KNOWLEDGE_STORAGE_ROOT?.trim();
+  if (envRoot) return resolve(envRoot);
   const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh');
   return resolve(join(home, 'knowledge'));
 }

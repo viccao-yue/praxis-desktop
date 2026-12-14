@@ -7,6 +7,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { scryptSync } from 'node:crypto'
 import {
   MIN_SECRET_LENGTH,
   ROLE_RANK,
@@ -182,7 +183,7 @@ test('an ownerless roster still yields an owner, so an organization is never stu
   assert.equal(findMember(next, 'carol').role, 'member')
 })
 
-test('a version 1 roster keeps its activation state and loses only the display name', () => {
+test('a version 1 roster keeps its activation state and preserves its display name', () => {
   const legacy = {
     version: 1,
     id: 'acme',
@@ -190,9 +191,11 @@ test('a version 1 roster keeps its activation state and loses only the display n
   }
   const roster = normalizeRoster(legacy)
   assert.equal(roster.version, 2)
-  assert.equal(findMember(roster, 'owner').name, undefined)
+  assert.equal(findMember(roster, 'owner').name, '所有者')
+  assert.equal(publicMember(findMember(roster, 'owner')).name, '所有者')
   assert.equal(publicMember(findMember(roster, 'owner')).activated, true)
   assert.equal(authenticate(roster, 'owner', 'legacy-secret').outcome, 'ok')
+  assert.equal(authenticate(roster, '所有者', 'legacy-secret').outcome, 'ok')
 })
 
 test('roles compare by rank, and rank is what the hierarchy reads', () => {
@@ -284,4 +287,68 @@ test('the public projection never carries a hash', () => {
   assert.equal(JSON.stringify(shown).includes('scrypt'), false)
   assert.equal(shown.activated, true)
   assert.equal(shown.otpExpiresAt, undefined)
+})
+
+test('legacy praxis_web scrypt-legacy$N32768-r8-p1 hashes verify using UTF-8 salt and parameter allowlist', () => {
+  const saltHex = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90'
+  const derived = scryptSync('legacy-pass-123', saltHex, 64, { N: 32_768, r: 8, p: 1, maxmem: 2 * 128 * 32_768 * 8 })
+  const stored = `scrypt-legacy$N32768-r8-p1$${saltHex}$${derived.toString('hex')}`
+
+  assert.equal(verifySecret('legacy-pass-123', stored), true)
+  assert.equal(verifySecret('wrong-pass', stored), false)
+  assert.equal(verifySecret('', stored), false)
+
+  // Must NOT treat the hex salt as raw bytes.
+  const wrongSaltEncoding = scryptSync('legacy-pass-123', Buffer.from(saltHex, 'hex'), 64, {
+    N: 32_768,
+    r: 8,
+    p: 1,
+    maxmem: 2 * 128 * 32_768 * 8,
+  })
+  assert.equal(verifySecret('legacy-pass-123', `scrypt-legacy$N32768-r8-p1$${saltHex}$${wrongSaltEncoding.toString('hex')}`), false)
+
+  // Parameter allowlist and malformed formats fail closed.
+  assert.equal(verifySecret('legacy-pass-123', `scrypt-legacy$N65536-r8-p1$${saltHex}$${derived.toString('hex')}`), false)
+  assert.equal(verifySecret('legacy-pass-123', `scrypt-legacy$N32768-r8-p1$${saltHex}$deadbeef`), false)
+  assert.equal(verifySecret('legacy-pass-123', `scrypt-legacy$N32768-r8-p1$$${derived.toString('hex')}`), false)
+
+  // End-to-end authenticate() acceptance and hashSecret() permanence for new writes.
+  const roster = {
+    version: 2,
+    id: 'acme',
+    members: [{ id: 'legacyuser', role: 'member', state: 'active', secretHash: stored }],
+  }
+  assert.equal(authenticate(roster, 'legacyuser', 'legacy-pass-123').outcome, 'ok')
+  assert.match(setSecret(roster, 'legacyuser', 'new-password-1').members[0].secretHash, /^scrypt\$[0-9a-f]{32}\$[0-9a-f]{64}$/)
+})
+
+test('human-readable names support Chinese display, unambiguous login, and duplicate-name refusal', () => {
+  const first = issueMember(emptyRoster(), { id: 'owner', name: ' 组织\n所有者 ' })
+  let roster = activateMember(first.roster, 'owner', 'owner-pass-1').roster
+  assert.equal(findMember(roster, 'owner').name, '组织 所有者')
+
+  const wang1 = issueMember(roster, { id: 'member-a1', name: '王晶' })
+  roster = activateMember(wang1.roster, 'member-a1', 'wang1-secret').roster
+  assert.equal(authenticate(roster, ' 王晶 ', 'wang1-secret').member.id, 'member-a1')
+
+  // Duplicate human names are allowed on the roster, but login never guesses passwords across them.
+  const wang2 = issueMember(roster, { id: 'member-b2', name: '王晶' })
+  roster = activateMember(wang2.roster, 'member-b2', 'wang2-secret').roster
+  assert.equal(authenticate(roster, '王晶', 'wang1-secret').outcome, 'ambiguous')
+  assert.equal(authenticate(roster, '王晶', 'wang2-secret').outcome, 'ambiguous')
+  assert.equal(authenticate(roster, 'member-a1', 'wang1-secret').outcome, 'ok')
+  assert.equal(authenticate(roster, 'member-b2', 'wang2-secret').outcome, 'ok')
+
+  // Immutable id wins even if another account happens to carry that string as its display name.
+  const clash = issueMember(roster, { id: 'lisi', name: '李四' })
+  roster = activateMember(clash.roster, 'lisi', 'lisi-secret').roster
+  roster = updateMember(roster, 'member-b2', { name: 'lisi' }).roster
+  assert.equal(authenticate(roster, 'lisi', 'lisi-secret').member.id, 'lisi')
+
+  // Updating & clearing name works cleanly without changing id.
+  roster = updateMember(roster, 'member-b2', { name: '王晶（财务）' }).roster
+  assert.equal(authenticate(roster, '王晶（财务）', 'wang2-secret').member.id, 'member-b2')
+  assert.equal(authenticate(roster, '王晶', 'wang1-secret').member.id, 'member-a1')
+  roster = updateMember(roster, 'member-b2', { name: '   ' }).roster
+  assert.equal(findMember(roster, 'member-b2').name, undefined)
 })

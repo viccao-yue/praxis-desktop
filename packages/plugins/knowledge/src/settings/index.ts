@@ -88,11 +88,12 @@ const RerankProfilesSchema = Schema.dict(RerankProfile) as unknown as Schema<Rec
 export const Config = Schema.object({
   /**
    * 共享知识库存储根。**非 volatile**：这是启动期路径，不是可热改的检索参数。
-   * - Web 由前台门层在 `door.patch.yml` 里统一指到 `<instance>/shared/knowledge`，
-   *   于是同一实例内所有成员的 Host 读写同一份库与原件；
+   * - Web 由前台门层通过环境变量 `WORKDSH_KNOWLEDGE_STORAGE_ROOT` 统一指到
+   *   `<instance>/shared/knowledge`（避免 `door.patch.yml` 整块替换 `workdsh-knowledge` config
+   *   而覆盖用户保存的 embedding/rerank 参数），同一实例内所有成员读写同一份库与原件；
    * - Desktop 缺省（留空）落本机 `DSH_HOME/knowledge`，开箱即用。
    */
-  storageRoot: Schema.string().default('').description('共享知识库存储根（原件与索引）；留空 = 本机 DSH_HOME/knowledge'),
+  storageRoot: Schema.string().default('').description('共享知识库存储根（原件与索引）；留空 = WORKDSH_KNOWLEDGE_STORAGE_ROOT 或本机 DSH_HOME/knowledge'),
   embeddingProtocol: Schema.union(['custom', 'openai-compatible'])
     .default('custom')
     .description('embedding 协议：custom=POST {endpoint}/embed；openai-compatible=POST {endpoint}/embeddings')

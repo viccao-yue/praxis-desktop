@@ -38,8 +38,9 @@ export const inject = [
 ] as const;
 
 export async function apply(ctx: Context, config: Config): Promise<void> {
-  // Web 门层把 `storageRoot` 指到 `<instance>/shared/knowledge`；Desktop 留空即 `DSH_HOME/knowledge`。
-  await ctx.plugin(KnowledgeManager, { storageRoot: config.storageRoot } as KnowledgeManagerOptions);
+  // Web 门层通过 WORKDSH_KNOWLEDGE_STORAGE_ROOT 指到 `<instance>/shared/knowledge`（不经 door.patch.yml 覆写 config）；Desktop 留空即 `DSH_HOME/knowledge`。
+  const configuredRoot = config.storageRoot?.trim() || process.env.WORKDSH_KNOWLEDGE_STORAGE_ROOT?.trim();
+  await ctx.plugin(KnowledgeManager, { storageRoot: configuredRoot } as KnowledgeManagerOptions);
   // 检索设置：每次检索/索引现读 volatile 配置，保存设置无需重启。
   await ctx.plugin({
     name: 'workdsh-knowledge-retrieval',

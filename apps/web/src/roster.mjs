@@ -9,10 +9,12 @@
  *
  * Two decisions shape everything here:
  *
- *   * An account has **one** name. It is the login name, the directory name under
- *     `members/`, the audit actor and a URL segment — so it is ASCII and
- *     lower-cased on the way in, and `Alice` is not a second account next to
- *     `alice` (on Windows those two would share one home directory).
+ *   * Every account has **one** immutable filesystem/audit/cookie identifier `id`
+ *     (ASCII, lower-cased on the way in, so `Alice` is not a second account next
+ *     to `alice` on case-insensitive filesystems) plus an optional human-readable
+ *     `name` (display name / username, Unicode-safe, editable in `/admin` without
+ *     touching directories). When `name` is unique in the organization, users may
+ *     also sign in with it directly; duplicate names require signing in by `id`.
  *   * An account is entered with **exactly one credential at a time**: a one-time
  *     password while it is pending (issued by the console, never typed by an
  *     administrator) or a password after the person has set one. The two never
@@ -49,13 +51,13 @@ export const MIN_SECRET_LENGTH = 8
 export const OTP_TTL_MS = 72 * 60 * 60 * 1000
 
 /**
- * The only shape an account name may take.
+ * The only shape an immutable account id may take.
  *
  * No separators (it is a path segment), no uppercase (see `assertMemberId`), and
- * no non-ASCII: a Chinese display name cannot be a directory name, and keeping a
- * second field only for what humans read gives identity two sources of truth.
+ * no non-ASCII: human-readable labels (including Chinese names) live in `name`.
  */
 const MEMBER_ID = /^[a-z0-9][a-z0-9._-]*$/
+const MAX_MEMBER_NAME_LENGTH = 64
 const KEY_BYTES = 32
 const SALT_BYTES = 16
 const DEFAULT_IDLE_MINUTES = 15
@@ -87,7 +89,51 @@ export function assertMemberId(value) {
   return id
 }
 
+/**
+ * Normalize an optional human-readable username/display name.
+ * Strips control characters, collapses whitespace runs, and caps length; empty becomes `undefined`.
+ */
+export function normalizeMemberName(value) {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string') {
+    throw controlError('invalid-input', 'member name must be a string')
+  }
+  const cleaned = value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (cleaned.length === 0) return undefined
+  if (cleaned.length > MAX_MEMBER_NAME_LENGTH) {
+    throw controlError('invalid-input', `member name must be at most ${String(MAX_MEMBER_NAME_LENGTH)} characters`)
+  }
+  return cleaned
+}
+
 /* ------------------------------------------------------------------- hashing */
+
+/**
+ * Legacy `praxis_web` (`workdsh-provider-identity-account`) `scrypt` parameters:
+ * the stored 64-char hex salt was passed verbatim as a UTF-8 string to
+ * `crypto.scryptSync` with 64-byte output (`scrypt-legacy$N32768-r8-p1$<salt>$<hashHex>`).
+ */
+const LEGACY_SCRYPT_PARAMS = Object.freeze({
+  'N32768-r8-p1': Object.freeze({ N: 32_768, r: 8, p: 1, keylen: 64 }),
+})
+
+const verifyLegacyScrypt = (secret, stored) => {
+  const parts = stored.split('$')
+  if (parts.length !== 4) return false
+  const [, paramTag, saltString, keyHex] = parts
+  const params = Object.hasOwn(LEGACY_SCRYPT_PARAMS, paramTag) ? LEGACY_SCRYPT_PARAMS[paramTag] : undefined
+  if (params === undefined || !saltString || !/^[0-9a-f]+$/iu.test(keyHex)) return false
+  const expected = Buffer.from(keyHex, 'hex')
+  if (expected.length !== params.keylen) return false
+  const maxmem = Math.max(2 * 128 * 32_768 * 8, 128 * params.N * params.r)
+  let actual
+  try {
+    actual = scryptSync(secret, saltString, params.keylen, { N: params.N, r: params.r, p: params.p, maxmem })
+  } catch {
+    return false
+  }
+  return actual.length === expected.length && timingSafeEqual(actual, expected)
+}
 
 /** Encode a secret as `scrypt$<salt hex>$<derived key hex>`. */
 export function hashSecret(secret) {
@@ -97,9 +143,10 @@ export function hashSecret(secret) {
   return `scrypt$${salt.toString('hex')}$${key.toString('hex')}`
 }
 
-/** Constant-time check of a secret against a stored `hashSecret` value. */
+/** Constant-time check of a secret against a stored `hashSecret` or `scrypt-legacy` value. */
 export function verifySecret(secret, stored) {
   if (typeof secret !== 'string' || typeof stored !== 'string') return false
+  if (stored.startsWith('scrypt-legacy$')) return verifyLegacyScrypt(secret, stored)
   const [scheme, saltHex, keyHex] = stored.split('$')
   if (scheme !== 'scrypt' || !saltHex || !keyHex) return false
   const expected = Buffer.from(keyHex, 'hex')
@@ -214,6 +261,7 @@ const normalizeMember = (entry, index) => {
   if (!ROLES.includes(entry.role)) throw new Error(`instance: member ${id} has unknown role ${JSON.stringify(entry.role)}`)
   const state = entry.state ?? 'active'
   if (!STATES.includes(state)) throw new Error(`instance: member ${id} has unknown state ${JSON.stringify(state)}`)
+  const name = typeof entry.name === 'string' ? normalizeMemberName(entry.name) : undefined
   const otp = normalizeOtp(entry.otp, id)
   const secretHash = typeof entry.secretHash === 'string' ? entry.secretHash : undefined
   // The whole credential model rests on this: one account, one way in. A document
@@ -224,6 +272,7 @@ const normalizeMember = (entry, index) => {
   }
   return {
     id,
+    ...(name === undefined ? {} : { name }),
     role: entry.role,
     state,
     createdAt: typeof entry.createdAt === 'string' ? entry.createdAt : undefined,
@@ -301,6 +350,23 @@ export const findMember = (roster, memberId) => {
   return id === '' ? undefined : roster.members.find(member => member.id === id)
 }
 
+/**
+ * Resolve a login identifier (either immutable `id` or unique `name`).
+ * `id` always wins; duplicate `name` entries fail as `ambiguous` rather than
+ * probing passwords across accounts.
+ */
+export function resolveLoginAccount(roster, identifier) {
+  const trimmed = typeof identifier === 'string' ? identifier.trim() : ''
+  if (trimmed === '') return { status: 'none' }
+  const lower = trimmed.toLowerCase()
+  const byId = roster.members.find(member => member.id === lower)
+  if (byId !== undefined) return { status: 'found', member: byId }
+  const byName = roster.members.filter(member => member.name !== undefined && member.name.toLowerCase() === lower)
+  if (byName.length === 1) return { status: 'found', member: byName[0] }
+  if (byName.length > 1) return { status: 'ambiguous', count: byName.length }
+  return { status: 'none' }
+}
+
 /** The member with this id; `not-found` when absent. */
 export function requireMember(roster, memberId) {
   const member = findMember(roster, memberId)
@@ -317,6 +383,7 @@ export const isInitialized = roster => ownerOf(roster) !== undefined
 /** The shape a client may see: never a hash, never a secret. */
 export const publicMember = member => ({
   id: member.id,
+  ...(member.name === undefined ? {} : { name: member.name }),
   role: member.role,
   state: member.state,
   createdAt: member.createdAt,
@@ -330,13 +397,16 @@ export const publicMember = member => ({
  *
  * Outcomes are named for what the caller must do about them, because the answers
  * differ: `pending` means "let them in, but only to set a password", `expired`
- * means "the one-time password was right once and is too old", and everything
+ * means "the one-time password was right once and is too old", `ambiguous`
+ * means multiple members share that human-readable `name`, and everything
  * unknown answers `invalid` alike — a stranger learns nothing about which
  * accounts exist.
  */
-export function authenticate(roster, memberId, secret, now = Date.now) {
-  const member = findMember(roster, memberId)
-  if (member === undefined) return { outcome: 'invalid' }
+export function authenticate(roster, identifier, secret, now = Date.now) {
+  const lookup = resolveLoginAccount(roster, identifier)
+  if (lookup.status === 'ambiguous') return { outcome: 'ambiguous' }
+  if (lookup.status !== 'found') return { outcome: 'invalid' }
+  const member = lookup.member
   const at = typeof now === 'function' ? now() : now
   if (member.otp !== undefined) {
     if (!verifySecret(canonicalOtp(secret), member.otp.hash)) return { outcome: 'invalid' }
@@ -381,6 +451,7 @@ const otpRecord = (plaintext, options) => {
 export function issueMember(roster, input) {
   const id = assertMemberId(input?.id)
   if (findMember(roster, id) !== undefined) throw controlError('conflict', `member ${id} already exists`)
+  const name = input?.name === undefined ? undefined : normalizeMemberName(input.name)
   // The first account of an organization that has no owner yet is the owner. A
   // roster can only be ownerless when it is empty or was edited by hand, and both
   // of those need a way back to a working organization.
@@ -393,6 +464,7 @@ export function issueMember(roster, input) {
   const otp = otpRecord(plaintext, input ?? {})
   const member = {
     id,
+    ...(name === undefined ? {} : { name }),
     role,
     state: 'active',
     createdAt: otp.issuedAt,
@@ -449,15 +521,19 @@ export function setSecret(roster, memberId, secret) {
 }
 
 /**
- * Change role or state.
+ * Change role, state, or display name.
  *
- * There is no rename: the account name is the directory under `members/`, the
- * audit actor and the cookie subject, so renaming is inventing a new person, not
- * editing one. A typo is fixed by suspending, deleting and re-issuing.
+ * `id` stays immutable (it is the directory under `members/`, the audit actor and
+ * the cookie subject), while `name` can be set, updated or cleared at any time.
  */
 export function updateMember(roster, memberId, patch) {
   const current = requireMember(roster, memberId)
   const next = { ...current }
+  if (patch?.name !== undefined) {
+    const normalized = normalizeMemberName(patch.name)
+    if (normalized === undefined) delete next.name
+    else next.name = normalized
+  }
   if (patch?.role !== undefined && patch.role !== current.role) {
     if (current.role === 'owner') throw controlError('conflict', 'ownership moves by transfer, not by a role edit')
     if (!GRANTABLE_ROLES.includes(patch.role)) {

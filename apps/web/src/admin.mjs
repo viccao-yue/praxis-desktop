@@ -106,6 +106,7 @@ export function createAdminApi(options) {
       providers: Object.entries(policy.providers).map(([route, provider]) => {
         const credentialRef = credentialRefOf(route, provider)
         return {
+          ...provider,
           route,
           displayName: provider.displayName ?? route,
           api: provider.api ?? null,
@@ -154,11 +155,16 @@ export function createAdminApi(options) {
     if (!body.ok) throw controlError('invalid-input', body.error)
     const { roster: next, member, otp, expiresAt } = issueMember(rosterNow(), {
       id: body.value?.id,
+      name: body.value?.name,
       role: body.value?.role,
       issuedBy: actor.id,
     })
     writeRoster(layout, next)
-    audit.record(actor.id, 'member.create', { target: member.id, role: member.role })
+    audit.record(actor.id, 'member.create', {
+      target: member.id,
+      role: member.role,
+      ...(member.name === undefined ? {} : { name: member.name }),
+    })
     audit.record(actor.id, 'member.otp.issue', { target: member.id, expiresAt })
     log('member-create', { target: member.id, role: member.role })
     return { status: 201, body: { member: publicMember(member), oneTimePassword: otp, expiresAt } }
@@ -166,11 +172,15 @@ export function createAdminApi(options) {
 
   const patchMember = async (actor, request, memberId) => {
     const target = requireMember(rosterNow(), memberId)
-    assertCanManageMember(actor, target)
     const body = await readJson(request)
     if (!body.ok) throw controlError('invalid-input', body.error)
+    const patch = body.value && typeof body.value === 'object' ? body.value : {}
+    // Self-edit is allowed exclusively for one's own display name; role/state changes still hit assertCanManageMember.
+    const selfNameOnly = actor.id === target.id && patch.role === undefined && patch.state === undefined && patch.name !== undefined
+    if (selfNameOnly) assertAdministrator(actor)
+    else assertCanManageMember(actor, target)
     const roster = rosterNow()
-    const { roster: next, member } = updateMember(roster, memberId, body.value)
+    const { roster: next, member } = updateMember(roster, memberId, patch)
     writeRoster(layout, next)
     if (member.state === 'suspended') {
       // A suspended member loses the process, not the home.
@@ -180,7 +190,12 @@ export function createAdminApi(options) {
       // demotion are both composition changes.
       supervisor.invalidate()
     }
-    audit.record(actor.id, 'member.update', { target: member.id, role: member.role, state: member.state })
+    audit.record(actor.id, 'member.update', {
+      target: member.id,
+      role: member.role,
+      state: member.state,
+      ...(member.name === undefined ? {} : { name: member.name }),
+    })
     return { status: 200, body: { member: publicMember(member) } }
   }
 

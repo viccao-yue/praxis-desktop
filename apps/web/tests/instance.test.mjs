@@ -340,3 +340,15 @@ test('a request without an Origin header stays without one', () => {
   const headers = forwardedHeaders({ host: 'x', cookie: 'c' }, { port: 1, cookie: 'host' })
   assert.equal('origin' in headers, false)
 })
+
+test('the door layer never emits workdsh-knowledge config that would clobber shared profile settings', () => {
+  const root = workspace()
+  try {
+    const layout = instanceLayout(root)
+    const patch = doorComposition(layout, 'alice')
+    assert.equal(/- id: workdsh-knowledge\b/.test(patch), false)
+    assert.equal(patch.includes('storageRoot'), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

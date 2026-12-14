@@ -42,6 +42,15 @@ const STALE_DRAIN_MS = 2_000
  * @param host - one host record.
  * @param now - current time in ms, for the tests.
  */
+export function memberHostEnv(layout, home, baseEnv = process.env) {
+  return {
+    ...baseEnv,
+    DSH_HOME: home,
+    DSH_AGENTS_HOME: join(home, 'agents'),
+    WORKDSH_KNOWLEDGE_STORAGE_ROOT: layout.sharedKnowledge,
+  }
+}
+
 export function staleReplaced(host, now = Date.now()) {
   if (host?.stale !== true) return false
   if ((host.unary ?? 0) === 0) return true
@@ -240,7 +249,7 @@ export function createSupervisor(options) {
       // A member's tools run in that member's own home, never the deployment's.
       cwd: home,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, DSH_HOME: home },
+      env: memberHostEnv(layout, home),
     })
     const host = { child, port, cookie: undefined, revision: revisionOf(memberId), lastUsed: Date.now(), ready: false, unary: 0, streams: 0, stale: false, staleSince: 0 }
     hosts.set(memberId, host)
