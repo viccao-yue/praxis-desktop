@@ -25,6 +25,8 @@ import { patchPluginDisplayNamesAt } from '../../../scripts/praxis/patch-plugin-
 import { patchSidebarTogglesAt } from '../../../scripts/praxis/patch-sidebar-toggles.mjs'
 import { patchBetterSidebarSettingsIconAt } from '../../../scripts/praxis/patch-better-sidebar-settings-icon.mjs'
 import { patchHidePluginsSidebarAt } from '../../../scripts/praxis/patch-hide-plugins-sidebar.mjs'
+import { patchHideImSidebarAt } from '../../../scripts/praxis/patch-hide-im-sidebar.mjs'
+import { patchComfyuiSidebarAt } from '../../../scripts/praxis/patch-comfyui-sidebar.mjs'
 import { patchUnpinRemotionAt } from '../../../scripts/praxis/patch-unpin-remotion.mjs'
 import { patchAppearanceDarkDialogAt } from '../../../scripts/praxis/patch-appearance-dark-dialog.mjs'
 import { patchRemotionNativeAt } from '../../../scripts/praxis/patch-remotion-native.mjs'
@@ -209,7 +211,11 @@ function verifyInstalled() {
   patchBetterSidebarSettingsIconAt(profile)
   // Praxis: 插件 stays reachable from 更多 → 浏览更多插件; hide the duplicate pin.
   patchHidePluginsSidebarAt(profile)
-  // Praxis: Remotion lives under 更多, not the primary sidebar pin list.
+  // Praxis: IM机器人 stays under 设置; remove the duplicate sidebar entry and toggle.
+  patchHideImSidebarAt(profile)
+  // Praxis: ComfyUI moves from every session header to sidebar.panellist + main, under 更多.
+  patchComfyuiSidebarAt(profile)
+  // Praxis: Remotion & ComfyUI live under 更多, not the primary sidebar pin list.
   patchUnpinRemotionAt(profile)
   // Praxis: settings dialog must follow 深色模式. The appearance plugin's light
   // #root rule otherwise keeps the dialog white while its text goes light.

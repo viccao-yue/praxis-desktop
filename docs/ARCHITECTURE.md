@@ -13,7 +13,7 @@
 | [`packages/ui`](../packages/ui) · [`tabular`](../packages/tabular) · [`converters`](../packages/converters) · [`contracts`](../packages/contracts) · [`tooling`](../packages/tooling) · [`test-support`](../packages/test-support) | 组件与样式、表格读写、文档 → Markdown 转换、契约、构建脚本、测试支撑。 |
 | [`packages/enterprise-connection`](../packages/enterprise-connection) | 企业登录与协作的 bundle（随包出厂，登录后才激活）。 |
 | `profiles/shared/` | **两端唯一真源**：`composition.json`、`pi-ai-catalog.json`、`praxis-defaults/` 四个默认补丁、官方客户端清单与 runtime overrides。 |
-| `scripts/praxis/` | 18 个官方包源码补丁（构建期应用到安装根，两端都吃到）。 |
+| `scripts/praxis/` | 20 个官方包/社区包源码补丁（构建期应用到安装根，两端都吃到）。 |
 | [`scripts/`](../scripts) 根 | 门禁：layout、组合对账、catalog 漂移、DSH 版本对齐、桌面发布编排。 |
 
 ## 一次请求的路径（Web）
@@ -57,7 +57,7 @@ Loader 合成顺序（低 → 高）：**安装树 bundle 层 → 共享 profile
 
 门层永远最高，所以成员写不动自己的身份与组织模型——这是结构保证，不是藏按钮。前台**永不重写共享层**（首次创建与组合对账除外）；重写它一次就抹掉了全员设置、插件启停与 MCP 配置。
 
-`scripts/praxis/patch-*.mjs` 的 18 个补丁直接改安装根里的官方包源码，**两端都吃到**（不是 Desktop 独有）。每个补丁带字节级校验，遇到未知输入 fail closed，绝不猜。
+`scripts/praxis/patch-*.mjs` 的 20 个补丁直接改安装根里的包源码，**两端都吃到**（不是 Desktop 独有）。每个补丁带字节级校验，遇到未知输入 fail closed，绝不猜。
 
 理由见 [B1-005](adr/batch1/B1-005：一份共享profile，每人一份门层.md)、[B1-010](adr/batch1/B1-010：补丁只许两处外框，未知字节即失败.md)。
 

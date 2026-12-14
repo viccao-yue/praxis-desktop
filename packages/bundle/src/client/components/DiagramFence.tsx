@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Context } from '@deepseek-ai/cordis';
 import { renderMermaidSVG } from 'beautiful-mermaid';
-import { exportFlowchartDrawioXml, parseFlowchart } from '../../diagram/mermaid.js';
+import { exportMermaidDrawioXml } from '../../diagram/drawio.js';
 import type { DiagramRecord } from '../../diagram/runtime.js';
 
 export interface FenceLayerProps {
@@ -252,7 +252,6 @@ function DiagramCard({
   themeBg: string;
 }): React.ReactElement {
   const { width, height } = useMemo(() => parseSvgSize(svgMarkup), [svgMarkup]);
-  const flowchartForDrawio = useMemo(() => parseFlowchart(source), [source]);
   const [modalOpen, setModalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [inlineScale, setInlineScale] = useState(1);
@@ -327,17 +326,15 @@ function DiagramCard({
       >
         导出矢量图
       </button>
-      {flowchartForDrawio !== null ? (
-        <button
-          type="button"
-          className="wd-kb-mmd-btn wd-kb-mmd-btn-drawio"
-          onClick={() => {
-            downloadText(exportFlowchartDrawioXml(flowchartForDrawio, title), `${safeName}.drawio`, 'application/xml;charset=utf-8');
-          }}
-        >
-          导出DrawIO版图
-        </button>
-      ) : null}
+      <button
+        type="button"
+        className="wd-kb-mmd-btn wd-kb-mmd-btn-drawio"
+        onClick={() => {
+          downloadText(exportMermaidDrawioXml(source, title), `${safeName}.drawio`, 'application/xml;charset=utf-8');
+        }}
+      >
+        导出DrawIO版图
+      </button>
       <span className="wd-kb-mmd-zoom">{Math.round((fullscreen ? modalScale : inlineScale) * 100)}%</span>
     </div>
   );
@@ -499,11 +496,25 @@ export function MermaidRefFenceLayer({ code, streaming, children }: FenceLayerPr
   return <>{children}</>;
 }
 
+function detectInlineDiagramKind(source: string): string | undefined {
+  const firstCodeLine = source
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line !== '' && !line.startsWith('%%'));
+  if (!firstCodeLine) return undefined;
+  const match = /^(flowchart|graph|sequenceDiagram|stateDiagram(?:-v2)?|classDiagram|erDiagram|xychart-beta)\b/i.exec(firstCodeLine);
+  if (!match) return undefined;
+  const raw = match[1]!;
+  return Object.keys(KIND_LABELS).find((key) => key.toLowerCase() === raw.toLowerCase()) ?? raw;
+}
+
 export function MermaidFenceLayer({ code, streaming, children }: FenceLayerProps): React.ReactNode {
   const trimmed = code.trim();
   const rendered = useMemo(() => (streaming ? null : renderWithTheme(trimmed)), [streaming, trimmed]);
+  const kind = useMemo(() => (streaming ? undefined : detectInlineDiagramKind(trimmed)), [streaming, trimmed]);
   if (streaming || rendered === null) return <>{children}</>;
-  return <DiagramCard svgMarkup={rendered.svg} source={trimmed} title="流程图" themeBg={rendered.bg} />;
+  const label = (kind && KIND_LABELS[kind]) || '图表';
+  return <DiagramCard svgMarkup={rendered.svg} source={trimmed} title={label} kind={kind} themeBg={rendered.bg} />;
 }
 
 export function installDiagramFence(ctx: Context): void {

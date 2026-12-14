@@ -6,17 +6,34 @@
  * inline SVG rendering & export).
  */
 
-import { renderMermaidSVG } from 'beautiful-mermaid';
+import { parseMermaid, renderMermaidSVG } from 'beautiful-mermaid';
 
 export interface MermaidBlock {
   readonly source: string;
   readonly ordinal: number;
 }
 
+export type MermaidNodeShape =
+  | 'box'
+  | 'round'
+  | 'diamond'
+  | 'circle'
+  | 'doublecircle'
+  | 'cylinder'
+  | 'hexagon'
+  | 'subroutine'
+  | 'trapezoid'
+  | 'parallelogram'
+  | 'asymmetric';
+
 export interface MermaidNode {
   readonly id: string;
   readonly label: string;
-  readonly shape: 'box' | 'round' | 'diamond' | 'circle';
+  readonly shape: MermaidNodeShape;
+  readonly className?: string;
+  readonly fillColor?: string;
+  readonly strokeColor?: string;
+  readonly fontColor?: string;
 }
 
 export interface MermaidEdge {
@@ -24,6 +41,8 @@ export interface MermaidEdge {
   readonly to: string;
   readonly label?: string;
   readonly kind: 'solid' | 'dotted' | 'thick';
+  readonly hasArrowStart?: boolean;
+  readonly hasArrowEnd?: boolean;
 }
 
 export interface MermaidFlowchart {
@@ -82,7 +101,129 @@ export function extractMermaidBlocks(text: string): MermaidBlock[] {
 }
 
 const DIRECTIVE = /^(?:flowchart|graph)(?:\s+(TD|TB|LR|RL|BT))?\s*;?\s*$/i;
-const NODE_DEF = /^([A-Za-z_][\w-]*|[^\x00-\x7f][\w-]*)\s*(?:(\[\[|\{\{|\(\[|\(\(|\[|\(|\{)([\s\S]*?)(\]\]|\}\}|\]\)|\)\)|\]|\)|\}))?$/;
+const NODE_ID_RE = /^([A-Za-z0-9_][A-Za-z0-9_-]*|[^\x00-\x7f][\w-]*)/;
+const SHAPE_DELIMS: readonly { open: string; close: string; shape: MermaidNodeShape }[] = [
+  { open: '(((', close: ')))', shape: 'doublecircle' },
+  { open: '[[', close: ']]', shape: 'subroutine' },
+  { open: '{{', close: '}}', shape: 'hexagon' },
+  { open: '([', close: '])', shape: 'round' },
+  { open: '[(', close: ')]', shape: 'cylinder' },
+  { open: '((', close: '))', shape: 'circle' },
+  { open: '[/', close: '\\]', shape: 'trapezoid' },
+  { open: '[\\', close: '/]', shape: 'trapezoid' },
+  { open: '[/', close: '/]', shape: 'parallelogram' },
+  { open: '[\\', close: '\\]', shape: 'parallelogram' },
+  { open: '>', close: ']', shape: 'asymmetric' },
+  { open: '[', close: ']', shape: 'box' },
+  { open: '(', close: ')', shape: 'round' },
+  { open: '{', close: '}', shape: 'diamond' },
+];
+
+interface ParsedNodeToken {
+  readonly id: string;
+  readonly label: string;
+  readonly shape: MermaidNodeShape;
+  readonly className?: string;
+}
+
+function parseNodeToken(rawText: string): ParsedNodeToken | null {
+  let text = rawText.trim();
+  let className: string | undefined;
+  const classSuffix = /:::([A-Za-z_][\w-]*)$/.exec(text);
+  if (classSuffix !== null) {
+    className = classSuffix[1]!;
+    text = text.slice(0, classSuffix.index).trim();
+  }
+  const idMatch = NODE_ID_RE.exec(text);
+  if (idMatch === null) return null;
+  const id = idMatch[1]!;
+  const tail = text.slice(id.length).trim();
+  if (tail === '') {
+    return {
+      id,
+      label: id,
+      shape: 'box',
+      ...(className !== undefined ? { className } : {}),
+    };
+  }
+  for (const spec of SHAPE_DELIMS) {
+    if (tail.startsWith(spec.open) && tail.endsWith(spec.close) && tail.length >= spec.open.length + spec.close.length) {
+      const inner = tail.slice(spec.open.length, tail.length - spec.close.length);
+      return {
+        id,
+        label: cleanLabel(inner, id),
+        shape: spec.shape,
+        ...(className !== undefined ? { className } : {}),
+      };
+    }
+  }
+  return null;
+}
+
+function stripInlineComment(line: string): string {
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (quote !== null) {
+      if (ch === quote && line[i - 1] !== '\\') quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '%' && line[i + 1] === '%') {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+function parseCssStyleProps(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of raw.split(',')) {
+    const idx = part.indexOf(':');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim().toLowerCase();
+    const val = part.slice(idx + 1).trim();
+    if (key !== '' && val !== '') out[key] = val;
+  }
+  return out;
+}
+
+function splitAmpersandGroup(raw: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let quote: '"' | "'" | null = null;
+  let start = 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]!;
+    if (quote !== null) {
+      if (ch === quote && raw[i - 1] !== '\\') quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '[' || ch === '(' || ch === '{') {
+      depth += 1;
+      continue;
+    }
+    if ((ch === ']' || ch === ')' || ch === '}') && depth > 0) {
+      depth -= 1;
+      continue;
+    }
+    if (depth === 0 && ch === '&') {
+      const piece = raw.slice(start, i).trim();
+      if (piece !== '') parts.push(piece);
+      start = i + 1;
+    }
+  }
+  const tail = raw.slice(start).trim();
+  if (tail !== '') parts.push(tail);
+  return parts;
+}
 
 function cleanLabel(raw: string | undefined, fallback: string): string {
   if (raw === undefined) return fallback;
@@ -94,22 +235,17 @@ function cleanLabel(raw: string | undefined, fallback: string): string {
   return value === '' ? fallback : value;
 }
 
-function shapeOf(open: string | undefined, close: string | undefined): MermaidNode['shape'] {
-  if (open === '{' || close === '}' || open === '{{' || close === '}}') return 'diamond';
-  if (open === '((' || close === '))') return 'circle';
-  if (open === '(' || close === ')' || open === '([' || close === '])') return 'round';
-  return 'box';
-}
-
 interface EdgeToken {
   readonly nodeText: string;
   readonly arrowKind?: MermaidEdge['kind'];
   readonly edgeLabel?: string;
+  readonly hasArrowStart?: boolean;
+  readonly hasArrowEnd?: boolean;
 }
 
 /**
  * Split a flowchart edge line while respecting bracket/quote depth.
- * Supports `-->`, `-.->`, `==>`, `---|label|`, `-->|label|`, and `-- label -->`.
+ * Supports `-->`, `<-->`, `-.->`, `==>`, `---|label|`, `-->|label|`, and `-- label -->`.
  */
 function tokenizeEdgeLine(line: string): EdgeToken[] | null {
   const tokens: EdgeToken[] = [];
@@ -118,12 +254,19 @@ function tokenizeEdgeLine(line: string): EdgeToken[] | null {
   let current = '';
   let i = 0;
 
-  const pushArrow = (kind: MermaidEdge['kind'], label: string | undefined): void => {
+  const pushArrow = (
+    kind: MermaidEdge['kind'],
+    label: string | undefined,
+    hasArrowStart: boolean,
+    hasArrowEnd: boolean,
+  ): void => {
     const prev = tokens[tokens.length - 1];
     if (prev !== undefined) {
       tokens[tokens.length - 1] = {
         ...prev,
         arrowKind: kind,
+        hasArrowStart,
+        hasArrowEnd,
         ...(label !== undefined && label !== '' ? { edgeLabel: label } : {}),
       };
     }
@@ -159,39 +302,40 @@ function tokenizeEdgeLine(line: string): EdgeToken[] | null {
     if (depth === 0) {
       const rest = line.slice(i);
 
-      // Inline edge labels: `-- text -->`, `-. text .->`, `== text ==>`
+      // Inline edge labels: `<-- text -->`, `-- text -->`, `-. text .->`, `== text ==>`
       const inlineMatch =
-        /^(?:--\s+([^\n]+?)\s+-{2,}>|-\.\s+([^\n]+?)\s+\.->|==\s+([^\n]+?)\s+={2,}>)/.exec(rest);
+        /^(?:(<)?--\s+([^\n]+?)\s+-{2,}>|(<)?-\.\s+([^\n]+?)\s+\.->|(<)?==\s+([^\n]+?)\s+={2,}>)/.exec(rest);
       if (inlineMatch !== null) {
         const nodeText = current.trim();
         if (nodeText === '') return null;
         tokens.push({ nodeText });
-        const kind: MermaidEdge['kind'] = rest.startsWith('-.')
-          ? 'dotted'
-          : rest.startsWith('==')
-            ? 'thick'
-            : 'solid';
-        const label = cleanLabel(inlineMatch[1] ?? inlineMatch[2] ?? inlineMatch[3], '');
-        pushArrow(kind, label);
+        const hasStart = Boolean(inlineMatch[1] ?? inlineMatch[3] ?? inlineMatch[5]);
+        const kind: MermaidEdge['kind'] =
+          inlineMatch[4] !== undefined ? 'dotted' : inlineMatch[6] !== undefined ? 'thick' : 'solid';
+        const label = cleanLabel(inlineMatch[2] ?? inlineMatch[4] ?? inlineMatch[6], '');
+        pushArrow(kind, label, hasStart, true);
         current = '';
         i += inlineMatch[0].length;
         continue;
       }
 
       // Standard arrows, optionally followed by |label|
-      const arrowMatch = /^(-{2,}>|-\.->|==>|---|-\.-|==|--x|--o)(?:\s*\|([^|]*)\|)?/.exec(rest);
+      const arrowMatch =
+        /^(<-{2,}>|<-+\.+->|<={2,}>|-\.->|={2,}>|-{2,}>|---+|-\.-+|==+|--x|--o)(?:\s*\|([^|]*)\|)?/.exec(rest);
       if (arrowMatch !== null) {
         const nodeText = current.trim();
         if (nodeText === '') return null;
         tokens.push({ nodeText });
         const arrow = arrowMatch[1]!;
-        const kind: MermaidEdge['kind'] = arrow.startsWith('-.')
+        const kind: MermaidEdge['kind'] = arrow.includes('-.') || arrow.startsWith('-.') || arrow.includes('.-')
           ? 'dotted'
-          : arrow.startsWith('==')
+          : arrow.includes('==')
             ? 'thick'
             : 'solid';
+        const hasStart = arrow.startsWith('<');
+        const hasEnd = arrow.endsWith('>') || arrow.endsWith('x') || arrow.endsWith('o');
         const label = arrowMatch[2] !== undefined ? cleanLabel(arrowMatch[2], '') : undefined;
-        pushArrow(kind, label);
+        pushArrow(kind, label, hasStart, hasEnd);
         current = '';
         i += arrowMatch[0].length;
         continue;
@@ -219,9 +363,27 @@ function tokenizeEdgeLine(line: string): EdgeToken[] | null {
 export function parseFlowchartWithError(source: string): ParseFlowchartResult {
   const rawLines = source.split(/\r?\n/);
   const lines: { text: string; lineNo: number }[] = [];
+  let inDirectiveComment = false;
   for (let i = 0; i < rawLines.length; i += 1) {
-    const trimmed = rawLines[i]!.trim().replace(/;$/, '').trim();
-    if (trimmed !== '' && !trimmed.startsWith('%%')) {
+    let raw = rawLines[i]!;
+    if (inDirectiveComment) {
+      const endIdx = raw.indexOf('}%%');
+      if (endIdx < 0) continue;
+      raw = raw.slice(endIdx + 3);
+      inDirectiveComment = false;
+    }
+    const initIdx = raw.indexOf('%%{');
+    if (initIdx >= 0) {
+      const endIdx = raw.indexOf('}%%', initIdx + 3);
+      if (endIdx >= 0) {
+        raw = `${raw.slice(0, initIdx)} ${raw.slice(endIdx + 3)}`;
+      } else {
+        raw = raw.slice(0, initIdx);
+        inDirectiveComment = true;
+      }
+    }
+    const trimmed = stripInlineComment(raw).trim().replace(/;$/, '').trim();
+    if (trimmed !== '') {
       lines.push({ text: trimmed, lineNo: i + 1 });
     }
   }
@@ -243,15 +405,53 @@ export function parseFlowchartWithError(source: string): ParseFlowchartResult {
 
   const nodes = new Map<string, MermaidNode>();
   const edges: MermaidEdge[] = [];
+  const classDefs = new Map<string, Record<string, string>>();
+  const classAssignments = new Map<string, string>();
+  const nodeStyles = new Map<string, Record<string, string>>();
 
-  const remember = (id: string, label: string, shape: MermaidNode['shape']): void => {
-    const existing = nodes.get(id);
-    if (existing === undefined) nodes.set(id, { id, label, shape });
-    else if (existing.label === id && label !== id) nodes.set(id, { ...existing, label });
+  const remember = (parsed: ParsedNodeToken): void => {
+    if (parsed.className !== undefined) {
+      classAssignments.set(parsed.id, parsed.className);
+    }
+    const existing = nodes.get(parsed.id);
+    if (existing === undefined) {
+      nodes.set(parsed.id, { id: parsed.id, label: parsed.label, shape: parsed.shape });
+      return;
+    }
+    nodes.set(parsed.id, {
+      ...existing,
+      ...(existing.label === parsed.id && parsed.label !== parsed.id ? { label: parsed.label } : {}),
+      ...(existing.shape === 'box' && parsed.shape !== 'box' ? { shape: parsed.shape } : {}),
+    });
   };
 
   for (const { text: line, lineNo } of lines.slice(1)) {
-    if (/^(classDef|class|style|linkStyle|click|subgraph|end)\b/i.test(line)) {
+    const classDefMatch = /^classDef\s+([A-Za-z0-9_,-]+)\s+(.+)$/i.exec(line);
+    if (classDefMatch !== null) {
+      const props = parseCssStyleProps(classDefMatch[2]!);
+      for (const cls of classDefMatch[1]!.split(',')) {
+        const trimmed = cls.trim();
+        if (trimmed !== '') classDefs.set(trimmed, props);
+      }
+      continue;
+    }
+
+    const classAssignMatch = /^class\s+([^\s]+)\s+([A-Za-z0-9_-]+)$/i.exec(line);
+    if (classAssignMatch !== null) {
+      for (const id of classAssignMatch[1]!.split(',')) {
+        const trimmed = id.trim();
+        if (trimmed !== '') classAssignments.set(trimmed, classAssignMatch[2]!);
+      }
+      continue;
+    }
+
+    const styleMatch = /^style\s+([^\s]+)\s+(.+)$/i.exec(line);
+    if (styleMatch !== null) {
+      nodeStyles.set(styleMatch[1]!, parseCssStyleProps(styleMatch[2]!));
+      continue;
+    }
+
+    if (/^(direction|accTitle|accDescr|linkStyle|click|subgraph|end)\b/i.test(line)) {
       continue;
     }
 
@@ -264,45 +464,53 @@ export function parseFlowchartWithError(source: string): ParseFlowchartResult {
       };
     }
 
-    if (tokens.length === 1) {
-      const parsed = NODE_DEF.exec(tokens[0]!.nodeText);
-      if (parsed === null) {
-        return {
-          ok: false,
-          line: lineNo,
-          error: `第 ${lineNo} 行无法解析节点 "${tokens[0]!.nodeText}"。节点 ID 需为字母/数字/下划线/中文，标签请放在 ["..."] 中。`,
-        };
-      }
-      remember(parsed[1]!, cleanLabel(parsed[3], parsed[1]!), shapeOf(parsed[2], parsed[4]));
-      continue;
-    }
-
-    let previousId: string | undefined;
+    let previousIds: string[] | undefined;
     let pendingKind: MermaidEdge['kind'] = 'solid';
     let pendingLabel: string | undefined;
+    let pendingArrowStart = false;
+    let pendingArrowEnd = true;
 
     for (const token of tokens) {
-      const parsed = NODE_DEF.exec(token.nodeText);
-      if (parsed === null) {
+      const groupRefs = splitAmpersandGroup(token.nodeText);
+      if (groupRefs.length === 0) {
         return {
           ok: false,
           line: lineNo,
-          error: `第 ${lineNo} 行无法解析节点 "${token.nodeText}"。若节点文本含特殊符号，请用双引号包裹，如 A["文本(说明)"]。`,
+          error: `第 ${lineNo} 行无法解析节点 "${token.nodeText}"。节点 ID 需为字母/数字/下划线/中文，标签请放在 ["..."] 中。`,
         };
       }
-      const id = parsed[1]!;
-      remember(id, cleanLabel(parsed[3], id), shapeOf(parsed[2], parsed[4]));
-      if (previousId !== undefined) {
-        edges.push({
-          from: previousId,
-          to: id,
-          kind: pendingKind,
-          ...(pendingLabel === undefined || pendingLabel === '' ? {} : { label: pendingLabel }),
-        });
+      const currentIds: string[] = [];
+      for (const ref of groupRefs) {
+        const parsed = parseNodeToken(ref);
+        if (parsed === null) {
+          return {
+            ok: false,
+            line: lineNo,
+            error: `第 ${lineNo} 行无法解析节点 "${ref}"。若节点文本含特殊符号，请用双引号包裹，如 A["文本(说明)"]。`,
+          };
+        }
+        remember(parsed);
+        currentIds.push(parsed.id);
       }
-      previousId = id;
+      if (previousIds !== undefined) {
+        for (const from of previousIds) {
+          for (const to of currentIds) {
+            edges.push({
+              from,
+              to,
+              kind: pendingKind,
+              hasArrowStart: pendingArrowStart,
+              hasArrowEnd: pendingArrowEnd,
+              ...(pendingLabel === undefined || pendingLabel === '' ? {} : { label: pendingLabel }),
+            });
+          }
+        }
+      }
+      previousIds = currentIds;
       pendingKind = token.arrowKind ?? 'solid';
       pendingLabel = token.edgeLabel;
+      pendingArrowStart = token.hasArrowStart ?? false;
+      pendingArrowEnd = token.hasArrowEnd ?? true;
     }
   }
 
@@ -313,12 +521,74 @@ export function parseFlowchartWithError(source: string): ParseFlowchartResult {
     };
   }
 
-  return { ok: true, chart: { direction, nodes: [...nodes.values()], edges } };
+  const styledNodes: MermaidNode[] = [];
+  for (const node of nodes.values()) {
+    const cls = classAssignments.get(node.id);
+    const clsProps = cls !== undefined ? classDefs.get(cls) : undefined;
+    const inlineProps = nodeStyles.get(node.id);
+    const merged = { ...clsProps, ...inlineProps };
+    styledNodes.push({
+      ...node,
+      ...(cls !== undefined ? { className: cls } : {}),
+      ...(merged.fill !== undefined ? { fillColor: merged.fill } : {}),
+      ...(merged.stroke !== undefined ? { strokeColor: merged.stroke } : {}),
+      ...(merged.color !== undefined ? { fontColor: merged.color } : {}),
+    });
+  }
+
+  return { ok: true, chart: { direction, nodes: styledNodes, edges } };
+}
+
+function mapLibraryShape(shape: string): MermaidNodeShape {
+  if (shape === 'diamond') return 'diamond';
+  if (shape === 'circle' || shape === 'state-start') return 'circle';
+  if (shape === 'doublecircle' || shape === 'state-end') return 'doublecircle';
+  if (shape === 'cylinder') return 'cylinder';
+  if (shape === 'hexagon') return 'hexagon';
+  if (shape === 'subroutine') return 'subroutine';
+  if (shape === 'trapezoid' || shape === 'trapezoid-alt') return 'trapezoid';
+  if (shape === 'asymmetric') return 'asymmetric';
+  if (shape === 'rounded' || shape === 'stadium') return 'round';
+  return 'box';
 }
 
 export function parseFlowchart(source: string): MermaidFlowchart | null {
   const result = parseFlowchartWithError(source);
-  return result.ok ? result.chart : null;
+  if (result.ok) return result.chart;
+
+  try {
+    const graph = parseMermaid(source);
+    const direction: MermaidFlowchart['direction'] =
+      graph.direction === 'LR' || graph.direction === 'RL' ? 'LR' : 'TD';
+    const nodes: MermaidNode[] = [];
+    for (const node of graph.nodes.values()) {
+      const cls = graph.classAssignments.get(node.id);
+      const clsProps = cls !== undefined ? graph.classDefs.get(cls) : undefined;
+      const inlineProps = graph.nodeStyles.get(node.id);
+      const merged = { ...clsProps, ...inlineProps };
+      nodes.push({
+        id: node.id,
+        label: cleanLabel(node.label, node.id),
+        shape: mapLibraryShape(node.shape),
+        ...(cls !== undefined ? { className: cls } : {}),
+        ...(merged.fill !== undefined ? { fillColor: merged.fill } : {}),
+        ...(merged.stroke !== undefined ? { strokeColor: merged.stroke } : {}),
+        ...(merged.color !== undefined ? { fontColor: merged.color } : {}),
+      });
+    }
+    const edges: MermaidEdge[] = graph.edges.map((edge) => ({
+      from: edge.source,
+      to: edge.target,
+      kind: edge.style,
+      hasArrowStart: edge.hasArrowStart,
+      hasArrowEnd: edge.hasArrowEnd,
+      ...(edge.label !== undefined && edge.label !== '' ? { label: cleanLabel(edge.label, '') } : {}),
+    }));
+    if (nodes.length === 0) return null;
+    return { direction, nodes, edges };
+  } catch {
+    return null;
+  }
 }
 
 export interface MermaidLayer {
@@ -470,11 +740,47 @@ function escapeXml(text: string): string {
     .replaceAll("'", '&apos;');
 }
 
-function drawioStyleFor(shape: MermaidNode['shape']): string {
-  if (shape === 'diamond') return 'rhombus;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;';
-  if (shape === 'circle') return 'ellipse;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;';
-  if (shape === 'round') return 'rounded=1;whiteSpace=wrap;html=1;arcSize=50;fillColor=#dae8fc;strokeColor=#6c8ebf;';
-  return 'rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#f5f5f5;strokeColor=#666666;';
+function baseStyleForShape(shape: MermaidNodeShape): string {
+  switch (shape) {
+    case 'diamond':
+      return 'rhombus;whiteSpace=wrap;html=1;';
+    case 'circle':
+      return 'ellipse;aspect=fixed;whiteSpace=wrap;html=1;';
+    case 'doublecircle':
+      return 'ellipse;shape=doubleEllipse;aspect=fixed;whiteSpace=wrap;html=1;';
+    case 'cylinder':
+      return 'shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=12;';
+    case 'hexagon':
+      return 'shape=hexagon;perimeter=hexagonPerimeter2;whiteSpace=wrap;html=1;fixedSize=1;';
+    case 'subroutine':
+      return 'shape=process;whiteSpace=wrap;html=1;backgroundOutline=1;';
+    case 'trapezoid':
+      return 'shape=trapezoid;perimeter=trapezoidPerimeter;whiteSpace=wrap;html=1;fixedSize=1;';
+    case 'parallelogram':
+      return 'shape=parallelogram;perimeter=parallelogramPerimeter;whiteSpace=wrap;html=1;fixedSize=1;';
+    case 'asymmetric':
+      return 'shape=step;perimeter=stepPerimeter;whiteSpace=wrap;html=1;fixedSize=1;';
+    case 'round':
+      return 'rounded=1;whiteSpace=wrap;html=1;arcSize=50;';
+    default:
+      return 'rounded=1;whiteSpace=wrap;html=1;arcSize=12;';
+  }
+}
+
+function defaultColorsForShape(shape: MermaidNodeShape): { fill: string; stroke: string } {
+  if (shape === 'diamond') return { fill: '#fff2cc', stroke: '#d6b656' };
+  if (shape === 'circle' || shape === 'doublecircle' || shape === 'round') {
+    return { fill: '#dae8fc', stroke: '#6c8ebf' };
+  }
+  return { fill: '#f5f5f5', stroke: '#666666' };
+}
+
+function drawioStyleFor(node: MermaidNode): string {
+  const defaults = defaultColorsForShape(node.shape);
+  const fill = node.fillColor ?? defaults.fill;
+  const stroke = node.strokeColor ?? defaults.stroke;
+  const font = node.fontColor !== undefined ? `fontColor=${node.fontColor};` : '';
+  return `${baseStyleForShape(node.shape)}fillColor=${fill};strokeColor=${stroke};${font}`;
 }
 
 /**
@@ -492,7 +798,7 @@ export function exportFlowchartDrawioXml(chart: MermaidFlowchart, title = '流�
     const cellId = `n${index + 2}`;
     cellIdByNode.set(item.node.id, cellId);
     cells.push(
-      `        <mxCell id="${cellId}" value="${escapeXml(item.node.label)}" style="${drawioStyleFor(item.node.shape)}" vertex="1" parent="1">`,
+      `        <mxCell id="${cellId}" value="${escapeXml(item.node.label)}" style="${drawioStyleFor(item.node)}" vertex="1" parent="1">`,
       `          <mxGeometry x="${item.x}" y="${item.y}" width="${item.width}" height="${item.height}" as="geometry" />`,
       '        </mxCell>',
     );
@@ -503,12 +809,10 @@ export function exportFlowchartDrawioXml(chart: MermaidFlowchart, title = '流�
     const source = cellIdByNode.get(edge.from);
     const target = cellIdByNode.get(edge.to);
     if (source === undefined || target === undefined) continue;
-    const style =
-      edge.kind === 'dotted'
-        ? 'edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;'
-        : edge.kind === 'thick'
-          ? 'edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeWidth=2;'
-          : 'edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;';
+    const base = 'edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;';
+    const linePart = edge.kind === 'dotted' ? 'dashed=1;' : edge.kind === 'thick' ? 'strokeWidth=2;' : '';
+    const arrowPart = `${edge.hasArrowStart ? 'startArrow=classic;startFill=1;' : ''}${edge.hasArrowEnd === false ? 'endArrow=none;' : ''}`;
+    const style = `${base}${linePart}${arrowPart}`;
     cells.push(
       `        <mxCell id="e${edgeSeq++}" value="${escapeXml(edge.label ?? '')}" style="${style}" edge="1" parent="1" source="${source}" target="${target}">`,
       '          <mxGeometry relative="1" as="geometry" />',
