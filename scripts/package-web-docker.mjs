@@ -9,7 +9,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, createReadStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, chmodSync, createReadStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -141,10 +141,17 @@ async function main() {
   // Bundle deployment templates cleanly alongside the tarballs.
   copyFileSync(join(ROOT, 'deploy/docker/compose.yml'), join(opts.out, 'compose.yml'))
   copyFileSync(join(ROOT, 'deploy/docker/nginx.conf.example'), join(opts.out, 'nginx.conf.example'))
+  copyFileSync(join(ROOT, 'deploy/docker/deploy.sh'), join(opts.out, 'deploy.sh'))
+  try {
+    chmodSync(join(opts.out, 'deploy.sh'), 0o755)
+  } catch {
+    // Ignore on filesystems without POSIX mode bits.
+  }
   copyFileSync(join(ROOT, 'deploy/docker/README.md'), join(opts.out, 'README.md'))
+  copyFileSync(join(ROOT, 'deploy/docker/部署与运维指南.md'), join(opts.out, '部署与运维指南.md'))
 
   const sumLines = []
-  for (const name of [...exportedArchives, 'compose.yml', 'nginx.conf.example', 'README.md']) {
+  for (const name of [...exportedArchives, 'compose.yml', 'nginx.conf.example', 'deploy.sh', 'README.md', '部署与运维指南.md']) {
     const hex = await sha256File(join(opts.out, name))
     sumLines.push(`${hex}  ${name}`)
   }
