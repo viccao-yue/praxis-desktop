@@ -780,6 +780,10 @@ cmd_migrate() {
 cmd_upgrade() {
   require_docker
   init_defaults
+  # 升级只允许在已完成部署、且实例目录真实存在的目录中执行：
+  # 避免从解压包目录误跑或 .env 丢失时，把默认空目录当成新实例启动。
+  [ -f "$ENV_FILE" ] || die "缺少 ${ENV_FILE}：升级必须在已完成部署的目录中执行（先用 ./deploy.sh 完成部署，或恢复原部署目录的 .env）。"
+  is_instance_initialized "$KAIWU_INSTANCE_DIR" || die "实例目录 ${KAIWU_INSTANCE_DIR} 尚未初始化或为空；请检查 ${ENV_FILE} 中的 KAIWU_INSTANCE_DIR 后再升级。"
   local tarball="${1:-}"
   if [ -z "$tarball" ]; then
     tarball="$(find_web_tarball)"
