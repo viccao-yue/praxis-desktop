@@ -73,6 +73,8 @@ export interface KnowledgeSlotParts {
   mermaidTail?: unknown;
   /** 回答底部操作行里的复制/导出图标；缺省则不注册该 list entry。 */
   assistantActions?: unknown;
+  /** 回答底部操作行的 inject 面（如官方 Tooltip 组件）。 */
+  assistantActionsInject?: () => Record<string, unknown>;
 }
 
 /**
@@ -119,7 +121,12 @@ export function registerKnowledgeSlots(ctx: KnowledgeSlotHost, parts: KnowledgeS
 
   if (parts.assistantActions !== undefined) {
     ctx.effect(() => ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register(
-      { name: 'conversation.chat.assistant-actions', id: KB_ASSISTANT_ACTIONS_ID, order: -10 },
+      {
+        name: 'conversation.chat.assistant-actions',
+        id: KB_ASSISTANT_ACTIONS_ID,
+        order: -10,
+        ...(parts.assistantActionsInject ? { inject: parts.assistantActionsInject } : {}),
+      },
       parts.assistantActions,
     )));
   }

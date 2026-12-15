@@ -26,11 +26,24 @@ export function ShellAppearance() {
     [data-turn-tail] [data-clock="end"] button[aria-label="Remove rating"] {
       display: none !important;
     }
-    /* On turns with KB sources, hide the un-sourced built-in copy icon (replaced by KB copy-with-sources icon). */
-    [data-turn-tail]:has([data-source="kb-turn-tail"]) [data-clock="end"] button[aria-label="复制"],
-    [data-turn-tail]:has([data-source="kb-turn-tail"]) [data-clock="end"] button[aria-label="已复制"],
-    [data-turn-tail]:has([data-source="kb-turn-tail"]) [data-clock="end"] button[aria-label="Copy"],
-    [data-turn-tail]:has([data-source="kb-turn-tail"]) [data-clock="end"] button[aria-label="Copied"] {
+    /* On turns with KB sources, hide the un-sourced built-in copy icon only once KB copy-with-sources is rendered. */
+    [data-turn-tail]:has([data-source="kb-turn-tail"]):has([data-action="copy-answer-with-sources"]) [data-clock="end"] > button:is(
+      [aria-label="复制"],
+      [aria-label="复制成功"],
+      [aria-label="已复制"],
+      [aria-label="Copy"],
+      [aria-label="Copied"],
+      [aria-label="コピー"],
+      [aria-label="コピーしました"],
+      [aria-label="Copiar"],
+      [aria-label="Copiado"],
+      [aria-label="Copier"],
+      [aria-label="Copié"],
+      [aria-label="Kopieren"],
+      [aria-label="Kopiert"],
+      [aria-label="Копировать"],
+      [aria-label="Скопировано"]
+    ) {
       display: none !important;
     }
     [data-sidebar-scrollport] > nav { overscroll-behavior: contain; }

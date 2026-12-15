@@ -229,3 +229,91 @@ test('没检索过、也没有来源：来源框与底部知识库图标都不�
   assert.equal(render(snapshotOf([toolNode('kb_search', []), assistantNode('没有引用的回答。')])), '');
   assert.equal(renderActions(snapshotOf([assistantNode('普通回答。'), tailNode('m1')]), 'm1'), '');
 });
+
+// ── 真实 DSH 0.2.2-rc.5 快照形状回归 ────────────────────────────────────────
+
+const dshTailNode = (messageId, turn = 1, closingBlocks = undefined) => ({
+  kind: 'turn-tail',
+  location: { kind: 'turn', turn: { turn } },
+  data: {
+    turn,
+    seq: 100,
+    time: 1700000000000,
+    closing: {
+      status: 'settled',
+      turn,
+      step: 2,
+      blocks: closingBlocks ?? [],
+      finalNode: { kind: 'assistant', messageId, turn, step: 2, blocks: closingBlocks ?? [] },
+    },
+  },
+});
+
+const dshAssistantStepNode = (text, messageId, turn = 1, step = 2) => ({
+  kind: 'assistant-step',
+  location: { kind: 'step', turn: { turn }, step: { turn, step } },
+  data: {
+    status: 'settled',
+    turn,
+    step,
+    blocks: [{ kind: 'text', text }],
+    finalNode: { kind: 'assistant', messageId, turn, step, blocks: [{ kind: 'text', text }] },
+  },
+});
+
+test('DSH 0.2.2-rc.5 真实快照（assistant-step + ConversationLocation + turn-tail）：底部操作图标与来源框同源渲染', () => {
+  const snap = snapshotOf([
+    toolNode('kb_search', [source(1, '预案.md', { location: '# 第一章\n## 1.1 总则' }), source(2, '细则.docx')]),
+    dshAssistantStepNode('依据预案规定[1]。', 'msg-real-1', 1, 2),
+    dshTailNode('msg-real-1', 1, [{ kind: 'text', text: '依据预案规定[1]。' }]),
+  ]);
+  const tailHtml = render(snap);
+  assert.match(tailHtml, /data-source="kb-turn-tail"/);
+  assert.match(tailHtml, /正文引用 1 条/);
+  assert.match(tailHtml, /【1】预案\.md/);
+
+  const actionsHtml = renderActions(snap, 'msg-real-1');
+  assert.match(actionsHtml, /data-action="copy-answer-with-sources"/);
+  assert.match(actionsHtml, /data-action="export-answer-markdown"/);
+});
+
+test('DSH 0.2.2-rc.5 真实快照：只有 assistant-step（无 turn-tail）或第 0 轮也能反查 turn 与正文', () => {
+  const stepOnly = snapshotOf([
+    toolNode('kb_ask', [source(1, '甲.md')]),
+    dshAssistantStepNode('第零轮回答[1]。', 'msg-zero', 0, 1),
+  ]);
+  const zeroTailHtml = renderToStaticMarkup(
+    React.createElement(KnowledgeTurnSources, { turn: { turn: 0 }, useChat: (selector) => selector(stepOnly) }),
+  );
+  assert.match(zeroTailHtml, /【1】甲\.md/);
+  assert.match(renderActions(stepOnly, 'msg-zero'), /data-action="copy-answer-with-sources"/);
+});
+
+test('DSH 0.2.2-rc.5 真实快照：普通对话无来源时，来源框与底部知识库图标均不渲染', () => {
+  const normalSnap = snapshotOf([
+    dshAssistantStepNode('普通回复内容。', 'msg-normal', 1, 1),
+    dshTailNode('msg-normal', 1, [{ kind: 'text', text: '普通回复内容。' }]),
+  ]);
+  assert.equal(render(normalSnap), '');
+  assert.equal(renderActions(normalSnap, 'msg-normal'), '');
+});
+
+test('传入 Tooltip 包装器时：保留 data-action 与 aria-label，且不额外输出 title 属性', () => {
+  const snap = snapshotOf([
+    toolNode('kb_search', [source(1, '预案.md')]),
+    dshAssistantStepNode('结论[1]。', 'msg-tip', 1, 2),
+    dshTailNode('msg-tip', 1),
+  ]);
+  const DummyTooltip = ({ label, children }) => React.createElement('span', { 'data-tip': label }, children);
+  const html = renderToStaticMarkup(
+    React.createElement(KnowledgeAssistantActions, {
+      messageId: 'msg-tip',
+      useChat: (selector) => selector(snap),
+      Tooltip: DummyTooltip,
+    }),
+  );
+  assert.match(html, /data-tip="复制正文 \+ 来源"/);
+  assert.match(html, /data-tip="导出 Markdown（含来源）"/);
+  assert.match(html, /data-action="copy-answer-with-sources"/);
+  assert.doesNotMatch(html, /\btitle=/);
+});

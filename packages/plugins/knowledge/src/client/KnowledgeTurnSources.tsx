@@ -140,12 +140,22 @@ function textOfAssistantData(data: unknown): string[] {
  */
 export function answerTextOf(snapshot: ChatSnapshot, turn: number): string {
   const parts: string[] = [];
+  let tailClosing: unknown;
   for (const key of snapshot.locations.getTurn(turn)) {
     const node = snapshot.nodes.get(key);
-    if (node === undefined || node.kind !== 'assistant') continue;
-    parts.push(...textOfAssistantData(node.data));
+    if (node === undefined) continue;
+    // DSH 0.2.2-rc.5 emits `assistant-step`; retain `assistant` for older/test snapshots.
+    if (node.kind === 'assistant' || node.kind === 'assistant-step') {
+      parts.push(...textOfAssistantData(node.data));
+    } else if (node.kind === 'turn-tail') {
+      tailClosing = (node.data as { readonly closing?: unknown } | undefined)?.closing;
+    }
   }
   if (parts.length > 0) return parts.join('\n');
+  if (tailClosing !== undefined) {
+    const closingParts = textOfAssistantData(tailClosing);
+    if (closingParts.length > 0) return closingParts.join('\n');
+  }
   const legacy = (snapshot.legacy as { readonly nodes?: readonly unknown[] } | undefined)?.nodes ?? [];
   for (const node of legacy) {
     const candidate = node as { readonly kind?: string; readonly turn?: number } | null | undefined;
@@ -225,6 +235,7 @@ export interface KnowledgeToolResult {
 /** 结构化读取工具根节点所需的判别字段（不 import 官方客户端运行时）。 */
 interface ToolRootLike {
   readonly kind: string;
+  readonly name?: string;
   readonly call?: { readonly name: string } | null;
   readonly meta?: unknown;
 }
@@ -300,7 +311,8 @@ function toolResultsOf(snapshot: ChatSnapshot, turn: number): KnowledgeToolResul
     const root = (node.data as { readonly root?: ToolRootLike }).root;
     // 官方 `isSettledTool` 的判定，这里直接比较判别字段以免把官方客户端整包打进本插件。
     if (root === undefined || root.kind !== 'tool-result') continue;
-    results.push({ name: root.call?.name ?? null, meta: root.meta });
+    const toolName = root.call?.name ?? (typeof root.name === 'string' && root.name !== '' ? root.name : null);
+    results.push({ name: toolName, meta: root.meta });
   }
   return results;
 }
@@ -521,27 +533,61 @@ function SourceItem({ source, host }: { source: KnowledgeSourceItem; host: Knowl
   );
 }
 
+function turnOfLocation(location: unknown): number | undefined {
+  if (location === null || typeof location !== 'object') return undefined;
+  const raw = (location as { readonly turn?: unknown }).turn;
+  if (typeof raw === 'number' && Number.isInteger(raw)) return raw;
+  // DSH 0.2.2-rc.5 `ConversationLocation` wraps `turn` inside a `TurnLocation` object `{ turn: number }`.
+  if (raw !== null && typeof raw === 'object') {
+    const nested = (raw as { readonly turn?: unknown }).turn;
+    if (typeof nested === 'number' && Number.isInteger(nested)) return nested;
+  }
+  return undefined;
+}
+
+function turnOfNode(node: unknown): number | undefined {
+  if (node === null || typeof node !== 'object') return undefined;
+  const item = node as {
+    readonly turn?: unknown;
+    readonly location?: unknown;
+    readonly data?: { readonly turn?: unknown; readonly finalNode?: { readonly turn?: unknown } };
+  };
+  if (typeof item.data?.turn === 'number' && Number.isInteger(item.data.turn)) return item.data.turn;
+  if (typeof item.data?.finalNode?.turn === 'number' && Number.isInteger(item.data.finalNode.turn)) return item.data.finalNode.turn;
+  const fromLocation = turnOfLocation(item.location);
+  if (fromLocation !== undefined) return fromLocation;
+  if (typeof item.turn === 'number' && Number.isInteger(item.turn)) return item.turn;
+  return undefined;
+}
+
+function matchesMessageId(node: unknown, messageId: string): boolean {
+  if (node === null || typeof node !== 'object') return false;
+  const item = node as {
+    readonly kind?: string;
+    readonly messageId?: unknown;
+    readonly data?: unknown;
+  };
+  if (item.kind === 'turn-tail') {
+    const closing = (item.data as { readonly closing?: { readonly finalNode?: { readonly messageId?: unknown } } | null } | undefined)?.closing;
+    return closing?.finalNode?.messageId === messageId;
+  }
+  if (item.kind === 'assistant-step' || item.kind === 'assistant') {
+    if (item.messageId === messageId) return true;
+    const data = item.data as { readonly messageId?: unknown; readonly finalNode?: { readonly messageId?: unknown } } | undefined;
+    return data?.messageId === messageId || data?.finalNode?.messageId === messageId;
+  }
+  return false;
+}
+
 /** 根据持久化 `messageId` 反查所在轮次号（供 `conversation.chat.assistant-actions` 使用）。 */
 export function turnForMessageId(snapshot: ChatSnapshot, messageId: string): number | undefined {
-  const matches = (node: unknown): number | undefined => {
-    if (node === null || typeof node !== 'object') return undefined;
-    const item = node as { readonly kind?: string; readonly location?: { readonly turn?: number }; readonly data?: unknown };
-    if (item.kind === 'turn-tail') {
-      const closing = (item.data as { readonly closing?: { readonly finalNode?: { readonly messageId?: string } } | null } | undefined)?.closing;
-      if (closing?.finalNode?.messageId === messageId && typeof item.location?.turn === 'number') return item.location.turn;
-    } else if (item.kind === 'assistant') {
-      const data = item.data as { readonly messageId?: string; readonly finalNode?: { readonly messageId?: string } } | undefined;
-      if ((data?.messageId === messageId || data?.finalNode?.messageId === messageId) && typeof item.location?.turn === 'number') {
-        return item.location.turn;
-      }
-    }
-    return undefined;
-  };
-  const nodesObj = snapshot.nodes as unknown as { values?: () => Iterable<unknown> };
+  if (messageId === '') return undefined;
+  const nodesObj = snapshot.nodes as unknown as { values?: () => Iterable<unknown> } | undefined;
   if (typeof nodesObj?.values === 'function') {
     for (const node of nodesObj.values()) {
-      const found = matches(node);
-      if (found !== undefined) return found;
+      if (!matchesMessageId(node, messageId)) continue;
+      const turn = turnOfNode(node);
+      if (turn !== undefined) return turn;
     }
   }
   const turnOrder = (snapshot as unknown as { readonly timeline?: { readonly turnOrder?: readonly number[] } }).timeline?.turnOrder;
@@ -549,9 +595,15 @@ export function turnForMessageId(snapshot: ChatSnapshot, messageId: string): num
     for (const turn of turnOrder) {
       for (const key of snapshot.locations.getTurn(turn)) {
         const node = snapshot.nodes.get(key);
-        if (matches(node) !== undefined) return turn;
+        if (matchesMessageId(node, messageId)) return turn;
       }
     }
+  }
+  const legacy = (snapshot.legacy as { readonly nodes?: readonly unknown[] } | undefined)?.nodes ?? [];
+  for (const node of legacy) {
+    if (!matchesMessageId(node, messageId)) continue;
+    const turn = turnOfNode(node);
+    if (turn !== undefined) return turn;
   }
   return undefined;
 }
@@ -559,15 +611,23 @@ export function turnForMessageId(snapshot: ChatSnapshot, messageId: string): num
 const sameNullableView = (left: TurnSourceView | null, right: TurnSourceView | null): boolean =>
   left === right || (left !== null && right !== null && sameView(left, right));
 
+export interface KnowledgeAssistantActionsHost {
+  Tooltip?: React.ComponentType<{ label: string; side?: 'top' | 'bottom' | 'left' | 'right'; children: React.ReactElement }>;
+}
+
 /**
  * 原生底部操作行里的知识库图标（官方 `conversation.chat.assistant-actions`）：
  * 「复制正文 + 来源」与「导出 Markdown」，与原生图标同排渲染，仅在有来源或
  * 孤儿编号提示的轮次出现；普通聊天轮次返回 null。
  */
 export function KnowledgeAssistantActions(
-  { messageId, useChat }: PropsRuntime<'conversation.chat.assistant-actions'>,
+  { messageId, useChat, Tooltip }: PropsRuntime<'conversation.chat.assistant-actions'> & KnowledgeAssistantActionsHost,
 ): React.ReactElement | null {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const resetTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  React.useEffect(() => () => {
+    if (resetTimer.current !== null) clearTimeout(resetTimer.current);
+  }, []);
   const view = useChat((snapshot: ChatSnapshot) => {
     const turn = turnForMessageId(snapshot, String(messageId));
     return turn === undefined ? null : turnSourceView(snapshot, turn);
@@ -580,49 +640,62 @@ export function KnowledgeAssistantActions(
     : state === 'failed'
       ? '复制失败，请手动选中正文'
       : '复制正文 + 来源';
+  const wrapTip = (label: string, button: React.ReactElement): React.ReactElement =>
+    Tooltip === undefined ? button : <Tooltip label={label} side="bottom">{button}</Tooltip>;
+  const copyButton = (
+    <button
+      type="button"
+      className="wd-kb-turn-action"
+      data-action="copy-answer-with-sources"
+      data-state={state}
+      aria-label={copyLabel}
+      {...(Tooltip === undefined ? { title: copyLabel } : {})}
+      onClick={() => {
+        void copyText(composeAnswerWithSources(view)).then((ok) => {
+          setState(ok ? 'copied' : 'failed');
+          if (resetTimer.current !== null) clearTimeout(resetTimer.current);
+          resetTimer.current = setTimeout(() => {
+            resetTimer.current = null;
+            setState('idle');
+          }, ok ? 1500 : 4000);
+        });
+      }}
+    >
+      {state === 'copied' ? (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="5.5" y="5.5" width="8" height="8.5" rx="1.5" />
+          <path d="M10.5 5.5V3.5a1.5 1.5 0 0 0-1.5-1.5H3.5A1.5 1.5 0 0 0 2 3.5v6.5a1.5 1.5 0 0 0 1.5 1.5h2" />
+        </svg>
+      )}
+    </button>
+  );
+  const exportLabel = '导出 Markdown（含来源）';
+  const exportButton = (
+    <button
+      type="button"
+      className="wd-kb-turn-action"
+      data-action="export-answer-markdown"
+      aria-label={exportLabel}
+      {...(Tooltip === undefined ? { title: exportLabel } : {})}
+      onClick={() => {
+        saveBlob([composeAnswerWithSources(view)], answerExportName(view.text), 'text/markdown;charset=utf-8');
+      }}
+    >
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M8 2.5v7.5M5 7l3 3 3-3" />
+        <path d="M2.5 11.5v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5" />
+      </svg>
+    </button>
+  );
   return (
     <>
       <style>{turnActionCss}</style>
-      <button
-        type="button"
-        className="wd-kb-turn-action"
-        data-action="copy-answer-with-sources"
-        data-state={state}
-        aria-label={copyLabel}
-        title={copyLabel}
-        onClick={() => {
-          void copyText(composeAnswerWithSources(view)).then((ok) => {
-            setState(ok ? 'copied' : 'failed');
-            setTimeout(() => setState('idle'), ok ? 1500 : 4000);
-          });
-        }}
-      >
-        {state === 'copied' ? (
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
-          </svg>
-        ) : (
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <rect x="5.5" y="5.5" width="8" height="8.5" rx="1.5" />
-            <path d="M10.5 5.5V3.5a1.5 1.5 0 0 0-1.5-1.5H3.5A1.5 1.5 0 0 0 2 3.5v6.5a1.5 1.5 0 0 0 1.5 1.5h2" />
-          </svg>
-        )}
-      </button>
-      <button
-        type="button"
-        className="wd-kb-turn-action"
-        data-action="export-answer-markdown"
-        aria-label="导出 Markdown（含来源）"
-        title="导出 Markdown（含来源）"
-        onClick={() => {
-          saveBlob([composeAnswerWithSources(view)], answerExportName(view.text), 'text/markdown;charset=utf-8');
-        }}
-      >
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M8 2.5v7.5M5 7l3 3 3-3" />
-          <path d="M2.5 11.5v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5" />
-        </svg>
-      </button>
+      {wrapTip(copyLabel, copyButton)}
+      {wrapTip(exportLabel, exportButton)}
     </>
   );
 }

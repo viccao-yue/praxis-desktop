@@ -33,6 +33,7 @@ import {
   KB_SETTINGS_ORDER,
   KB_SETTINGS_LABEL,
   KB_SOURCES_TAIL_ID,
+  KB_ASSISTANT_ACTIONS_ID,
 } from '../dist/client/slot.js';
 import {
   collectTurnSources,
@@ -173,23 +174,31 @@ test('KB slot registration pairs the main panel with its sidebar and settings en
     },
   };
 
+  const actionsFace = { Tooltip: 'DummyTooltip' };
   registerKnowledgeSlots(ctx, {
     panel: 'Panel',
     navigation: 'Nav',
     settings: 'Section',
     turnSources: 'TurnSources',
+    assistantActions: 'AssistantActions',
+    assistantActionsInject: () => actionsFace,
     mainInject: () => mainFace,
     settingsInject: () => settingsFace,
   });
 
-  assert.equal(registrations.length, 4, 'three page slots plus the answer-tail source box');
-  assert.equal(disposers.length, 4, 'every slot must be owned by ctx.effect');
+  assert.equal(registrations.length, 5, 'three page slots, answer-tail source box, and assistant actions');
+  assert.equal(disposers.length, 5, 'every slot must be owned by ctx.effect');
 
   const byName = new Map(registrations.map((entry) => [entry.options.name, entry]));
   const main = byName.get('main');
   const nav = byName.get('sidebar.panellist');
   const settings = byName.get('settings.section');
-  assert.ok(main && nav && settings);
+  const actions = byName.get('conversation.chat.assistant-actions');
+  assert.ok(main && nav && settings && actions);
+  assert.equal(actions.options.id, KB_ASSISTANT_ACTIONS_ID);
+  assert.equal(actions.options.order, -10);
+  assert.equal(actions.component, 'AssistantActions');
+  assert.deepEqual(actions.options.inject(), actionsFace);
 
   // 来源显示框：官方 list `conversation.chat.turnTail`（回答末尾、操作行之前），
   // 只注册一条 entry，组件自身在没有来源时返回 null。

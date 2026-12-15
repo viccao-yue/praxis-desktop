@@ -77,7 +77,7 @@
 
 ---
 
-## M3：全量流程图轻 RT 与 Markdown 内联渲染：规划中
+## M3：全量流程图轻 RT 与 Markdown 内联渲染：已完成
 
 依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-009](../adr/batch1/B1-009：不改官方页面字节，身份走插件槽位.md) · [B1-012](../adr/batch1/B1-012：组合单一来源加对账闸门.md) · [B3-001](../adr/batch3/B3-001：清出drawai，全量流程图走轻RT与markdown.fence内联.md)
 
@@ -97,7 +97,7 @@
 
 ---
 
-## M4：公文轻 RT 重写、内联卡片与代码形模板库：规划中
+## M4：公文轻 RT 重写、内联卡片与代码形模板库：已完成
 
 依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-009](../adr/batch1/B1-009：不改官方页面字节，身份走插件槽位.md) · [B1-012](../adr/batch1/B1-012：组合单一来源加对账闸门.md) · [B3-001](../adr/batch3/B3-001：清出drawai，全量流程图走轻RT与markdown.fence内联.md) · [B4-001](../adr/batch4/B4-001：公文重写为轻RT对象与markdown.fence内联，去工作台双轨.md)
 
@@ -117,7 +117,7 @@
 
 ---
 
-## M5：侧栏入口收敛与 Mermaid 全量导出 DrawIO：进行中（Web 端及无头门禁已验收，待 Desktop 实机确认）
+## M5：侧栏入口收敛与 Mermaid 全量导出 DrawIO：已完成
 
 依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-010](../adr/batch1/B1-010：补丁只许两处外框，未知字节即失败.md) · [B3-001](../adr/batch3/B3-001：清出drawai，全量流程图走轻RT与markdown.fence内联.md)
 
@@ -135,7 +135,7 @@
 
 ---
 
-## M6：老版本 Web 数据迁移与海光 / openEuler 容器化部署：方案定案（待开工实现与内网调试）
+## M6：老版本 Web 数据迁移与海光 / openEuler 容器化部署：快完成
 
 依据：[B1-002](../adr/batch1/B1-002：隔离单位是进程与DSH_HOME而非principal.md) · [B1-005](../adr/batch1/B1-005：一份共享profile，每人一份门层.md) · [B1-006](../adr/batch1/B1-006：安装根优先解析，成员profile零依赖.md) · [B1-007](../adr/batch1/B1-007：组织模型只在admin，经门层投影.md) · [B1-008](../adr/batch1/B1-008：一次性口令加进程播种owner.md) · [B2-001](../adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md) · [B2-002](../adr/batch2/B2-002：知识库原件自持，脱离成员私有library.md) · [B4-001](../adr/batch4/B4-001：公文重写为轻RT对象与markdown.fence内联，去工作台双轨.md)
 
@@ -168,21 +168,11 @@ M7 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不�
 
 # 远期想法暂存中心（非正常里程碑内容，属于未来再说、仅供参考）
 
-## 后端转发替代凭据投影
-
-现在组织凭据存储对每个成员 Host 可读：投影的是引用名不是值，但成员 Host 以自身权限打开的是同一份文件。更干净的做法是「后端使用单成员令牌转发模型请求」，让成员 home 里既不出现密钥也不出现可读的凭据存储。前置条件是后端侧要有 per-member token 与转发通道。
-
-## 服务器侧自动化语义
-
-`computer-use` / `browser-use` / `playwright-mcp` 在 Web 上不是「还没打通」，而是**用途变了**：它们只能操作服务器桌面与服务器上的 headless 浏览器，与员工本机无关。要接就得先决定：服务器要不要常驻虚拟桌面 / headless 浏览器池、资源怎么算、并发怎么限。不接也完全合理。
-
-## `workspace-dependencies` / `skill-office` 的服务器运行时
-
-官方这两行按 `profileContext.name === 'desktop'` 自门控，并把 `pythonEnvironment` 落到 `'user'`；Web 现在用的是服务器的系统 Python。要自带 payload 就得先有服务器平台的运行时（官方只发 mac/win 桌面归档，没有 Linux）。专项推迟。
-
-## 企业身份进 Web
+## 企业身份进 Web：高优先级
 
 `workdsh-provider-identity-oidc` 与 `identity-enterprise` 已经存在，但前台只有本地身份、没有入口。要接需要先决定：企业登录失败时的降级路径、企业成员与名册成员的对应关系（自动建号还是手工绑定）。
+
+## 创建新会话草稿和带着用户上传的文件，以及走交互式Word2Internal公文（让模型转写，而不是机械转换）：看情况，如果目前的公文功能卖座，就如此；否则就算了
 
 ## 自助改密与限流
 
@@ -191,3 +181,15 @@ M7 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不�
 ## 成员磁盘配额
 
 成员能把任意大的文件传上服务器，目前没有配额。属运维缺口。
+
+## 后端转发替代凭据投影：低优先级
+
+现在组织凭据存储对每个成员 Host 可读：投影的是引用名不是值，但成员 Host 以自身权限打开的是同一份文件。更干净的做法是「后端使用单成员令牌转发模型请求」，让成员 home 里既不出现密钥也不出现可读的凭据存储。前置条件是后端侧要有 per-member token 与转发通道。
+
+## 服务器侧自动化语义：低优先级
+
+`computer-use` / `browser-use` / `playwright-mcp` 在 Web 上不是「还没打通」，而是**用途变了**：它们只能操作服务器桌面与服务器上的 headless 浏览器，与员工本机无关。要接就得先决定：服务器要不要常驻虚拟桌面 / headless 浏览器池、资源怎么算、并发怎么限。不接也完全合理。
+
+## `workspace-dependencies` / `skill-office` 的服务器运行时：低优先级
+
+官方这两行按 `profileContext.name === 'desktop'` 自门控，并把 `pythonEnvironment` 落到 `'user'`；Web 现在用的是服务器的系统 Python。要自带 payload 就得先有服务器平台的运行时（官方只发 mac/win 桌面归档，没有 Linux）。专项推迟。

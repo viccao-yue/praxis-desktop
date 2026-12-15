@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis';
+import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives';
 import type {} from '@deepseek-ai/dsh-client-connection/client';
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client';
 import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client';
@@ -73,6 +74,7 @@ export function apply(ctx: Context): void {
     turnSourcesInject: () => ({ downloadDocument: management.downloadDocument }),
     // 底部原生操作行图标：只在当前轮次有知识库来源或孤儿提示时渲染。
     assistantActions: KnowledgeAssistantActions,
+    assistantActionsInject: () => ({ Tooltip }),
   });
 
   registerKnowledgeComposer(ctx, { management, focusBase });
