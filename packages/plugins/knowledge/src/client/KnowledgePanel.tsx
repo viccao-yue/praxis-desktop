@@ -2233,4 +2233,3 @@ function RuleTab({ management, kbId, archived }: { management: KnowledgeClient; 
     </div>
   );
 }
-

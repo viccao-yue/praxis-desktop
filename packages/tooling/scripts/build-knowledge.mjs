@@ -68,4 +68,3 @@ await writeFile(
   new URL('dist/client.browser.js', entry),
   `window.__ModuleLoader__.load({id: "workdsh-plugin-knowledge", factory: function(require) { const module = {exports:{}};\n${client.outputFiles[0].text}\nreturn module.exports; }});\n`,
 );
-
