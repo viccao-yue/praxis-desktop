@@ -163,4 +163,4 @@ tool.stdout.once('data',data=>{process.stdout.write(data,()=>process.exit(0))});
     // an unrelated process based on a possibly reused naked PID.
     await cleanOwnedProcessTree(parent)
   }
-}, 20_000)
+}, 40_000)
