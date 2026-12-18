@@ -13,6 +13,7 @@ vi.mock('../src/enterprise-auth.ts', () => ({
 }))
 vi.mock('../src/enterprise-plugins.ts',()=>({
   installedEnterprisePlugins:vi.fn(()=>['workdsh-provider-identity-enterprise','workdsh-plugin-enterprise-collaboration']),
+  enterprisePluginsHostReady:vi.fn(()=>true),
   composeInstalledEnterprisePlugins:vi.fn(async()=>['workdsh-provider-identity-enterprise','workdsh-plugin-enterprise-collaboration']),
   resolveEnterprisePluginSource:vi.fn((_personal:string,bundled:string)=>bundled),
 }))

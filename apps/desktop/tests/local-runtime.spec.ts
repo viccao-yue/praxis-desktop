@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
+import { load } from 'js-yaml'
 import { desktopEnterprisePatch, enterpriseEnvironment, enterpriseSpace, fixMineruDropSession, hideEmailWorkbench, materializeRuntimeProfile, markProfileUpdated, officialLauncher, officialHostLauncher } from '../src/local-runtime.ts'
 
 const roots: string[] = []
@@ -337,6 +338,40 @@ it('keeps user install policies while updating the product-owned official versio
   expect(readFileSync(policy, 'utf8')).toContain('strictPeerDependencies: true')
   markProfileUpdated(source, profile)
   expect(materializeRuntimeProfile(source, home).changed).toBe(false)
+})
+it('keeps enterprise archive file overrides pinned above product-owned registry overrides', () => {
+  const { source, home } = fixture()
+  writeFileSync(join(source, 'pnpm-workspace.yaml'), 'overrides:\n  "@deepseek-ai/dsh": "0.2.0-rc.2"\n  "@deepseek-ai/schemastery": "3.18.5"\n')
+  const { profile } = materializeRuntimeProfile(source, home)
+  mkdirSync(join(profile, 'node_modules'))
+  writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'overrides:\n  "@deepseek-ai/dsh": "0.1.7-rc.2"\n  "@deepseek-ai/schemastery": "file:./enterprise-plugin-archives/deepseek-ai-schemastery-3.18.5.tgz"\n')
+  expect(materializeRuntimeProfile(source, home).changed).toBe(true)
+  const overrides = (load(readFileSync(join(profile, 'pnpm-workspace.yaml'), 'utf8')) as { overrides: Record<string, string> }).overrides
+  expect(overrides['@deepseek-ai/dsh']).toBe('0.2.0-rc.2')
+  expect(overrides['@deepseek-ai/schemastery']).toBe('file:./enterprise-plugin-archives/deepseek-ai-schemastery-3.18.5.tgz')
+})
+it('clears composed enterprise archives and pins when the DSH digest changes', () => {
+  const { source, home } = fixture()
+  const { profile } = materializeRuntimeProfile(source, home)
+  const manifestFile = join(profile, 'package.json')
+  const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'))
+  manifest.dependencies['workdsh-provider-identity-enterprise'] = 'file:./enterprise-plugin-archives/identity.tgz'
+  manifest.dependencies['@deepseek-ai/schemastery'] = 'file:./enterprise-plugin-archives/deepseek-ai-schemastery-3.18.5.tgz'
+  manifest.dsh.profile.bundles.push('workdsh-provider-identity-enterprise')
+  writeFileSync(manifestFile, JSON.stringify(manifest))
+  mkdirSync(join(profile, 'enterprise-plugin-archives'), { recursive: true })
+  writeFileSync(join(profile, 'enterprise-plugin-archives', 'identity.tgz'), 'old')
+  writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'overrides:\n  "@deepseek-ai/schemastery": "file:./enterprise-plugin-archives/deepseek-ai-schemastery-3.18.5.tgz"\n')
+  const dsh = JSON.parse(readFileSync(join(source, 'node_modules/@deepseek-ai/dsh/package.json'), 'utf8'))
+  dsh.version = '0.2.1-rc.2'
+  writeFileSync(join(source, 'node_modules/@deepseek-ai/dsh/package.json'), JSON.stringify(dsh))
+  expect(materializeRuntimeProfile(source, home).changed).toBe(true)
+  const updated = JSON.parse(readFileSync(manifestFile, 'utf8'))
+  expect(updated.dependencies).toEqual({})
+  expect(updated.dsh.profile.bundles).not.toContain('workdsh-provider-identity-enterprise')
+  expect(existsSync(join(profile, 'enterprise-plugin-archives'))).toBe(false)
+  const overrides = (load(readFileSync(join(profile, 'pnpm-workspace.yaml'), 'utf8')) as { overrides?: Record<string, string> }).overrides ?? {}
+  expect(overrides['@deepseek-ai/schemastery']).toBeUndefined()
 })
 it('keeps a user overrides table when the installation owns none instead of refusing the Home', () => {
   const { source, home } = fixture()

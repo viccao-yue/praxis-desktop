@@ -11,6 +11,10 @@ import type { EnterpriseMember, Authority } from './enterprise-auth.ts'
 
 type ProfilePackage = { dependencies?: Record<string, string>, optionalDependencies?: Record<string, string>, dsh?: { profile?: { bundles?: string[] } }, [key: string]: unknown }
 const BASE_STATE = '.workdsh-desktop-base.json'
+const ENTERPRISE_PLUGIN_NAMES = ['workdsh-provider-identity-enterprise', 'workdsh-plugin-enterprise-collaboration'] as const
+const ENTERPRISE_ARCHIVE_PREFIX = 'file:./enterprise-plugin-archives/'
+const isEnterpriseArchivePin = (value: unknown): value is string =>
+  typeof value === 'string' && value.startsWith(ENTERPRISE_ARCHIVE_PREFIX)
 const json = (file: string): ProfilePackage => JSON.parse(readFileSync(file, 'utf8')) as ProfilePackage
 const writeIfChanged = (file: string, content: string): void => {
   if (existsSync(file) && readFileSync(file, 'utf8') === content) return
@@ -325,11 +329,71 @@ function updatePackagePolicy(source: string, target: string): boolean {
   // policy, not a broken Home, so keep the user's own table instead of failing to start.
   if (!isTable(owned.overrides)) return false
   // Official runtime/Cordis versions are product-owned. Other install preferences and overrides are user-owned.
-  const overrides = { ...user.overrides as Record<string, unknown>, ...owned.overrides as Record<string, unknown> }
+  const userOverrides = user.overrides as Record<string, unknown>
+  // Enterprise compose pins packed deps to local archives. Those file: pins must
+  // outrank product-owned registry pins so offline enterprise composition keeps working.
+  const archivePins = Object.fromEntries(Object.entries(userOverrides).filter(([, value]) => isEnterpriseArchivePin(value)))
+  const overrides = { ...userOverrides, ...owned.overrides as Record<string, unknown>, ...archivePins }
   if (JSON.stringify(user.overrides) === JSON.stringify(overrides)) return false
   user.overrides = overrides
   writeFileSync(current, dump(user), { mode: 0o600 })
   return true
+}
+
+/** Drop composed enterprise archive state so the next enterprise login recomposes it. */
+function clearEnterpriseArchiveState(target: string): boolean {
+  let cleared = false
+  const archives = join(target, 'enterprise-plugin-archives')
+  if (existsSync(archives)) {
+    rmSync(archives, { recursive: true, force: true })
+    cleared = true
+  }
+  const manifestFile = join(target, 'package.json')
+  if (existsSync(manifestFile)) {
+    const current = json(manifestFile)
+    let stripped = false
+    for (const section of ['dependencies', 'optionalDependencies'] as const) {
+      const table = current[section]
+      if (!table) continue
+      for (const [name, spec] of Object.entries(table)) {
+        if ((ENTERPRISE_PLUGIN_NAMES as readonly string[]).includes(name) || isEnterpriseArchivePin(spec)) {
+          delete table[name]
+          stripped = true
+        }
+      }
+    }
+    for (const name of ENTERPRISE_PLUGIN_NAMES) {
+      if (current.dsh?.profile?.bundles?.includes(name)) {
+        current.dsh.profile.bundles = current.dsh.profile.bundles.filter(item => item !== name)
+        stripped = true
+      }
+    }
+    if (stripped) {
+      writeJson(manifestFile, current)
+      cleared = true
+    }
+  }
+  const workspaceFile = join(target, 'pnpm-workspace.yaml')
+  if (existsSync(workspaceFile)) {
+    const parsed = load(readFileSync(workspaceFile, 'utf8'))
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const workspace = parsed as { overrides?: unknown }
+      if (workspace.overrides && typeof workspace.overrides === 'object' && !Array.isArray(workspace.overrides)) {
+        const overrides = workspace.overrides as Record<string, unknown>
+        let removed = false
+        for (const [name, value] of Object.entries(overrides)) {
+          if (!isEnterpriseArchivePin(value)) continue
+          delete overrides[name]
+          removed = true
+        }
+        if (removed) {
+          writeFileSync(workspaceFile, dump(workspace), { mode: 0o600 })
+          cleared = true
+        }
+      }
+    }
+  }
+  return cleared
 }
 
 export function materializeRuntimeProfile(source: string, home: string): { profile: string, changed: boolean } {
@@ -424,29 +488,12 @@ export function materializeRuntimeProfile(source: string, home: string): { profi
     : false
   if (policyChanged && hasModules) changed = true
   // Product-owned archives (when declared) keep stable filenames across peer bumps; refresh bytes and reinstall.
-  if (syncPackageCache(source, home, ownedPackageCacheFiles(base))) {
-    changed = true
-    // Same-named connection tgz can refresh nested peer pins. Drop prior composed
-    // enterprise-plugin-archives so the next enterprise login recomposes Host-facing
-    // top-level plugins instead of keeping an incompatible shadow install.
-    const archives = join(target, 'enterprise-plugin-archives')
-    if (existsSync(archives)) rmSync(archives, { recursive: true, force: true })
-    if (existsSync(join(target, 'package.json'))) {
-      const current = json(join(target, 'package.json'))
-      let stripped = false
-      for (const name of ['workdsh-provider-identity-enterprise', 'workdsh-plugin-enterprise-collaboration'] as const) {
-        for (const section of ['dependencies', 'optionalDependencies'] as const) {
-          if (current[section]?.[name] === undefined) continue
-          delete current[section]![name]
-          stripped = true
-        }
-        if (current.dsh?.profile?.bundles?.includes(name)) {
-          current.dsh.profile.bundles = current.dsh.profile.bundles.filter(item => item !== name)
-          stripped = true
-        }
-      }
-      if (stripped) writeJson(join(target, 'package.json'), current)
-    }
+  const packageCacheChanged = syncPackageCache(source, home, ownedPackageCacheFiles(base))
+  // Our member Profiles resolve 企业连接 from the installation anchor, so DSH/profile
+  // upgrades surface as a digest change rather than a package-cache copy. Refresh the
+  // composed archives on either signal so a stale shadow install cannot survive.
+  if (packageCacheChanged || (previous && previous.digest !== digest)) {
+    if (clearEnterpriseArchiveState(target) || packageCacheChanged) changed = true
   }
   syncBundledCompatibility(source, target, digest)
   // Settings already lists IM机器人; do not also pin it in the personal sidebar.
