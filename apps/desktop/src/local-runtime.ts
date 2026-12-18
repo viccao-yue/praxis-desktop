@@ -424,7 +424,30 @@ export function materializeRuntimeProfile(source: string, home: string): { profi
     : false
   if (policyChanged && hasModules) changed = true
   // Product-owned archives (when declared) keep stable filenames across peer bumps; refresh bytes and reinstall.
-  if (syncPackageCache(source, home, ownedPackageCacheFiles(base))) changed = true
+  if (syncPackageCache(source, home, ownedPackageCacheFiles(base))) {
+    changed = true
+    // Same-named connection tgz can refresh nested peer pins. Drop prior composed
+    // enterprise-plugin-archives so the next enterprise login recomposes Host-facing
+    // top-level plugins instead of keeping an incompatible shadow install.
+    const archives = join(target, 'enterprise-plugin-archives')
+    if (existsSync(archives)) rmSync(archives, { recursive: true, force: true })
+    if (existsSync(join(target, 'package.json'))) {
+      const current = json(join(target, 'package.json'))
+      let stripped = false
+      for (const name of ['workdsh-provider-identity-enterprise', 'workdsh-plugin-enterprise-collaboration'] as const) {
+        for (const section of ['dependencies', 'optionalDependencies'] as const) {
+          if (current[section]?.[name] === undefined) continue
+          delete current[section]![name]
+          stripped = true
+        }
+        if (current.dsh?.profile?.bundles?.includes(name)) {
+          current.dsh.profile.bundles = current.dsh.profile.bundles.filter(item => item !== name)
+          stripped = true
+        }
+      }
+      if (stripped) writeJson(join(target, 'package.json'), current)
+    }
+  }
   syncBundledCompatibility(source, target, digest)
   // Settings already lists IM机器人; do not also pin it in the personal sidebar.
   hideImSidebar(home)

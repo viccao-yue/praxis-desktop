@@ -75,7 +75,30 @@ it('discovers both bundled enterprise plugins only while their connection packag
   expect(installedEnterprisePlugins(root,'0.2.0-rc.2')).toHaveLength(2);
   writeFileSync(join(root,'package.json'),JSON.stringify({optionalDependencies:{'workdsh-enterprise-connection':'file:./enterprise.tgz'}}));
   expect(installedEnterprisePlugins(root,'0.2.0-rc.2')).toHaveLength(2);
-  writeFileSync(join(root,'package.json'),'{}');expect(installedEnterprisePlugins(root,'0.2.0-rc.2')).toEqual([]);
+ writeFileSync(join(root,'package.json'),'{}');expect(installedEnterprisePlugins(root,'0.2.0-rc.2')).toEqual([]);
+ }finally{rmSync(root,{recursive:true,force:true})}
+});
+
+it('rejects a refreshed connection nest when composed archive plugins still pin an older DSH',()=>{
+ const root=mkdtempSync(join(tmpdir(),'enterprise-stale-compose-'));
+ try{
+  writeConnectionProfile(root,'0.2.2-rc.5');
+  const name='workdsh-provider-identity-enterprise';
+  const collaboration='workdsh-plugin-enterprise-collaboration';
+  writeFileSync(join(root,'package.json'),JSON.stringify({
+   dependencies:{
+    'workdsh-enterprise-connection':'file:./enterprise.tgz',
+    [name]:'file:./enterprise-plugin-archives/identity.tgz',
+    [collaboration]:'file:./enterprise-plugin-archives/collaboration.tgz',
+   },
+  }));
+  for(const plugin of [name,collaboration]){
+   const directory=join(root,'node_modules',plugin);mkdirSync(directory,{recursive:true});
+   writeFileSync(join(directory,'package.json'),JSON.stringify({
+    name:plugin,exports:{'./desktop':'./dist/desktop.js'},peerDependencies:{'@deepseek-ai/dsh':'0.2.1-rc.2'},
+   }));
+  }
+  expect(()=>installedEnterprisePlugins(root,'0.2.2-rc.5')).toThrow('不兼容');
  }finally{rmSync(root,{recursive:true,force:true})}
 });
 
