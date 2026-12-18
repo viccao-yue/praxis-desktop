@@ -1,6 +1,6 @@
 # 常青云容器云 kubectl 命令参考
 
-面向常青云容器云（KuberCon，KubeSphere v3.4.1 商业发行）的 kubectl / kc 命令全集。示例中 `<项目>`、`<企业空间>`、`<组件>` 等占位符须替换为现场实际值。
+面向常青云容器云（KuberCon）的 kubectl / kc 命令全集。示例中 `<项目>`、`<企业空间>`、`<组件>` 等占位符须替换为现场实际值。
 
 **通用原则：** 组件名与命名空间先探测再使用；写操作先 `--dry-run`；生产变更走变更单。
 
@@ -693,7 +693,7 @@ kubectl diff -f <清单>.yaml
 
 ## 15. 版本约束
 
-| 常青云版本 | KubeSphere 基线 | 支持 K8s | Jenkins | JDK |
+| 常青云版本 | 平台基线 | 支持 K8s | Jenkins | JDK |
 | --- | --- | --- | --- | --- |
 | v3.4.0 | v3.4.0 | 1.22–1.24 | 2.346.3（已废弃） | 11（废弃） |
 | v3.4.1 | v3.4.1 | 1.23 / 1.24.17 / 1.25.16 / 1.26.11 | 2.480 | 21 LTS |
@@ -793,7 +793,7 @@ license signature verification failed: signature is empty (forged or unsigned li
 
 ## 17. 与上游命名对照
 
-| 上游 KubeSphere | 常青云 KuberCon |
+| 上游命名 | 常青云 KuberCon |
 | --- | --- |
 | `kubesphere-system` | `kubercon-system` |
 | `kubesphere-monitoring-system` | `kubercon-monitoring-system` |
