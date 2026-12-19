@@ -34,6 +34,9 @@ patchedDependencies:
 # release. Pin the pair back to the last version that still provides them.
 overrides:
   'pptx-viewer-core>emf-converter': 2.0.3
+  # cross-spawn 7.1 escapes quotes in .cmd arguments as "", which splits NSIS
+  # -X commands containing quoted values with spaces (LegalCopyright).
+  'builder-util>cross-spawn': 7.0.6
 
 # macOS releases are universal, so the physical tree must contain both Darwin
 # CPU variants before Electron Builder assembles the two slices.
