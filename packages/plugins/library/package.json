@@ -24,9 +24,9 @@
     "locale/*.json"
   ],
   "scripts": {
-    "build": "node ../../../apps/web/node_modules/pnpm/bin/pnpm.cjs --dir ../../../apps/web --filter workdsh-contracts build && node ../../../apps/web/node_modules/pnpm/bin/pnpm.cjs --dir ../../../apps/web --filter workdsh-ui build && tsc -p tsconfig.json && node ../../../apps/web/scripts/build-library.mjs",
+    "build": "pnpm --filter workdsh-contracts build && pnpm --filter workdsh-ui build && pnpm --filter workdsh-converters build && tsc -p tsconfig.json && node ../../../packages/tooling/scripts/build-library.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node ../../../apps/web/node_modules/pnpm/bin/pnpm.cjs --dir ../../../apps/web build && node --test tests/*.test.mjs"
+    "test": "pnpm -r run build && node --test tests/*.test.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.1.0",
@@ -76,6 +76,7 @@
     "pdf-lib": "1.17.1",
     "react": "19.2.4",
     "workdsh-contracts": "workspace:*",
+    "workdsh-converters": "workspace:*",
     "workdsh-tabular": "workspace:*",
     "workdsh-ui": "workspace:*",
     "@deepseek-ai/dsh-client-ui-sidebar-documentpreview": "0.2.2-rc.5"

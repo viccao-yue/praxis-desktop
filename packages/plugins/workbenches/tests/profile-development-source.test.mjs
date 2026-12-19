@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-const { build } = createRequire(new URL('../../../../apps/web/package.json', import.meta.url))('esbuild');
+const { build } = createRequire(new URL('../../../../package.json', import.meta.url))('esbuild');
 const built = await build({ entryPoints: [fileURLToPath(new URL('../src/runtime/profile-development-source.ts', import.meta.url))], bundle: true, platform: 'node', format: 'esm', write: false, alias: { 'workdsh-contracts': fileURLToPath(new URL('../../../contracts/src/index.ts', import.meta.url)) }, plugins: [{ name: 'version-fixture', setup(b) { b.onResolve({ filter: /^@deepseek-ai\/dsh-app-boot$/ }, () => ({ path: 'boot', namespace: 'fixture' })); b.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({ contents: "export const getDshRuntimeVersion=()=> '0.2.1-rc.1';" })); } }] });
 const { createProfileWorkbenchDevelopmentSourceVerifier: factory } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 test('Profile source adapter creates real metadata, restores directories and rejects switched identities and redirected roots', async () => {

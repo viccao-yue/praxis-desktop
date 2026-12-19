@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-const { build } = createRequire(new URL('../../../../apps/web/package.json', import.meta.url))('esbuild');
+const { build } = createRequire(new URL('../../../../package.json', import.meta.url))('esbuild');
 const built = await build({ entryPoints: [fileURLToPath(new URL('../src/client/adjustment-requirements.ts', import.meta.url))], bundle: true, platform: 'node', format: 'esm', write: false, alias: { 'workdsh-contracts': fileURLToPath(new URL('../../../contracts/src/index.ts', import.meta.url)) } });
 const { prepareWorkbenchAdjustmentRequirements: prepare } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 const baseline = { title: '质量分析', scenario: '质量异常', users: '工程师', dataSources: 'Excel', workflow: '导入、分析、导出', firstIteration: '首次分析', acceptance: '可复算', system: { schemaVersion: '1', modules: [ { id: 'analysis', title: '分析', pages: [{ id: 'overview', title: '总览' }], dependsOn: [] }, { id: 'reports', title: '报告', pages: [{ id: 'report', title: '报告' }], dependsOn: ['analysis'] } ] } };

@@ -1,0 +1,24 @@
+{
+  "name": "workdsh-instance",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared Host-instance layout: profile materialization, model provisioning and instance revision.",
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./profile": "./src/profile.mjs",
+    "./models": "./src/models.mjs",
+    "./revision": "./src/revision.mjs",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "yaml": "2.9.0"
+  }
+}

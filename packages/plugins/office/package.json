@@ -26,7 +26,8 @@
     "locale/*.json"
   ],
   "scripts": {
-    "build": "node ../../../apps/web/scripts/build-office.mjs",
+    "test": "pnpm run build && node --test tests/*.test.mjs",
+    "build": "node ../../../packages/tooling/scripts/build-office.mjs",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dsh": {

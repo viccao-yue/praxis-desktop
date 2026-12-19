@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 
 // Real HistoryResult request ownership and callbacks; native navigation/model
 // execution and child visuals are opaque. This is not rendered UI acceptance.
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url));
 const built=await require('esbuild').build({entryPoints:[fileURLToPath(new URL('../src/client/QualityHistoryResult.tsx',import.meta.url))],bundle:true,platform:'node',format:'esm',write:false,jsx:'transform',
  tsconfigRaw:{compilerOptions:{jsx:'react',jsxFactory:'React.createElement',jsxFragmentFactory:'React.Fragment'}},
  plugins:[{name:'quality-ai-leave-hooks',setup(builder){

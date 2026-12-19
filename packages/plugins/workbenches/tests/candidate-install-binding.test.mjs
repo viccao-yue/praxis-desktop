@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 // Exercise real component handlers and HTTP clients with deferred transport.
 // This does not launch a browser or claim a rendered UI/installed runtime check.
-const web = createRequire(new URL('../../../../apps/web/package.json', import.meta.url));
+const web = createRequire(new URL('../../../../package.json', import.meta.url));
 const built = await web('esbuild').build({
   entryPoints: [fileURLToPath(new URL('../src/client/WorkbenchPackagePreview.tsx', import.meta.url)), fileURLToPath(new URL('../src/client/WorkbenchSourceCandidates.tsx', import.meta.url)), fileURLToPath(new URL('../src/client/WorkbenchPackageUpload.tsx', import.meta.url))],
   bundle: true, platform: 'node', format: 'esm', write: false, outdir: '/unused', jsx: 'transform',

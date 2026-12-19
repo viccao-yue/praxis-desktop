@@ -12,7 +12,7 @@ const onePixelPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP
 test('Web client opens the Agent browser tab and sends image clicks to its Session', { skip: !profile || !executable }, async () => {
   const requireProfile = createRequire(join(profile, 'profiles/preview/package.json'));
   const { chromium } = (await import(requireProfile.resolve('playwright'))).default;
-  const root = new URL('../../../apps/web', import.meta.url).pathname;
+  const root = new URL('../../../', import.meta.url).pathname;
   const port = String(19000 + Math.floor(Math.random() * 1000));
   const server = spawn(process.execPath, [join(root, 'scripts/start-preview.mjs')], {
     cwd: root, env: { ...process.env, WORKDSH_PREVIEW_PORT: port, WORKDSH_PREVIEW_HOME: profile },

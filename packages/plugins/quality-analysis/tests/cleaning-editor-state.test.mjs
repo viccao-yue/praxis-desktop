@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 
 // Exercise the actual editor's handlers and async state transitions without a
 // DOM or browser. This small hook adapter does not certify React DOM behavior.
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url));
 const built=await require('esbuild').build({
  entryPoints:[fileURLToPath(new URL('../src/client/QualityCleaningEditor.tsx',import.meta.url))],
  bundle:true,platform:'node',format:'esm',write:false,jsx:'transform',

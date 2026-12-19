@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-const require = createRequire(new URL('../../../../apps/web/package.json', import.meta.url));
+const require = createRequire(new URL('../../../../package.json', import.meta.url));
 const { build } = require('esbuild');
 const built = await build({ entryPoints: [fileURLToPath(new URL('../src/runtime/host-registration.ts', import.meta.url))], bundle: true, platform: 'node', format: 'esm', write: false, alias: { 'workdsh-contracts': fileURLToPath(new URL('../../../contracts/src/workbenches.ts', import.meta.url)) } });
 const { HostWorkbenchRegistration } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);

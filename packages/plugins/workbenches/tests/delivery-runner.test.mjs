@@ -5,11 +5,11 @@ import {tmpdir} from 'node:os';
 import {join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {runWorkbenchDelivery,resolveWorkbenchPackageManager} from '../scripts/run-delivery.mjs';
-const pnpmRoot=fileURLToPath(new URL('../../../../apps/web/node_modules/pnpm',import.meta.url));
+const pnpmRoot=fileURLToPath(new URL('../../../../node_modules/pnpm',import.meta.url));
 const pnpmVersion=JSON.parse(await readFile(join(pnpmRoot,'package.json'),'utf8')).version;
 async function fixture(failBuild=false,failStartup=false){
  const directory=await mkdtemp(join(tmpdir(),'workdsh-delivery-test-'));
- await mkdir(join(directory,'dist'));await symlink(fileURLToPath(new URL('../../../../apps/web/node_modules',import.meta.url)),join(directory,'node_modules'),process.platform==='win32'?'junction':'dir');
+ await mkdir(join(directory,'dist'));await symlink(fileURLToPath(new URL('../../../../node_modules',import.meta.url)),join(directory,'node_modules'),process.platform==='win32'?'junction':'dir');
  await writeFile(join(directory,'package.json'),JSON.stringify({name:'workdsh-delivery-probe',version:'1.0.0',type:'module',packageManager:'pnpm@10.0.0',files:['dist'],scripts:{build:'node build.mjs',prepack:'node must-not-run.mjs'},exports:{'.':{default:'./dist/index.js'}},peerDependencies:{'@deepseek-ai/cordis':'4.0.5'},kaiwu:{workbench:{id:'probe'}}}));
  await writeFile(join(directory,'build.mjs'),failBuild?'process.exit(2)':'');
  await writeFile(join(directory,'dist/index.js'),failStartup?'export function apply(){throw Error("private-error-must-not-leak");}':"export const inject=['workdshWorkbenchRegistration'];export async function apply(ctx){await ctx.get('workdshWorkbenchRegistration').registerManaged(ctx,{id:'probe'},'probe-page');}");
@@ -89,7 +89,7 @@ test('legacy packages cannot publish the development-only runtime anchor in thei
  try{
   const manifest=JSON.parse(await readFile(join(dir,'package.json'),'utf8'));delete manifest.files;
   await writeFile(join(dir,'package.json'),JSON.stringify(manifest));
-  await writeFile(join(dir,'.workdsh-runtime.json'),JSON.stringify({schemaVersion:1,installationAnchor:fileURLToPath(new URL('../../../../apps/web/package.json',import.meta.url))}));
+  await writeFile(join(dir,'.workdsh-runtime.json'),JSON.stringify({schemaVersion:1,installationAnchor:fileURLToPath(new URL('../../../../package.json',import.meta.url))}));
   result=await runWorkbenchDelivery(dir);assert.equal(result.status,'failed');assert.equal(result.stages.at(-1).errorCode,'workbench/delivery-runtime-record-in-archive');assert.equal(result.candidate,undefined);assert.equal((await readdir(dir)).some(name=>name.endsWith('.tgz')),false);
  }finally{await cleanup(dir,result);}
 });

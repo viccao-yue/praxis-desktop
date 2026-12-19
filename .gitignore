@@ -1,10 +1,4 @@
 .DS_Store
-.yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/sdks
-!.yarn/versions
 node_modules/
 *.tsbuildinfo
 .build/
@@ -13,7 +7,6 @@ apps/desktop/dist/
 apps/desktop/lib/
 dsh-community-market/lib/
 
-.env.yarn
 /dist/
 /.test-harness/
 
@@ -31,11 +24,15 @@ apps/desktop/build/official-release-cache/
 
 # Local caches and development evidence are not release content.
 /.artifacts/
+/.praxis-web/
+/.praxis-web-acceptance*/
+/.praxis-live/
+/.praxis-verify*/
 /.idea/
 /.playwright-mcp/
 /.pnpm-store/
 /.qoder/
-/.test-runtime/
+**/.test-runtime/
 /scripts/__pycache__/
 **/.playwright-mcp/
 
@@ -48,4 +45,7 @@ apps/desktop/build/official-release-cache/
 /packages/plugins/*/*.tgz
 
 .corepack-home/
-.yarn-cache/
+
+# Local scratch: verification instances, probe output and build-time extraction.
+/.tmp-*/
+/.praxis-*/

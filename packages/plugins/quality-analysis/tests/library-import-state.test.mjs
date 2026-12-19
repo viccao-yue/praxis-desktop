@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 
 // Execute the production importer and its event handlers. This hook adapter
 // verifies interaction state, not React DOM rendering or workbook parsing.
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url));
 const built=await require('esbuild').build({
  stdin:{contents:"export {QualityLibraryImport} from './QualityLibraryImport'; export {QualityRecordRequestError} from './record-client';",resolveDir:fileURLToPath(new URL('../src/client/',import.meta.url)),sourcefile:'library-import-state-entry.ts',loader:'ts'},
  bundle:true,platform:'node',format:'esm',write:false,jsx:'transform',

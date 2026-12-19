@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {createRequire} from 'node:module';import {fileURLToPath} from 'node:url';
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));const built=await require('esbuild').build({entryPoints:[fileURLToPath(new URL('../src/client/file-base64.ts',import.meta.url))],bundle:true,platform:'node',format:'esm',write:false});
+const require=createRequire(new URL('../../../../package.json',import.meta.url));const built=await require('esbuild').build({entryPoints:[fileURLToPath(new URL('../src/client/file-base64.ts',import.meta.url))],bundle:true,platform:'node',format:'esm',write:false});
 const {fileBase64}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 class Reader{static LOADING=1;static instances=[];readyState=0;aborts=0;constructor(){Reader.instances.push(this);}readAsDataURL(){this.readyState=1;}abort(){this.aborts++;this.readyState=2;this.onabort?.();}}
 globalThis.FileReader=Reader;

@@ -1,7 +1,39 @@
-/** Only the carrier's own login document receives this preload. No member token API. */
+/** Only the carrier's own login/loading documents receive this preload. No member token API. */
 import { ipcRenderer } from 'electron'
+import { loadingCopy, loadingStepOrder, type ConnectionLoadingKind, type ConnectionLoadingStep } from './connection-entry.ts'
+
+type LoadingUpdate = { kind?: ConnectionLoadingKind, step: ConnectionLoadingStep }
+
+let pendingLoading: LoadingUpdate | undefined
+let domReady = false
+
+function applyLoadingUpdate(payload: LoadingUpdate): void {
+  const steps = document.querySelector<HTMLElement>('#steps')
+  if (!steps) return
+  if (payload.kind && loadingCopy[payload.kind]) {
+    const title = document.querySelector<HTMLElement>('#launch-title')
+    const desc = document.querySelector<HTMLElement>('#launch-desc')
+    if (title) title.textContent = loadingCopy[payload.kind].title
+    if (desc) desc.textContent = loadingCopy[payload.kind].description
+  }
+  const activeIndex = loadingStepOrder.indexOf(payload.step)
+  if (activeIndex === -1) return
+  for (const item of steps.querySelectorAll<HTMLElement>('li[data-step]')) {
+    const index = loadingStepOrder.indexOf(item.dataset.step as ConnectionLoadingStep)
+    if (index === -1) continue
+    item.classList.toggle('is-done', index < activeIndex)
+    item.classList.toggle('is-active', index === activeIndex)
+  }
+}
+
+ipcRenderer.on('kaiwu:loading-step', (_event, payload: LoadingUpdate) => {
+  pendingLoading = payload
+  if (domReady) applyLoadingUpdate(payload)
+})
 
 window.addEventListener('DOMContentLoaded', () => {
+  domReady = true
+  if (pendingLoading) applyLoadingUpdate(pendingLoading)
   const form = document.querySelector<HTMLFormElement>('#enterprise-login')
   const status = document.querySelector<HTMLElement>('#status')
   const statusBox = document.querySelector<HTMLElement>('#status-box')

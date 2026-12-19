@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-const require = createRequire(new URL('../../../../apps/web/package.json', import.meta.url));
+const require = createRequire(new URL('../../../../package.json', import.meta.url));
 const { build } = require('esbuild');
 const built = await build({ entryPoints: [fileURLToPath(new URL('../src/client/authoring-controller.ts', import.meta.url))], bundle: true, platform: 'node', format: 'esm', write: false });
 const { associateSavedRequirements, prepareSavedWorkbenchDevelopment } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);

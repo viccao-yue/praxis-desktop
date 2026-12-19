@@ -14,13 +14,27 @@ import type {
   IdentityResolutionContext,
   IdentityService,
   Membership,
+  MembershipRole,
   Organization,
+  OrganizationKind,
 } from 'workdsh-contracts';
 
 export interface LocalIdentityConfig {
   readonly principalId: string;
   readonly organizationId: string;
   readonly providerId?: string;
+  /**
+   * The membership role this Host reports.
+   *
+   * A Host is always its own owner in the sense that nobody inside it can be
+   * stopped from editing it, so this is not a permission gate; it is what the
+   * process says about itself, which governance plugins read when they decide
+   * whether an organization-level action is plausible. Defaults to `owner`,
+   * which is what a single-user Desktop Home is.
+   */
+  readonly role?: MembershipRole;
+  /** `personal` for a Desktop Home, `team` for a member host inside one organization. */
+  readonly organizationKind?: OrganizationKind;
 }
 
 export interface LocalIdentityEvidence extends IdentityResolutionContext {
@@ -38,7 +52,7 @@ const initializedState = z.object({
   principalId: boundedIdentity,
   organization: z.object({
     id: boundedIdentity,
-    kind: z.literal('personal'),
+    kind: z.enum(['personal', 'team']),
     name: boundedIdentity,
     revision: boundedIdentity,
   }),
@@ -46,7 +60,7 @@ const initializedState = z.object({
     organizationId: boundedIdentity,
     principalId: boundedIdentity,
     principalKind: z.literal('human'),
-    role: z.literal('owner'),
+    role: z.enum(['owner', 'admin', 'member']),
     state: z.literal('active'),
     revision: boundedIdentity,
   }),
@@ -99,13 +113,20 @@ export class LocalIdentityProvider implements IdentityProvider<LocalIdentityEvid
 
 export interface Config extends LocalIdentityConfig {
   readonly organizationName: string;
+  readonly role: MembershipRole;
+  readonly organizationKind: OrganizationKind;
 }
+
+const roleSchema = Schema.union([Schema.const('owner'), Schema.const('admin'), Schema.const('member')]);
+const organizationKindSchema = Schema.union([Schema.const('personal'), Schema.const('team')]);
 
 export const Config: Schema<Config> = Schema.object({
   principalId: Schema.string().required(),
   organizationId: Schema.string().required(),
   organizationName: Schema.string().required(),
   providerId: Schema.string().default('workdsh-identity-local'),
+  role: roleSchema.default('owner'),
+  organizationKind: organizationKindSchema.default('personal'),
 });
 
 declare module '@deepseek-ai/cordis' {
@@ -155,6 +176,8 @@ export class LocalIdentityService extends Service implements IdentityService {
     const domain = await this.ctx.storageDomain.open(localIdentityDomainSpec);
     this.ctx.effect(() => () => domain.close(), 'workdshIdentity.domainClose');
     let state = domain.global.get();
+    const role = this.configured.role;
+    const kind = this.configured.organizationKind;
     if (!state.initialized) {
       const revision = randomUUID();
       state = {
@@ -163,7 +186,7 @@ export class LocalIdentityService extends Service implements IdentityService {
         principalId: this.configured.principalId,
         organization: {
           id: this.configured.organizationId,
-          kind: 'personal',
+          kind,
           name: this.configured.organizationName,
           revision,
         },
@@ -171,7 +194,7 @@ export class LocalIdentityService extends Service implements IdentityService {
           organizationId: this.configured.organizationId,
           principalId: this.configured.principalId,
           principalKind: 'human',
-          role: 'owner',
+          role,
           state: 'active',
           revision,
         },
@@ -179,14 +202,31 @@ export class LocalIdentityService extends Service implements IdentityService {
       await domain.global.set(state);
     }
     assertCoherent(state);
+    // Whose Home this is, and which organization it belongs to, must not drift: a
+    // mismatch means the profile was handed to somebody else, so refuse it rather
+    // than adopt it.
     if (state.providerId !== this.id
         || state.principalId !== this.configured.principalId
-        || state.organization.id !== this.configured.organizationId
-        || state.organization.name !== this.configured.organizationName) {
+        || state.organization.id !== this.configured.organizationId) {
       throw new GovernanceContractError(
         'identity-local/config-conflict',
         'Host identity configuration conflicts with the persisted local profile.',
       );
+    }
+    // The role, the organization kind and its display name belong to the
+    // organization, not to this Home. When the organization changes them, the next
+    // boot reports the new values; making that a config conflict would mean a role
+    // change could never reach a member host at all.
+    if (state.membership.role !== role
+        || state.organization.kind !== kind
+        || state.organization.name !== this.configured.organizationName) {
+      const revision = randomUUID();
+      state = {
+        ...state,
+        organization: { ...state.organization, kind, name: this.configured.organizationName, revision },
+        membership: { ...state.membership, role, revision },
+      };
+      await domain.global.set(state);
     }
     this.currentProfile = immutableProfile(state);
   }

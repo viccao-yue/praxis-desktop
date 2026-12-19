@@ -1,5 +1,6 @@
 import type { FileSystem, FsTarget } from '@deepseek-ai/dsh-fs';
 import type { WorkbenchDevelopment } from 'workdsh-contracts';
+import { workbenchObjectOf } from './workbench-namespace.js';
 /** Authorizes actual provider targets, independently of UI paths or Profile selection. */
 export type AuthorizeWorkbenchSourceRead = (target: FsTarget, signal?: AbortSignal) => Promise<void>;
 /** Verify directory/package identity only. This does NOT manufacture a source revision
@@ -21,8 +22,7 @@ export async function verifyWorkbenchSourceDirectory(fs: Pick<FileSystem,'resolv
   try { value = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)); }
   catch { throw new Error('workbench/source-package-invalid'); }
   const record = value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
-  const kaiwu = record?.workdsh && typeof record.workdsh === 'object' ? record.workdsh as Record<string, unknown> : undefined;
-  const workbench = kaiwu?.workbench && typeof kaiwu.workbench === 'object' ? kaiwu.workbench as Record<string, unknown> : undefined;
+  const workbench = workbenchObjectOf(record);
   if (record?.name !== expected.packageName || workbench?.id !== expected.workbenchId) throw new Error('workbench/source-identity-mismatch');
   const after = await fs.stat(metadata,signal);
   if (!after || before.version !== after.version) throw new Error('workbench/source-changed');

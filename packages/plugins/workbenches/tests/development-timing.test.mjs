@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,rm,realpath,readFile,readdir} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createRequire} from 'node:module';import {fileURLToPath} from 'node:url';
-const {build}=createRequire(new URL('../../../../apps/web/package.json',import.meta.url))('esbuild');
+const {build}=createRequire(new URL('../../../../package.json',import.meta.url))('esbuild');
 const compiled=await build({entryPoints:[fileURLToPath(new URL('../src/runtime/development-timing.ts',import.meta.url))],bundle:true,platform:'node',format:'esm',write:false});
 const {WorkbenchDevelopmentTiming,timingCategory,timingScopeKey}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
 async function fixture(){const root=await realpath(await mkdtemp(join(tmpdir(),'workdsh-timing-')));let allowed=true;const scope={key:timingScopeKey('actor-a-development-a','iteration-a'),source:'/owned/source',sdkDirectory:'/owned/sdk',guard:async()=>{if(!allowed)throw Error('access-denied');}};return {root,scope,store:new WorkbenchDevelopmentTiming(root),deny:()=>allowed=false,close:()=>rm(root,{recursive:true,force:true})};}

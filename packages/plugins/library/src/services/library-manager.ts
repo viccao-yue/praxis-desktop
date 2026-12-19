@@ -8,7 +8,7 @@ import type {
   ActorContext, IdentityService, LibraryAsset, LibraryAssetKind, LibraryAssetStatus, LibraryDraft, LibraryContentDraft, LibrarySaveContentDraftInput, LibraryArchiveContentDraftInput, LibraryImportInput, LibraryOriginalRevisionInput, LibraryNode, LibraryRevision,
   LibrarySearchFilters, LibrarySearchHit, LibraryService, LibrarySpace, LibraryTaskReference, LibraryTreeEntry, ResourceOwner,
 } from 'workdsh-contracts';
-import { convertToMarkdown, type ConversionResult } from './converters.js';
+import { convertToMarkdown, type ConversionResult } from 'workdsh-converters';
 import { libraryDomainSpec, stateKey, type LibraryState } from '../storage/domain.js';
 
 declare module '@deepseek-ai/cordis' { interface Context { workdshLibrary: LibraryService; workdshIdentity: IdentityService; } }

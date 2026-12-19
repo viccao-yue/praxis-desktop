@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url));
 // Bundle the real browser helper: a runtime/interpretation-candidate value
 // import would pull node:crypto into this browser build and fail this check.
 const built=await require('esbuild').build({entryPoints:[fileURLToPath(new URL('../src/client/report-candidate.ts',import.meta.url))],bundle:true,platform:'browser',format:'esm',write:false});

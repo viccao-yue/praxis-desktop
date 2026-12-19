@@ -9,7 +9,7 @@ const isDsh = name => name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-
 // Inspect owned manifests, including current uncommitted packages. No source
 // checkout or live Profile is changed by this preflight.
 export async function collectRequirements(repositoryRoot) {
-  const files = [join(repositoryRoot, 'apps/web/package.json')];
+  const files = [join(repositoryRoot, 'package.json')];
   async function visit(directory, depth = 0) {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       if (entry.name === 'package.json') files.push(join(directory, entry.name));

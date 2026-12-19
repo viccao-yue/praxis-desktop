@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-const { build } = createRequire(new URL('../../../../apps/web/package.json', import.meta.url))('esbuild');
+const { build } = createRequire(new URL('../../../../package.json', import.meta.url))('esbuild');
 const built = await build({ entryPoints: [fileURLToPath(new URL('../src/client/development-draft.ts', import.meta.url))], bundle: true, platform: 'node', format: 'esm', write: false });
 const { handoffWorkbenchDevelopmentDraft: handoff } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 test('handoff targets existing session and retry preserves the same draft and navigates', async () => {

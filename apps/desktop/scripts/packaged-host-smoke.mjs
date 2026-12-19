@@ -6,6 +6,8 @@ export const PRODUCT_SERVICES = Object.freeze({
   'workdsh-plugin-connectors': 'workdshConnectors',
   'workdsh-plugin-experts': 'workdshExperts',
   'workdsh-plugin-library': 'workdshLibrary',
+  'workdsh-plugin-knowledge': 'workdshKnowledge',
+  'workdsh-plugin-official-writing': null,
   'workdsh-plugin-projects': 'workdshProjects',
   'workdsh-plugin-skills': 'workdshSkills',
   'workdsh-plugin-workbenches': 'workdshWorkbenchRegistration',
@@ -21,13 +23,13 @@ export function inspectStartedHost(ctx, products, platformServices) {
   const runtimes = [...ctx.registry.values()]
   for (const [name, service] of Object.entries(products)) {
     if (!selected.includes(name)) throw new Error('Packaged Host did not start selected product: ' + name)
-    if (!ctx.get(service)) throw new Error('Packaged Host service is unavailable: ' + service)
+    if (service && !ctx.get(service)) throw new Error('Packaged Host service is unavailable: ' + service)
     const runtimeName = name === 'workdsh-plugin-workbenches' ? 'workdsh-workbenches' : name
     const fibers = runtimes.filter(runtime => runtime.name === runtimeName).flatMap(runtime => [...runtime.fibers])
     if (!fibers.length || fibers.some(fiber => fiber.state !== 2)) throw new Error('Packaged Host product initialization is incomplete: ' + name)
   }
   for (const service of platformServices) if (!ctx.get(service)) throw new Error('Packaged Host platform service is unavailable: ' + service)
-  return { kind: 'workdsh-packaged-host-ready', products: Object.keys(products).sort(), services: Object.values(products).sort(), installAnchor: profile.installAnchor }
+  return { kind: 'workdsh-packaged-host-ready', products: Object.keys(products).sort(), services: Object.values(products).filter(Boolean).sort(), installAnchor: profile.installAnchor }
 }
 
 /** A temporary owned probe observes the official appReady public contract;
@@ -35,7 +37,7 @@ export function inspectStartedHost(ctx, products, platformServices) {
 export function prepareHostSmokeProbe(home) {
   if (JSON.stringify(Object.keys(PRODUCT_SERVICES).sort()) !== JSON.stringify([...PRODUCT_PACKAGES].sort())) throw new Error('Host smoke product service map differs from the release inventory')
   const probe = join(home, '.workdsh-host-smoke-probe.mjs')
-  const source = `const inspect = ${inspectStartedHost.toString()};\nexport const name='workdsh-packaged-host-smoke';\nexport const inject=${JSON.stringify(['appReady', ...REQUIRED_PLATFORM_SERVICES, ...Object.values(PRODUCT_SERVICES)])};\nexport function apply(ctx){return ctx.effect(()=>ctx.get('appReady').onReady(()=>{const receipt=inspect(ctx,${JSON.stringify(PRODUCT_SERVICES)},${JSON.stringify(REQUIRED_PLATFORM_SERVICES)});process.send?.(receipt);}),'packaged-host-readiness');}\n`
+  const source = `const inspect = ${inspectStartedHost.toString()};\nexport const name='workdsh-packaged-host-smoke';\nexport const inject=${JSON.stringify(['appReady', ...REQUIRED_PLATFORM_SERVICES, ...Object.values(PRODUCT_SERVICES).filter(Boolean)])};\nexport function apply(ctx){return ctx.effect(()=>ctx.get('appReady').onReady(()=>{const receipt=inspect(ctx,${JSON.stringify(PRODUCT_SERVICES)},${JSON.stringify(REQUIRED_PLATFORM_SERVICES)});process.send?.(receipt);}),'packaged-host-readiness');}\n`
   writeFileSync(probe, source, { mode: 0o600 })
   const patch = join(home, '.headless-host-smoke.patch.yml')
   writeFileSync(patch, JSON.stringify([{ id: 'webserver', config: { host: '127.0.0.1', port: 0 } }, { insert: [{ id: 'workdsh-packaged-host-smoke', name: probe }] }]), { mode: 0o600 })

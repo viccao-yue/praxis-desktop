@@ -18,7 +18,7 @@ export interface MacSmokePackageOptions {
   readonly arch: string
   /** Node version executing the package build. */
   readonly nodeVersion: string
-  /** Repository root containing the Yarn workspace. */
+  /** Repository root containing the pnpm workspace. */
   readonly workspaceRoot: string
   /** Desktop package root containing electron-builder configuration. */
   readonly desktopRoot: string
@@ -102,7 +102,7 @@ export function packageMacSmoke(options: MacSmokePackageOptions = defaultOptions
   const minor = Number(versionMatch?.[2])
   if (!((major === 22 && minor >= 19) || major === 24)) {
     throw new Error(
-      `macOS DMG smoke requires Node 22.19+ or Node 24.x with bundled Corepack; received ${options.nodeVersion}`,
+      `macOS DMG smoke requires Node 22.19+ or Node 24.x; received ${options.nodeVersion}`,
     )
   }
 
@@ -113,9 +113,12 @@ export function packageMacSmoke(options: MacSmokePackageOptions = defaultOptions
   const cleanEnvironment = withoutMacReleaseSecrets(options.env)
   options.log('Building an unsigned macOS DMG smoke; signing and notarization are release-only steps.')
   if (options.env.DSH_PACKAGE_CHECK_ALREADY_RAN !== '1') {
+    // pnpm directly: this repository must not route its own scripts through corepack,
+    // which leaves COREPACK_ROOT in the child environment and trips the
+    // packageManager gate in lifecycle scripts.
     options.run(
-      'corepack',
-      ['yarn', 'workspace', 'dsh-plugin-desktop', 'check:mac-package'],
+      'pnpm',
+      ['--filter', 'dsh-plugin-desktop', 'run', 'check:mac-package'],
       options.workspaceRoot,
       cleanEnvironment,
     )

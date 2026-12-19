@@ -4,6 +4,7 @@ import { mkdir, open, realpath, writeFile, lstat, link, rm } from 'node:fs/promi
 import { constants } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { parseWorkbenchSystemDefinition, type WorkbenchSystemDefinition, parseWorkbenchDescriptor, type WorkbenchDevelopment, type WorkbenchDescriptor } from 'workdsh-contracts';
+import { workbenchObjectOf } from './workbench-namespace.js';
 
 /** Publish complete bytes without replacing a developer-owned destination. */
 async function writeNewSourceFile(directory:string,name:string,content:string,check:()=>void){
@@ -77,7 +78,7 @@ export async function prepareWorkbenchDevelopmentSource(root: string, developmen
   } finally { await handle.close(); }
   let current;
   try { current = JSON.parse(bytes.toString('utf8')); } catch { throw new Error('workbench/source-package-invalid'); }
-  if (current?.name !== development.packageName || current?.workdsh?.workbench?.id !== descriptor.id) throw new Error('workbench/source-identity-mismatch');
+  if (current?.name !== development.packageName || workbenchObjectOf(current)?.id !== descriptor.id) throw new Error('workbench/source-identity-mismatch');
   signal?.throwIfAborted(); authorize();
   return Object.freeze({ directory, metadataSha256: createHash('sha256').update(bytes).digest('hex') });
 }

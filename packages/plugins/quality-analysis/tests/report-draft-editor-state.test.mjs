@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 
 // Execute the real editor's event handlers and hook state with deferred Host
 // replies. Child visuals stay opaque; this is not browser acceptance.
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url));
 const built=await require('esbuild').build({entryPoints:[fileURLToPath(new URL('../src/client/QualityReportEditor.tsx',import.meta.url))],bundle:true,platform:'node',format:'esm',write:false,jsx:'transform',
  tsconfigRaw:{compilerOptions:{jsx:'react',jsxFactory:'React.createElement',jsxFragmentFactory:'React.Fragment'}},
  plugins:[{name:'report-draft-controller-hooks',setup(builder){

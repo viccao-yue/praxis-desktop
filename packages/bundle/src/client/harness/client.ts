@@ -16,6 +16,9 @@ import { BrandMark, BrandName, DiagnosticsMark, HeroBrandMark } from '../compone
 import { DiagnosticsPanel, type Inventory } from '../components/DiagnosticsPanel.js';
 import { NavigationLocation } from '../components/NavigationLocation.js';
 import { AgentBrowserPage, agentBrowserKind, readAgentBrowserFrame } from '../components/AgentBrowserPage.js';
+import { installIdentityCard, installOrgAdmin } from './org-admin.js';
+import { installSingleWorkspace } from './single-workspace.js';
+import { installDiagramFence } from '../components/DiagramFence.js';
 
 declare module '@deepseek-ai/cordis' {
   interface Context { market: MarketHost; }
@@ -191,4 +194,26 @@ export function apply(ctx: Context): void {
   if (diagnostics) ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist', id: 'workdsh-probe', label: '开物Praxis 接入验证', order: 90,
   }, DiagnosticsMark));
+  // The organization console as a native sidebar destination (administrators only).
+  installOrgAdmin(ctx);
+  // The member card in the sidebar footer, above 设置.
+  installIdentityCard(ctx);
+  // Web only: one workspace per member, so the workspace grouping is not shown.
+  installSingleWorkspace();
+  // Inline Mermaid diagram rendering for ```mermaid-ref and ```mermaid fences.
+  installDiagramFence(ctx);
+  // Keep wheel scrolling inside the top sidebar nav list when it has its own scrollbar,
+  // preventing the outer sidebar scroll-handoff handler from hijacking and scrolling the main sidebar area.
+  ctx.effect(() => {
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return () => {};
+    const onWheel = (event: WheelEvent): void => {
+      if (event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      const target = event.target instanceof Element ? event.target : null;
+      const nav = target?.closest('[data-sidebar-scrollport] > nav') as HTMLElement | null;
+      if (!nav || nav.scrollHeight <= nav.clientHeight + 1) return;
+      event.stopPropagation();
+    };
+    document.addEventListener('wheel', onWheel, { capture: true, passive: true });
+    return () => document.removeEventListener?.('wheel', onWheel, { capture: true });
+  }, 'workdsh.sidebar-nav.wheel-isolation');
 }

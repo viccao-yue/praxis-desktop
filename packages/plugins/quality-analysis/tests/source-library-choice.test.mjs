@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url));
 const built=await require('esbuild').build({entryPoints:[fileURLToPath(new URL('../src/client/data-presentation.ts',import.meta.url))],bundle:true,platform:'node',format:'esm',write:false});
 const {qualitySourceLibraryChoice}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 const source=Object.freeze({headers:['id'],rowCount:2,sha256:'a'.repeat(64),provenance:Object.freeze({kind:'library',assetId:'asset1',revisionId:'imported-revision'})});

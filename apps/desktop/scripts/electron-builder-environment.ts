@@ -2,8 +2,11 @@
 
 /**
  * Keep the Desktop package on Electron Builder's bounded physical traversal.
- * Its Yarn Berry collector delegates to `npm list --all`, which expands the
- * entire root workspace instead of the selected app's runtime graph.
+ *
+ * Its package-manager-aware collector runs the project's own tool (Yarn delegates to
+ * `npm list --all`, pnpm to `pnpm list`), and in this one workspace either expands the
+ * whole root instead of the selected app's runtime graph. The flag selects the
+ * traversal collector alone — see `patches/app-builder-lib@26.15.7.patch`.
  */
 export function electronBuilderEnvironment(
   environment: NodeJS.ProcessEnv,

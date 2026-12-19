@@ -93,8 +93,10 @@ async function cleanWindowsTree(child: ChildProcess): Promise<void> {
   const state = ownership.get(child)
   if (!state) throw new Error('Windows 本机进程缺少所有权记录，未停止未知进程')
   // Quit paths previously timed out after many per-PID PowerShell round-trips.
-  const deadline = Date.now() + 20_000
-  const budget = (): number => { const remaining = deadline - Date.now(); if (remaining <= 0) throw new Error('Windows 本机进程树清理超时'); return Math.min(6_000, remaining) }
+  // A cold CIM query on a busy Windows runner can take several seconds, so each
+  // command gets a larger slice while the overall cleanup remains bounded.
+  const deadline = Date.now() + 30_000
+  const budget = (): number => { const remaining = deadline - Date.now(); if (remaining <= 0) throw new Error('Windows 本机进程树清理超时'); return Math.min(12_000, remaining) }
   let rooted = false
   for (let pass = 0; pass < 8; pass++) {
     const queried = new Set([state.pid, ...state.known.map(row => row.pid)])

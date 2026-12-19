@@ -23,11 +23,18 @@ export function provideSessionAuthority(ctx, actor, options = {}) {
       return binding;
     },
   });
+  // DSH 0.2.2 removed sessionController.inspect(): a cold read is now a paged
+  // events() walk plus list() for the summary. The stub mirrors that shape so
+  // the production cold-read path runs unchanged.
   ctx.provide('sessionController', {
-    inspect: async (sessionId, signal) => {
-      signal?.throwIfAborted(); inspections.push(sessionId);
-      if (!sessions.has(sessionId)) throw new Error('session/not-found');
-      return { sessionId };
+    events: async ({ address }, signal) => {
+      signal?.throwIfAborted(); inspections.push(address.sessionId);
+      if (!sessions.has(address.sessionId)) throw new Error('session/not-found');
+      return { records: [], hasMore: false };
+    },
+    list: async (_options, signal) => {
+      signal?.throwIfAborted();
+      return { items: [...sessions].map(sessionId => ({ sessionId, cwd: '/work' })) };
     },
   });
   return { sessions, owners, inspections };

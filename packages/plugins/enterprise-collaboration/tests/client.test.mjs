@@ -4,6 +4,9 @@ import { after, test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { Context } from '@deepseek-ai/cordis';
 import Tools from '@deepseek-ai/dsh-tools';
+// DSH 0.2.2 tools.execute dispatches through a mounted executor; the deployment
+// default is the native one, so the fixture composes it too.
+import * as ToolExecutor from '@deepseek-ai/dsh-tool-executor-native';
 import * as Plugin from '../dist/index.js';
 import { enterpriseMemberCollaboration } from '../dist/member.js';
 import { executeOneTool } from '../../../test-support/execute-one-tool.mjs';
@@ -76,6 +79,7 @@ async function instance(member, memberToken) {
   ctx.provide('systemPrompt', { tools() {}, section() {}, getSectionOrder() { return 0; } });
   ctx.provide('workdshIdentity', { async resolve() { return { principalId: member, organizationId: 'org' }; } });
   await ctx.plugin(Tools);
+  await ctx.plugin(ToolExecutor);
   const fiber = await ctx.plugin(enterpriseMemberCollaboration(adminUrl, async () => `Bearer ${memberToken}`));
   async function call(name, args = {}, callId = randomUUID()) {
     return executeOneTool(ctx.tools, { name, arguments: args, callId,
@@ -98,6 +102,7 @@ test('handoff plugin waits for enterprise identity instead of exposing unusable 
     ctx.provide('connection', { fetch: { register() { return () => {}; } } });
     ctx.provide('systemPrompt', { tools() {}, section() {}, getSectionOrder() { return 0; } });
     await ctx.plugin(Tools);
+    await ctx.plugin(ToolExecutor);
     const fiber = ctx.plugin(Plugin, { adminUrl, memberAuthorization: async () => `Bearer ${[...tokens.keys()][0]}` });
     assert.equal(fiber.state, 0, 'missing required identity keeps Fiber PENDING');
     assert.equal(ctx.tools.get('workdsh_collaboration_send'), undefined);
@@ -116,6 +121,7 @@ test('invalid collaboration service origin leaves Fiber FAILED with no registere
     ctx.provide('systemPrompt', { tools() {}, section() {}, getSectionOrder() { return 0; } });
     ctx.provide('workdshIdentity', { async resolve() { return { principalId: a, organizationId: 'org' }; } });
     await ctx.plugin(Tools);
+    await ctx.plugin(ToolExecutor);
     const fiber = ctx.plugin(Plugin, {
       adminUrl: 'http://example.com', memberAuthorization: async () => `Bearer ${[...tokens.keys()][0]}`,
     });
@@ -190,6 +196,7 @@ test('a mismatched DSH principal cannot call the member service', async () => {
   ctx.provide('systemPrompt', { tools() {}, section() {}, getSectionOrder() { return 0; } });
   ctx.provide('workdshIdentity', { async resolve() { return { principalId: b, organizationId: 'org' }; } });
   await ctx.plugin(Tools);
+  await ctx.plugin(ToolExecutor);
   const fiber = await ctx.plugin(Plugin, { adminUrl, memberAuthorization: async () => `Bearer ${[...tokens.keys()][0]}` });
   const result = await executeOneTool(ctx.tools, { name: 'workdsh_collaboration_colleagues', arguments: {}, callId: 'mismatch',
     agent: { id: 'session-mismatch' }, signal: new AbortController().signal });

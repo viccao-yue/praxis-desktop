@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-const web = createRequire(new URL('../../../../apps/web/package.json', import.meta.url));
+const web = createRequire(new URL('../../../../package.json', import.meta.url));
 const slotRequire = createRequire(new URL('../../workbench/package.json', import.meta.url));
 const react = createRequire(new URL('../../../ui/package.json', import.meta.url));
 const { SlotCore } = await import(pathToFileURL(slotRequire.resolve('@deepseek-ai/dsh-client-ui-slots')).href);

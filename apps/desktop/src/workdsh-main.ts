@@ -13,7 +13,7 @@ import {
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { connectionEntryHtml, enterpriseLoginHtml, connectionLoadingHtml } from './connection-entry.ts'
+import { connectionEntryHtml, enterpriseLoginHtml, connectionLoadingHtml, type ConnectionLoadingKind, type ConnectionLoadingStep } from './connection-entry.ts'
 import { connectionPartition, enterpriseConnection, isReturnToEntryUrl, type DesktopConnection } from './connection-mode.ts'
 import { readBackendPreference, readEnterpriseConnectionFile, shouldRememberManualBackend, writeBackendPreference, type BackendPreference } from './enterprise-connection-file.ts'
 import { createPinnedEnterpriseRequest, probeEnterpriseConnection } from './enterprise-transport.ts'
@@ -204,6 +204,28 @@ async function officialCommand(home: string, args: string[], timeoutMs = 240_000
   })
 }
 
+function localOnlyInstall(profileDir: string): boolean {
+  try {
+    const manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8')) as {
+      dependencies?: Record<string, string>
+      optionalDependencies?: Record<string, string>
+    }
+    const specs = [
+      ...Object.values(manifest.dependencies ?? {}),
+      ...Object.values(manifest.optionalDependencies ?? {}),
+    ].filter((value): value is string => typeof value === 'string')
+    return specs.every(spec => spec.startsWith('file:'))
+  } catch {
+    return false
+  }
+}
+
+function updateLoadingStep(page: BrowserWindow | undefined, kind: ConnectionLoadingKind, step: ConnectionLoadingStep): void {
+  if (!page || page.isDestroyed()) return
+  const contents = page.webContents as { send?: (channel: string, ...args: unknown[]) => void }
+  contents.send?.('kaiwu:loading-step', { kind, step })
+}
+
 async function prepareProfile(home: string): Promise<{ profile: string, existingHome: boolean }> {
   // Capture this before materialization creates the new Home's Profile files.
   const existingHome = [join(home, 'profiles', PROFILE_NAME, 'package.json'), join(home, 'profiles', PROFILE_NAME, 'cordis.yml'), join(home, 'cordis.yml'), join(home, '.workdsh-host.mjs'), join(home, '.workdsh-host', 'bin.js')].some(existsSync)
@@ -211,15 +233,15 @@ async function prepareProfile(home: string): Promise<{ profile: string, existing
   const result = materializeRuntimeProfile(source, home)
   if (result.changed) {
     const entry = window
-    if (entry && !entry.isDestroyed()) await entry.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(connectionLoadingHtml('plugins')))
-    await officialCommand(home, ['plugin', '--profile', PROFILE_NAME, 'install'])
+    updateLoadingStep(entry, 'plugins', 'plugins')
+    const installArgs = ['plugin', '--profile', PROFILE_NAME, 'install', ...(localOnlyInstall(result.profile) ? ['--ignore-scripts', '--offline'] : [])]
+    await officialCommand(home, installArgs)
     // npm reinstall restores dsh-email's sidebar workbench; strip again after install.
     hideEmailWorkbench(home)
     fixMineruDropSession(home, source)
     markProfileUpdated(source, result.profile)
-    if (entry && !entry.isDestroyed()) await entry.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(connectionLoadingHtml(enterprise ? 'enterprise' : 'personal')))
+    updateLoadingStep(entry, enterprise ? 'enterprise' : 'personal', 'plugins')
   }
-  officialLauncher(source, home, bundledNodeExecutable(), join(bundledPrimaryRuntime(), 'dependencies', 'pnpm', 'bin', 'pnpm.cjs'))
   return { profile: result.profile, existingHome }
 }
 
@@ -232,9 +254,6 @@ function rememberCommandSpace(home?: string): void {
 async function startRuntime(home: string, connection: DesktopConnection, patches: string[] = [], existingHome = false): Promise<void> {
   rememberCommandSpace(home)
   if (quitRequested) throw new Error('启动已取消')
-  // Survive plugin reinstall / market updates that restore the mail sidebar entry.
-  hideEmailWorkbench(home)
-  fixMineruDropSession(home, bundledProfileDirectory())
   const executable = bundledNodeExecutable()
   if (!existsSync(executable)) throw new Error(`Bundled Node.js runtime is missing: ${executable}`)
   const basePatch = join(bundledProfileDirectory(), 'cordis.patch.yml')
@@ -242,6 +261,9 @@ async function startRuntime(home: string, connection: DesktopConnection, patches
   if (quitRequested) throw new Error('启动已取消')
   const layers = [...(existsSync(basePatch) ? [basePatch] : []), ...patches, ...(port.managed ? [port.patch] : [])]
   const launcher = officialHostLauncher(bundledProfileDirectory(), home, executable, join(bundledPrimaryRuntime(), 'dependencies', 'pnpm', 'bin', 'pnpm.cjs'), layers)
+  const loadingPage = window
+  const loadingKind = connection.mode === 'enterprise' ? 'enterprise' : 'personal'
+  updateLoadingStep(loadingPage, loadingKind, 'plugins')
   const startedAt = Date.now()
   const child = spawn(executable, [launcher, '--no-open'], {
     env: runtimeEnvironment(home),
@@ -271,6 +293,7 @@ async function startRuntime(home: string, connection: DesktopConnection, patches
     if (match?.[1] !== undefined) {
       ready = true
       runtimeStarting = false
+      if (window === loadingPage) updateLoadingStep(loadingPage, loadingKind, 'start')
       openWindow(match[1], connection)
     }
   }

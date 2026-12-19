@@ -1,0 +1,58 @@
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 80;
+    server_name _;
+
+    # 大文档 / 附件上传上限（老版本基准 200m）
+    client_max_body_size 200m;
+
+    location / {
+        proxy_pass http://127.0.0.1:39077;
+        proxy_http_version 1.1;
+
+        # WebSocket (/api/remote.mux) 升级
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
+        # 代理身份与来源头（若外部启用 HTTPS 终止，门层自动识别 X-Forwarded-Proto 设置 Secure Cookie）
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # SSE 流式响应必须关闭缓冲并放大超时
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_request_buffering off;
+        proxy_connect_timeout 60s;
+        proxy_send_timeout 3600s;
+        proxy_read_timeout 3600s;
+    }
+}
+
+# 若现场启用 HTTPS（443），取消下方注释并挂入证书后切换即可：
+# server {
+#     listen 443 ssl http2;
+#     server_name kaiwu.internal;
+#     ssl_certificate     /etc/nginx/certs/server.crt;
+#     ssl_certificate_key /etc/nginx/certs/server.key;
+#     client_max_body_size 200m;
+#     location / {
+#         proxy_pass http://127.0.0.1:39077;
+#         proxy_http_version 1.1;
+#         proxy_set_header Upgrade $http_upgrade;
+#         proxy_set_header Connection $connection_upgrade;
+#         proxy_set_header Host $http_host;
+#         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+#         proxy_set_header X-Forwarded-Proto https;
+#         proxy_buffering off;
+#         proxy_cache off;
+#         proxy_request_buffering off;
+#         proxy_send_timeout 3600s;
+#         proxy_read_timeout 3600s;
+#     }
+# }

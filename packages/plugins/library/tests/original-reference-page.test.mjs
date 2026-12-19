@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url));
 const build=await require('esbuild').build({entryPoints:[fileURLToPath(new URL('../src/client/LibraryReferencePage.tsx',import.meta.url))],bundle:true,platform:'node',format:'esm',write:false,jsx:'transform',tsconfigRaw:{compilerOptions:{jsx:'react'}},plugins:[{name:'reference-hooks',setup(b){b.onResolve({filter:/^react$/},()=>({path:'react',namespace:'reference-hooks'}));b.onLoad({filter:/.*/,namespace:'reference-hooks'},()=>({loader:'js',contents:`const React={createElement:(type,props,...children)=>({type,props:{...props,children}})};export default React;export const createElement=React.createElement;export const useState=(...args)=>globalThis.__libraryHooks.useState(...args);export const useRef=(...args)=>globalThis.__libraryHooks.useRef(...args);export const useEffect=(...args)=>globalThis.__libraryHooks.useEffect(...args);`}));}}]});
 const {LibraryReferencePage}=await import('data:text/javascript;base64,'+Buffer.from(build.outputFiles[0].text).toString('base64'));
 const tick=()=>new Promise(done=>setImmediate(done));

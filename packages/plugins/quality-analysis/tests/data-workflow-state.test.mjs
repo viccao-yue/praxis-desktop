@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url));
 // Run production Workflow hooks, metadata requests and event wiring. Children
 // are opaque: real table/analyze handlers live in cleaning-editor-state.test.
 // These assertions do not certify browser rendering or real statistics.

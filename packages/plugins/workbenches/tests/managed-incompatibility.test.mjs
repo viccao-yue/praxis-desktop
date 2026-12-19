@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { preflightExternals } from './support/preflight-externals.mjs';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
-const require = createRequire(join(root, 'apps/web/package.json'));
+const require = createRequire(join(root, 'package.json'));
 const semver = createRequire(new URL('../package.json', import.meta.url))('semver');
 const official = createRequire(require.resolve('@deepseek-ai/dsh/package.json'));
 const { Context } = await import(pathToFileURL(require.resolve('@deepseek-ai/cordis')).href);
@@ -48,7 +48,7 @@ test('official Cordis Host and Client graphs survive a verified old managed work
   await writeFile(join(installed,'client.js'),`export const inject=['workdshWorkbenchClientRegistration'];export async function apply(ctx){await ctx.get('workdshWorkbenchClientRegistration').registerManaged(ctx,${JSON.stringify(descriptor)},()=>null);ctx.get('probe').ready(ctx);}`);
   for(const file of ['index.d.ts','client.d.ts'])await writeFile(join(installed,file),'export {};');
   await writeFile(join(installed,'cordis.patch.yml'),'- insert: []\n');
-  const pnpm=join(root,'apps/web/node_modules/pnpm/bin/pnpm.cjs');
+  const pnpm=join(root,'node_modules/pnpm/bin/pnpm.cjs');
   await promisify(execFile)(process.execPath,[pnpm,'--dir',installed,'pack','--pack-destination',packed],{timeout:15000});
   const archive=join(packed,name+'-0.1.0.tgz'),sha256=createHash('sha256').update(await readFile(archive)).digest('hex');
   // pnpm normalizes package.json in its archive. Check the installed archive

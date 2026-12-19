@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url));
 const built=await require('esbuild').build({entryPoints:[fileURLToPath(new URL('../src/client/QualityDrawer.tsx',import.meta.url))],bundle:true,platform:'node',format:'esm',write:false,jsx:'transform',tsconfigRaw:{compilerOptions:{jsx:'react',jsxFactory:'React.createElement',jsxFragmentFactory:'React.Fragment'}},plugins:[{name:'drawer-hooks',setup(builder){
  builder.onResolve({filter:/^react$/},()=>({path:'react',namespace:'drawer-hooks'}));
  builder.onLoad({filter:/.*/,namespace:'drawer-hooks'},()=>({contents:`const React={Fragment:'fragment',createElement:(type,props,...children)=>({type,props:{...props,children}})};export default React;export const useRef=(...args)=>globalThis.__drawerHooks.useRef(...args);export const useEffect=(...args)=>globalThis.__drawerHooks.useEffect(...args);`,loader:'js'}));

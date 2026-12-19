@@ -11,8 +11,15 @@ test('official Agent Sessions receive isolated managed Playwright tools', {
   skip: !process.env.DSH_BROWSER_EXECUTABLE && !process.env.DSH_ELECTRON_TEST_EXECUTABLE,
   timeout: 60_000,
 }, async () => {
-  const runtime = await import('../../../../apps/web/tests/helpers/skill-runtime.mjs');
-  const {Sessions, Projections, SystemPrompt, Tools, Llm, Agents, AgentLoop} = runtime;
+  // The official plugins come straight from the packages: a shared provider test
+  // must not reach into a shell's test tree for its runtime assembly.
+  const [{default: Sessions}, {default: Projections}, {default: SystemPrompt}, {default: Tools}, {default: Llm}, {default: Agents}, {default: AgentLoop}, ToolExecutor] = await Promise.all([
+    import('@deepseek-ai/dsh-session'), import('@deepseek-ai/dsh-session-projection'), import('@deepseek-ai/dsh-system-prompt'),
+    import('@deepseek-ai/dsh-tools'), import('@deepseek-ai/dsh-llm'), import('@deepseek-ai/dsh-agent'), import('@deepseek-ai/dsh-agent-loop'),
+    // DSH 0.2.2 tools.execute dispatches through a mounted executor; the deployment
+    // default is the native one, so the fixture mounts it too.
+    import('@deepseek-ai/dsh-tool-executor-native'),
+  ]);
   const {default: BrowserUse} = await import('@deepseek-ai/dsh-browser-use');
   const ctx = new Context();
   const handles = [];
@@ -25,7 +32,7 @@ test('official Agent Sessions receive isolated managed Playwright tools', {
   try {
     ctx.provide('connection', { fetch: { register(value) { route = value; return async () => { route = undefined; }; } } });
     ctx.provide('workdshIdentity', { profile: () => profile });
-    for (const plugin of [Sessions, Projections, SystemPrompt, Tools, Llm, Agents, AgentLoop, BrowserUse]) {
+    for (const plugin of [Sessions, Projections, SystemPrompt, Tools, ToolExecutor, Llm, Agents, AgentLoop, BrowserUse]) {
       await ctx.plugin(plugin);
     }
     await ctx.plugin(BrowserSession, process.env.DSH_ELECTRON_TEST_EXECUTABLE

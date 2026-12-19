@@ -24,8 +24,8 @@
     "locale/*.json"
   ],
   "scripts": {
-    "build": "node ../../../apps/web/scripts/generate-builtin-skills.mjs && node ../../../apps/web/node_modules/pnpm/bin/pnpm.cjs --dir ../../../apps/web --filter workdsh-contracts build && node ../../../apps/web/node_modules/pnpm/bin/pnpm.cjs --dir ../../../apps/web --filter workdsh-ui build && tsc -p tsconfig.json && node ../../../apps/web/scripts/build-skills.mjs",
-    "typecheck": "node ../../../apps/web/scripts/generate-builtin-skills.mjs && tsc -p tsconfig.json --noEmit"
+    "build": "node ../../../packages/tooling/scripts/generate-builtin-skills.mjs && pnpm --filter workdsh-contracts build && pnpm --filter workdsh-ui build && tsc -p tsconfig.json && node ../../../packages/tooling/scripts/build-skills.mjs",
+    "typecheck": "node ../../../packages/tooling/scripts/generate-builtin-skills.mjs && tsc -p tsconfig.json --noEmit"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.1.0",

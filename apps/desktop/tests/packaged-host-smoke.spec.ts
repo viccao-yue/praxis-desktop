@@ -1,8 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { spawn } from 'node:child_process'
-import { inspectStartedHost, hostSmokeEnvironment, waitForPackagedHostReady } from '../scripts/packaged-host-smoke.mjs'
+import { inspectStartedHost, hostSmokeEnvironment, PRODUCT_SERVICES, waitForPackagedHostReady } from '../scripts/packaged-host-smoke.mjs'
+import { PRODUCT_PACKAGES } from '../scripts/workdsh-package-boundary.mjs'
 
 describe('packaged full Host startup', () => {
+  it('covers every release product and allows service-less product fibers', () => {
+    expect(Object.keys(PRODUCT_SERVICES).sort()).toEqual([...PRODUCT_PACKAGES].sort())
+    expect(PRODUCT_SERVICES['workdsh-plugin-knowledge']).toBe('workdshKnowledge')
+    expect(PRODUCT_SERVICES['workdsh-plugin-official-writing']).toBeNull()
+    const profile = { startedBundles: ['workdsh-plugin-official-writing'], installAnchor: '/actual/resources/profile-installation.json' }
+    const values = new Map<string, unknown>([['profileContext', profile], ['storageDomain', {}]])
+    const ctx = { fiber: { state: 2 }, get: (key: string) => values.get(key), registry: new Map([['owned', { name: 'workdsh-plugin-official-writing', fibers: [{ state: 2 }] }]]) }
+    expect(inspectStartedHost(ctx, { 'workdsh-plugin-official-writing': null }, ['storageDomain'])).toMatchObject({ products: ['workdsh-plugin-official-writing'], services: [] })
+  })
+
   it('requires initialized selected products while allowing optional lazy official plugins', () => {
     const profile = { startedBundles: ['workdsh-plugin-workbenches'], installAnchor: '/actual/resources/profile-installation.json' }
     const values = new Map<string, unknown>([['profileContext', profile], ['workdshWorkbenchRegistration', {}], ['storageDomain', {}]])

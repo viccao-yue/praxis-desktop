@@ -1,0 +1,195 @@
+# 里程碑
+
+> 实施原则：
+> - 每期聚焦单一专项，按严格前后置依赖推进；不并行抢戏。
+> - 只保留一条长期产品分支（默认分支 `main`）。临时分支是评审用的，不是产品线。
+> - **范围外只记不改**：发现不属于本期的问题，写进该期施工笔记并标「未改」，不顺手改。
+> - 每期的退出验收必须含三项收口：本期新定的决策沉淀成 ADR、结构变化更新 `ARCHITECTURE.md`、本期在本文里标记完成。**不留文档，一期不算完。**
+
+## M0：Desktop 单机版成型（3.0 → 3.6）：已完成
+
+依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-010](../adr/batch1/B1-010：补丁只许两处外框，未知字节即失败.md) · [B1-011](../adr/batch1/B1-011：pnpm单工作区，禁用corepack.md)
+
+目标：把官方 DSH 变成可发布的 kaiwu 桌面产品——Electron 只做载体，产品能力全在 kaiwu 的包与组合里，安装根可复现、可回滚。
+
+范围：
+- **载体**：主进程与本地 DSH host、自有子进程管理、端口/兼容性/诊断、命令管理、企业连接窗口（入口 / 预加载 / 传输 / 品牌）。
+- **安装根与打包**：安装根物化（`prepare-workdsh-runtime.mjs`：装依赖 → 提升 peer 闭包 → 装企业连接归档 → 拼装整条 patch 链 → 物化 profile → 应用 18 个 praxis 源码补丁）、profile 打包、Windows 安装包与便携包、mac 打包与发布脚本、electron fuses、entitlements。
+- **产品行与功能包**：`workdsh-bundle`（品牌、标题、外观、导航、社区市场、诊断、客户端 harness）、6 个业务插件 + 治理栈（audit / access / access-session / access-tool）、`packages/ui`、`tabular`。
+- **企业与个人边界**：企业连接随包出厂、企业登录后才激活；个人模式不得激活。
+- **发布**：`desktop-v3.0.0` 起逐版发布会话，每版必须有 `.github/release-notes/desktop-v<TAG>.md`（CI 校验非空）。
+- **工程**：pnpm 单工作区、彻底去 corepack、启动器 `start-web.bat` / `start-web.sh`。
+
+验收：
+- 打包运行时实测：安装 → 首启选「个人使用」→ 进 DSH 界面，侧栏插件与插件广场齐全，企业连接在列。
+- `pnpm check` 退出 0；`check:desktop-dsh-alignment` 通过（版本三处一致）。
+- 每个 tag 都有非空 release notes；`.github/release-notes/` 即本期的过程记录，故不另写 `m0.md`。
+
+---
+
+## M1：Web 外壳：组织即实例、一成员一进程：已完成
+
+依据：[B1-002](../adr/batch1/B1-002：隔离单位是进程与DSH_HOME而非principal.md) · [B1-003](../adr/batch1/B1-003：组织即实例，没有多组织.md) · [B1-004](../adr/batch1/B1-004：判定在前台，按归属划线.md) · [B1-005](../adr/batch1/B1-005：一份共享profile，每人一份门层.md) · [B1-006](../adr/batch1/B1-006：安装根优先解析，成员profile零依赖.md) · [B1-007](../adr/batch1/B1-007：组织模型只在admin，经门层投影.md) · [B1-008](../adr/batch1/B1-008：一次性口令加进程播种owner.md) · [B1-009](../adr/batch1/B1-009：不改官方页面字节，身份走插件槽位.md) · [B1-012](../adr/batch1/B1-012：组合单一来源加对账闸门.md) · [B1-013](../adr/batch1/B1-013：revision只覆盖部署方写的内容.md) · [B1-014](../adr/batch1/B1-014：过期Host在空闲时轮换.md) · [B1-015](../adr/batch1/B1-015：一个成员一个工作区.md)
+
+目标：一台服务器上一个组织，成员只开网页、不装东西；组织拥有的东西（组合、模型、凭据、名册）只有一处家，成员拥有的东西（会话、文件、工作区）谁都碰不到。施工清单与踩坑见 [m1.md](m1.md)。
+
+范围：
+- **安装根唯一**：成员 profile 零依赖，靠官方安装根锚点解析；不做链接、不每成员装一遍。
+- **一成员一进程**：supervisor 按需拉起、记住 host 自己的 cookie、revision 变化标 stale、空闲回收（默认 15 分钟）、端口先探测再分配。
+- **前台判定**：身份、管理面、端点策略三合一；被拒请求不转发；判据是「归属」。
+- **共享 profile + 门层**：一份共享组合，每人一份门层，前台永不重写共享层。
+- **组织模型与凭据**：`models.yml` + `credentials.yaml` 只在 `/admin` 改，经门层投影，轮换不需重启。
+- **账户开通**：进程播种 owner + 一次性口令 + 待激活只能改密；名册单字段 ASCII。
+- **插件**：走 DSH 官方插件页与插件广场；熔断、组合快照与回滚、组合变更 watcher。
+- **单工作区**：前台拒 `workspace/create`，侧栏隐藏工作区分组但保留搜索。
+- **身份卡与组织入口**：客户端插件槽位，不改官方页面字节。
+
+验收：
+- **绕过 UI 直接打前台**，下列全部成立：成员 `credentials/set`、`settings/mutate(ns=llm-pi-ai)`、`pluginManager/*`（封禁期的判定）→ `403` 且**成员 Host 完全没收到**；`/admin/*` 对非管理员 `403 role-forbidden`；自己改主题正常到达 Host 且 body 原字节不变；`credentials/describe` 放行；停用成员旧 cookie `403` 且进程消失。
+- **真实浏览器**全流程成立：`/login` 无成员列表 → 一次性口令 → `/password` → 设密 → `/admin` 建号 → 成员设密 → 官方 UI 渲染 → 身份卡可退出。
+- `WORKDSH_WEB_ACCEPTANCE=1` 真实进程验收 1/1 通过；`pnpm check` 退出 0。
+- 实测：成员 Host 冷启动 24.9 s、保存模型策略后 2 596 ms 内 Host 换新且页面自动重连、`/health` 报 26 bundles 且无漂移。
+
+---
+
+## M2：共享知识库与公文写作迁入及四项体验优化：已完成
+
+依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-002](../adr/batch1/B1-002：隔离单位是进程与DSH_HOME而非principal.md) · [B1-005](../adr/batch1/B1-005：一份共享profile，每人一份门层.md) · [B1-009](../adr/batch1/B1-009：不改官方页面字节，身份走插件槽位.md) · [B1-011](../adr/batch1/B1-011：pnpm单工作区，禁用corepack.md) · [B1-012](../adr/batch1/B1-012：组合单一来源加对账闸门.md) · [B2-001](../adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md) · [B2-002](../adr/batch2/B2-002：知识库原件自持，脱离成员私有library.md) · [B2-003](../adr/batch2/B2-003：问答流程图走turnTail自绘不引mermaid整包.md) · [B2-004](../adr/batch2/B2-004：文件夹是一等对象，路径是投影.md)
+
+目标：将原 `praxis_web` 的知识库（`workdsh-plugin-knowledge`）与公文写作（`workdsh-plugin-official-writing`）迁入大一统 `praxis-neo` 仓库并适配 DSH `0.2.2-rc.5`，使 **Desktop（员工本机安装）与 Web（浏览器访问公司部署）双壳共用同一套实现、全量可用**；其中 Web 端经门层实现**全员共享同一份知识库且全员可读可写**，Desktop 端自然落本机存储。在此基线上完成动防项目交付反馈的 4 项体验优化（目录树浏览与下载、多选与默认知识库、引用来源一一对应与公文格式对齐、问答流程图展示），两端同步受益。基础交付的任务清单与施工笔记见 [m2.md](m2.md)。
+
+移交说明：四项优化的深加工由 [M2ex](m2ex.md)（文件管理器式浏览、文件夹一等对象）与 [M2ex-bc](m2ex-bc.md)（来源随正文带走、孤儿引用可见）接续完成，两者均已通过真浏览器验收；公文客户样文与 mermaid 落点仍待业务侧输入。
+
+范围：
+- **纯移植与双壳组合接入**：迁入 `workdsh-contracts` 子导出（`./knowledge`、`./official-writing`）、`packages/converters`、`packages/plugins/knowledge`、`packages/plugins/official-writing` 及构建脚本；适配 DSH `0.2.2-rc.5` 与 Cordis `4.1.0`，去除 `corepack`，纳入 tarball 打包与 `profiles/shared/composition.json`（过 `check:composition`），确保 Desktop 与 Web 挂载同一批插件、零分叉业务代码。
+- **双壳存储适配（Web 全员共享读写 / Desktop 本机独立）**：插件支持可配置 `storageRoot` 且原件自持；Web 端由前台门层统一指向 `<instance>/shared/knowledge`，所有成员 Host 读写同一份库状态与文件，并解决多进程并发写一致性（文件锁 + 写前重读 + 原子替换）；Desktop 端无需前台门层，默认落本机 `DSH_HOME/knowledge` 开箱即用。
+- **优化 1（目录浏览与下载）**：保留文件夹上传的相对路径结构，知识库文档页支持目录树浏览、目录文件数与失败数统计、文件清单导出与原件下载（双壳一致）。
+- **优化 2（多选与默认设置）**：问答端把 `@` 单选触发升级为独立多选勾选弹窗 + 默认知识库持久化设置；公文写作端将知识库选择由单选下拉改为多选并支持跨库合并检索排序（双壳一致）。
+- **优化 3（引用来源对应与公文格式）**：问答来源框与正文实际引用 `[n]` 对齐并支持一键预览/下载对应原文件；对照业务样文校齐 GB/T 9704 公文版式与引用溯源（双壳一致）。
+- **优化 4（问答流程图展示）**：支持流程/步骤/决策类问答自动生成流程图（Mermaid 优先，不改官方页面源码，走插件槽位渲染或复用 `dsh-drawai`，双壳一致）。
+
+验收：
+- `pnpm check`、`check:composition`、`check:desktop-dsh-alignment`、`check:web-dsh-alignment` 退出 0；安装根重构建后新插件挂载、`skipped 0`。
+- **Web 端真实浏览器多账号实测**：成员 A 上传带多级目录的文件并新建知识库 → 成员 B 刷新即见同目录树、可下载原件、也可继续上传/删除；两成员并发上传不损坏索引。
+- **Desktop 端实机实测**：`pnpm dev` / 打包运行时无前台门层亦可直接建库、上传目录、问答、公文写作与导出，四项体验优化与 Web 端表现一致。
+- **四项体验实测**：目录树统计与原件下载正常；问答弹窗一次多选多个库且新会话自动带入默认库；公文写作可同时勾选多个库合并检索；问答引用 `[n]` 与来源框、原文件一一对应；流程类提问可清晰渲染流程图且语法异常时优雅回退。
+- 收口三件套：沉淀 `batch2/` ADR（B2-001 ~ B2-004）、更新 `ARCHITECTURE.md`、本文标记 M2 完成 —— **三项均已完成（2026-12-09）**。
+
+---
+
+## M3：全量流程图轻 RT 与 Markdown 内联渲染：已完成
+
+依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-009](../adr/batch1/B1-009：不改官方页面字节，身份走插件槽位.md) · [B1-012](../adr/batch1/B1-012：组合单一来源加对账闸门.md) · [B3-001](../adr/batch3/B3-001：清出drawai，全量流程图走轻RT与markdown.fence内联.md)
+
+目标：清出 `dsh-drawai` 结束双轨冲突，将流程图能力由「知识库局部 `turnTail` 兜底」升级为**全会话可用的轻 RT + Markdown 正文内联渲染**。模型在任意对话中遇到流程类需求时，通过轻 RT 工具创建/增量编辑 Mermaid 对象并在工具循环内完成语法校验与订正，随后在正文以 ```` ```mermaid-ref ```` 围栏内联上屏，前端走官方 `conversation.chat.markdown.fence` 槽位就地渲染为可导出 PNG / SVG / `.drawio` 的成品卡片。任务清单与基线实测见 [m3.md](m3.md)。
+
+范围：
+- **清出双轨与全会话提示词**：从 `profiles/shared/composition.json` 移除 `dsh-drawai`；将「流程图 == mermaid」引导词从知识库上下文提升为全会话注入。
+- **轻 RT（有状态 Mermaid 对象）**：提供图表创建、增量修改与语法/布局预检工具，错则当场打回模型订正，保证上屏 100% 可渲染并支持多轮追问改图。
+- **正文内联渲染**：注册官方 `conversation.chat.markdown.fence` HOC，接管 `mermaid-ref`（就地替换代码块为成品卡片）与 `mermaid`（兜底就地替换），去除正文代码噪音与 `turnTail` 重复挂卡。
+- **语法兼容与导出**：补齐 `A -- 标签 --> B`、`A([文本])` 等常见写法；统一提供 PNG、SVG 与 `.drawio` 导出（外部工具精修通道）。
+
+验收：
+- `pnpm check`、`check:composition`、`check:desktop-dsh-alignment`、`check:web-dsh-alignment` 退出 0。
+- **Web 端 Playwright + 真实模型实测**：普通对话仅提「流程图」即自动走轻 RT 校验并内联上屏、正文无裸代码残留；支持多轮增量改图；PNG / SVG / `.drawio` 导出均有效。
+- **Desktop 端实机实测**：双壳表现一致。
+- 收口三件套：完善 `batch3/` ADR、更新 `ARCHITECTURE.md`、本文标记 M3 完成。
+
+---
+
+## M4：公文轻 RT 重写、内联卡片与代码形模板库：已完成
+
+依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-009](../adr/batch1/B1-009：不改官方页面字节，身份走插件槽位.md) · [B1-012](../adr/batch1/B1-012：组合单一来源加对账闸门.md) · [B3-001](../adr/batch3/B3-001：清出drawai，全量流程图走轻RT与markdown.fence内联.md) · [B4-001](../adr/batch4/B4-001：公文重写为轻RT对象与markdown.fence内联，去工作台双轨.md)
+
+目标：彻底砍掉 M2 迁入的臃肿双轨公文实现（1.36 万行、7 个全局状态机工具 + 工作台直调 LLM），沿用 M3 验证的「轻 RT + `markdown.fence` 内联卡片」范式重写 `workdsh-plugin-official-writing`。让**对话成为唯一的多步写作与人机协同战场**，模型通过对象化片段编辑与确定性校验自愈完成执笔，正文引用 ```` ```doc-ref ```` 呈现可预览、可导出的公文卡片；**工作台退回宏观与资产管理**（查看已有公文、模板配置、人工直改、检查导出与拉起对话协同）；底层沉淀面向 WPS / Office 的代码形模板库。任务清单见 [m4.md](m4.md)。
+
+范围：
+- **去双轨与工具瘦身**：删除工作台直调 LLM（`compose.ts`）与旧 7 个 `ow_*` 两阶段工具；收敛为 3 个托管对象轻 RT 工具（`doc_create` / `doc_edit` / `doc_check`），不再由模型主导导出，知识库引用交回通用工具。
+- **正文内联预览卡片**：注册 `conversation.chat.markdown.fence` HOC 拦截 ```` ```doc-ref ````，就地替换为同源纸面预览卡片，由用户在卡片上决定预览、导出 `.docx` 或去工作台精修。
+- **轻量公文工作台**：聚焦已有公文对象管理、模板切换、人工直接编辑、一键检查、`.docx` 导入/导出，以及「在对话中继续修改」入口（`startConversation` 注入 `doc_id`）。
+- **代码形模板库与轻量同源渲染**：保留并精炼纯 `jszip` OOXML `.docx` 生成器与规则引擎，将 GB/T 9704 与用户提供的业务样文固化为代码形模板；前端 HTML + CSS 纸面预览与 `.docx` 导出共享同一套模板定义。
+
+验收：
+- `pnpm check`、`check:composition`、`check:desktop-dsh-alignment`、`check:web-dsh-alignment` 退出 0；全局公文工具仅 3 个、无双轨 LLM 代码残留。
+- **Web 端 Playwright + 真实模型实测**：普通对话起草公文走 `doc_create` + `doc_check` 并以 ```` ```doc-ref ```` 内联渲染预览卡片；多轮追问经 `doc_edit` 局部改段并刷新卡片；卡片导出 `.docx` 在 WPS / Office 打开版式正确；工作台人工编辑、切换模板、导入 `.docx` 及「在对话中继续修改」全部跑通。
+- **Desktop 端实机实测**：双壳表现一致。
+- 收口三件套：完善 `batch4/` ADR、更新 `docs/ARCHITECTURE.md`、本文标记 M4 完成。
+
+---
+
+## M5：侧栏入口收敛与 Mermaid 全量导出 DrawIO：已完成
+
+依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-010](../adr/batch1/B1-010：补丁只许两处外框，未知字节即失败.md) · [B3-001](../adr/batch3/B3-001：清出drawai，全量流程图走轻RT与markdown.fence内联.md)
+
+目标：清理侧边栏与会话顶栏的重复/散落入口，并修复 Mermaid 图表导出 DrawIO 按钮丢失与图表类型覆盖不全的问题，双壳同步生效。任务清单见 [m5.md](m5.md)。
+
+范围：
+- **去掉侧边栏重复 IM 入口**：移除 `@xmanrui/dsh-im` 的侧边栏 `sidebar.panellist` 注册、30 秒状态轮询及设置页「侧边栏入口」开关，统一只保留「设置 → IM机器人」。
+- **ComfyUI 迁入侧边栏「更多」**：移除每次会话顶栏的 `conversation.session.header.actions` 按钮，改为 `sidebar.panellist` + `main` 主面板（自适应全栏宽高与页内连接提示），并默认取消固定收进「更多」菜单。
+- **Mermaid 全图表类型原生导出 DrawIO**：修复 `:::className`、`direction`、`&` 并行连线与多形状在流程图解析器上的丢失，并以零新增依赖的方式直接消费 `beautiful-mermaid` 语义输出，支持流程图、状态图、时序图、类图、ER 图与统计图全量导出原生可编辑 `.drawio` XML。
+
+验收：
+- `pnpm check`（退出 0）、20 个 `scripts/praxis/patch-*.mjs --self-test`、`workdsh-bundle` 单测（19/19）及 `pnpm run runtime` 同步安装根全部通过。
+- **Web 端真实 Chromium 验收通过**：侧边栏无重复 IM、设置→IM机器人（含通用设置）可用且无「侧边栏入口」；会话顶部无 ComfyUI 按钮且侧栏「更多」可打开 ComfyUI 主面板；Mermaid 卡片（含 `diag_3a09c971bf` 复杂流程图与其余 5 类图表）均正常出图、常驻显示「导出DrawIO版图」并实际下载有效浅色底 `.drawio` 文件（零页面报错）。
+- **Desktop 端实机**：待人工手点桌面客户端最终确认（共用同一套安装根与补丁链）。
+
+---
+
+## M6：老版本 Web 数据迁移与海光 / openEuler 容器化部署：快完成
+
+依据：[B1-002](../adr/batch1/B1-002：隔离单位是进程与DSH_HOME而非principal.md) · [B1-005](../adr/batch1/B1-005：一份共享profile，每人一份门层.md) · [B1-006](../adr/batch1/B1-006：安装根优先解析，成员profile零依赖.md) · [B1-007](../adr/batch1/B1-007：组织模型只在admin，经门层投影.md) · [B1-008](../adr/batch1/B1-008：一次性口令加进程播种owner.md) · [B2-001](../adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md) · [B2-002](../adr/batch2/B2-002：知识库原件自持，脱离成员私有library.md) · [B4-001](../adr/batch4/B4-001：公文重写为轻RT对象与markdown.fence内联，去工作台双轨.md)
+
+目标：在不破坏主服务架构、不丢客户核心资产的前提下，完成从老版 `praxis_web`（DSH `0.1.7-alpha.1` 单进程单目录）到当前 `praxis-neo`（DSH `0.2.2-rc.5` 门层 + 每成员独立 Host）的可验证离线数据迁移，并以 Docker 容器化形态交付海光 x86_64 + openEuler 22.03 客户环境。任务清单与详细口径见 [m6.md](m6.md)。
+
+范围：
+- **前置兼容修复（基于 `10.10.1.61` 实机摸底）**：`apps/web/src/roster.mjs` 增加老版 UTF-8 hex 盐 `scrypt-N32768-r8-p1` 只读校验分支；修复 `door.patch.yml` 整块覆写导致 `workdsh-knowledge` Embedding 配置丢失的问题（改走 `WORKDSH_KNOWLEDGE_STORAGE_ROOT`）；`packages/instance/src/models.mjs` 与 `/admin` 保留本地 vLLM/Qwen 必需的 `compat` 等字段并允许空密钥；隔离每成员 `DSH_AGENTS_HOME`，增加可选 `--secure-cookie`。
+- **老根不动、交互式前置离线迁移与可复现执行**：老环境 `/home/kaiwu` 全目录原地只读保留、新版统一落独立目录（如 Docker 卷或 `/home/kaiwu-neo/`）；默认通过终端交互向导完成盘点、账号/孤儿/个人知识库逐库拍板与风险告知，确认后生成 `migration-plan.json` 供 `--plan --yes` 复现或续跑，同时保留 `--scan`（只读预检）与 `--yes`（CI/单测无头执行）。转换前冷备 `DSH_HOME` 与 `~/.agents`，随后生成全新 `<instance>` 并输出《迁移报告》。
+- **Docker 容器化打包与海光 / openEuler 离线交付**：提供精简多阶段 Web `Dockerfile`（Node `24.21.0` + linux-x64 `workdsh-runtime` + `Noto Sans CJK SC` + `tini` + 非 root 用户）、`compose.yml` 与 `nginx.conf.example`（沿用 Nginx 容器反代 `127.0.0.1:39077`，默认 `--network host` 直连本机 vLLM/Embedding，数据挂载自独立新目录 `/home/kaiwu-neo/instance`），输出 `docker save` 离线交付包与运维手册。
+
+验收：
+- `pnpm check` 退出 0；老密码兼容、防覆写、`compat` 保留、向导决策与 `--plan`/`--yes` 复现、多帧 `zstd` 迁移与各域转换测试全绿。
+- **真实副本迁移 + 海光实机容器调试验收**：在 `10.10.1.61`（隔离目录 `/home/kaiwu-neo` 或临时高端口目录，零影响 `80`/`8518` 与原 `/home/kaiwu`）用 `/home/kaiwu/dsh-home` 副本走通交互向导迁移 → `--plan --yes` 复跑 → 容器启服 → 接本机 Qwen vLLM（6069）与 Embedding（8082），真实浏览器验证登录、199 份历史会话、知识库检索下载、公文导出、资料库与容器重启回退全通。
+
+---
+
+## 后续方向（M7+，按需排期）
+
+M7 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不要直接进代码。
+
+候选方向，按依赖顺序：
+
+- **共享内容根 + 发布 API**：`<instance>/shared/` 以固定名字的普通工作区出现在每个成员侧栏，默认只读，`edit` / `manage` 通过「发布」动作（API + 审计）写入。依赖资源级 grant 模型。
+- **资源级 grant**：`read ⊂ edit ⊂ manage`，对象级授权，与角色正交。已拍板未实现，接口位在 `/admin/shared*`。
+- **技能面板**：`/admin/skills/*`，组织级技能启停与导入清单。
+- **插件审计**：当前只有「组合摘要变化时记 `plugins.changed`」的近似，安装发生在成员 Host 内，前台看不到调用。
+- **真隔离选项**：每成员一个 OS 账户或容器（见 [B1-002](../adr/batch1/B1-002：隔离单位是进程与DSH_HOME而非principal.md) 的代价）。
+
+---
+
+# 远期想法暂存中心（非正常里程碑内容，属于未来再说、仅供参考）
+
+## 企业身份进 Web：高优先级
+
+`workdsh-provider-identity-oidc` 与 `identity-enterprise` 已经存在，但前台只有本地身份、没有入口。要接需要先决定：企业登录失败时的降级路径、企业成员与名册成员的对应关系（自动建号还是手工绑定）。
+
+## 创建新会话草稿和带着用户上传的文件，以及走交互式Word2Internal公文（让模型转写，而不是机械转换）：看情况，如果目前的公文功能卖座，就如此；否则就算了
+
+## 自助改密与限流
+
+现在任何人不能对自己执行成员动作，所以改密只能由上级重签。自助改密需要「当前口令」验证；限流为零（79 bit 的一次性口令打不穿，但成员自设弱口令是真实风险），失败计数退避留作可选。
+
+## 成员磁盘配额
+
+成员能把任意大的文件传上服务器，目前没有配额。属运维缺口。
+
+## 后端转发替代凭据投影：低优先级
+
+现在组织凭据存储对每个成员 Host 可读：投影的是引用名不是值，但成员 Host 以自身权限打开的是同一份文件。更干净的做法是「后端使用单成员令牌转发模型请求」，让成员 home 里既不出现密钥也不出现可读的凭据存储。前置条件是后端侧要有 per-member token 与转发通道。
+
+## 服务器侧自动化语义：低优先级
+
+`computer-use` / `browser-use` / `playwright-mcp` 在 Web 上不是「还没打通」，而是**用途变了**：它们只能操作服务器桌面与服务器上的 headless 浏览器，与员工本机无关。要接就得先决定：服务器要不要常驻虚拟桌面 / headless 浏览器池、资源怎么算、并发怎么限。不接也完全合理。
+
+## `workspace-dependencies` / `skill-office` 的服务器运行时：低优先级
+
+官方这两行按 `profileContext.name === 'desktop'` 自门控，并把 `pythonEnvironment` 落到 `'user'`；Web 现在用的是服务器的系统 Python。要自带 payload 就得先有服务器平台的运行时（官方只发 mac/win 桌面归档，没有 Linux）。专项推迟。

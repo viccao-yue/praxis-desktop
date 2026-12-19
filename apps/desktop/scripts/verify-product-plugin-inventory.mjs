@@ -10,7 +10,10 @@ const source = join(runtime, 'profiles', 'kaiwu')
 const profile = resolve(process.argv[3] ?? source)
 const installedInProfile = profile === source
 const config = join(profile, '.workdsh-plugin-inventory-probe.yml')
-const expected = PRODUCT_PACKAGES
+// The plugin manager reports bundles in its own (alphabetical) load order, which is
+// not the reviewed inventory order. Compare as a set so adding a product whose name
+// sorts before an existing one does not look like a missing bundle.
+const expected = [...PRODUCT_PACKAGES].sort()
 const anchor = join(source, 'profile-installation.json')
 if (!existsSync(anchor)) throw new Error(`Missing bundled DSH installation: ${anchor}`)
 const installation = JSON.parse(readFileSync(anchor, 'utf8'))

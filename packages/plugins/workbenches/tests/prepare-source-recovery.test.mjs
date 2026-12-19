@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {createRequire} from 'node:module';import {fileURLToPath} from 'node:url';import {mkdtemp,mkdir,writeFile,readFile,readdir,realpath,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
-const require=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const require=createRequire(new URL('../../../../package.json',import.meta.url));
 async function load(file){const built=await require('esbuild').build({entryPoints:[fileURLToPath(new URL('../src/runtime/'+file,import.meta.url))],bundle:true,platform:'node',format:'esm',write:false});return import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);}
 const {checkpointWorkbenchSource:checkpoint}=await load('source-checkpoint.ts'),{prepareSourceRecovery:prepare}=await load('prepare-source-recovery.ts');
 const {inspectSourceRecovery:inspect}=await load('inspect-source-recovery.ts');

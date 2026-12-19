@@ -10,7 +10,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-const require = createRequire(new URL('../../../../apps/web/package.json', import.meta.url));
+const require = createRequire(new URL('../../../../package.json', import.meta.url));
 const {build:esbuildBuild} = require('esbuild');
 const build=options=>esbuildBuild({...options,plugins:[preflightExternals,...(options.plugins??[])]});
 const built = await build({ entryPoints: [fileURLToPath(new URL('../src/runtime/package-artifact.ts', import.meta.url))], bundle: true, platform: 'node', format: 'esm', write: false, alias: { 'workdsh-contracts': fileURLToPath(new URL('../../../contracts/src/index.ts', import.meta.url)) } });
@@ -58,7 +58,7 @@ test('inspect actual pnpm archive derives receipt hash and identity without exec
     await writeFile(join(source, 'package.json'), JSON.stringify(manifest));
     await writeFile(join(source, 'index.js'), 'throw new Error("must never execute archive code");');
     for (const name of ['index.d.ts', 'client.js', 'client.d.ts', 'cordis.patch.yml']) await writeFile(join(source, name), 'layout fixture only');
-    const pnpm = fileURLToPath(new URL('../../../../apps/web/node_modules/pnpm/bin/pnpm.cjs', import.meta.url));
+    const pnpm = fileURLToPath(new URL('../../../../node_modules/pnpm/bin/pnpm.cjs', import.meta.url));
     await promisify(execFile)(process.execPath, [pnpm, '--dir', source, 'pack', '--pack-destination', output], { cwd: source });
     const path = join(output, 'quality-fixture-0.1.0.tgz');
     const bytes = await readFile(path), hash = createHash('sha256').update(bytes).digest('hex');

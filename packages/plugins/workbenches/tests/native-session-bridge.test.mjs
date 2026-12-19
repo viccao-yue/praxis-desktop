@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
-const require = createRequire(new URL('../../../../apps/web/package.json', import.meta.url));
+const require = createRequire(new URL('../../../../package.json', import.meta.url));
 // Execute the real bridge and Owner; only React scheduling and the public
 // Session lease/input ports are fixtures. This is not browser acceptance.
 const built = await require('esbuild').build({ entryPoints: [fileURLToPath(new URL('../src/client/native-session-bridge.tsx', import.meta.url))], bundle: true, platform: 'node', format: 'esm', write: false,

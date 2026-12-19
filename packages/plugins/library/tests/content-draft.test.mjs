@@ -7,7 +7,7 @@ import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
-const webRequire=createRequire(new URL('../../../../apps/web/package.json',import.meta.url));
+const webRequire=createRequire(new URL('../../../../package.json',import.meta.url));
 const libraryRequire=createRequire(new URL('../package.json',import.meta.url));
 const {build}=webRequire('esbuild');
 const built=await build({
