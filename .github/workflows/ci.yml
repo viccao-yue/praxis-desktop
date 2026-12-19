@@ -361,6 +361,10 @@ jobs:
             cp "$file" "release-assets/${artifact}--${name}"
           done < <(find staging -type f -print0)
           cp enterprise-assets/* release-assets/
+          # GitHub strips non-ASCII characters from asset names, which would desync SHA256SUMS.
+          if ls release-assets | LC_ALL=C grep '[^ -~]'; then
+            echo "::error::Release asset names must be ASCII"; exit 1
+          fi
           (cd release-assets && sha256sum -- * > SHA256SUMS)
       - name: Publish GitHub prerelease
         env:

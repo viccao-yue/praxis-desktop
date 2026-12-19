@@ -103,7 +103,7 @@
       "!node_modules/**"
     ],
     "mac": {
-      "artifactName": "开物Praxis-${version}-${arch}.${ext}",
+      "artifactName": "kaiwu-${version}-${arch}.${ext}",
       "asarUnpack": [
         "build/app-icon-mac.png",
         "build/tray-iconTemplate.png",
