@@ -1,6 +1,6 @@
 # 开物Praxis Desktop 3.6.0
 
-在 `3.5.6` 之后合入上游 `3.5.1`–`3.5.10` 的修复，同时把整个仓库收敛到**单一 pnpm 工作区**，并让两个壳共用一份组合来源。本轮只构建并验收 Windows；macOS 发布链路仍需迁移到 pnpm 并实机验证，另单处理。
+在 `3.5.6` 之后合入上游 `3.5.1`–`3.5.10` 的修复，同时把整个仓库收敛到**单一 pnpm 工作区**，并让两个壳共用一份组合来源。本轮 Windows x64 与 macOS（Apple 芯片 / Intel）安装包均由发行工作流构建；安装包的实机安装验证另行进行。
 
 ## 本包变更
 
@@ -12,19 +12,20 @@
 - **企业与专家**：企业连接安装环境清洗、EBUSY 容忍与失败日志落盘；安装包内企业连接 Settings Client 增加强校验；专家预设迁移掉官方已移除的 `list-agents` 行。
 - **企业插件与升级修复**：吸收上游 `3.5.7`–`3.5.10` 的修复：DSH/Profile 升级后清理并重组旧的企业插件归档、企业 compose 允许刷新 lockfile、Host 可解析的企业插件必须安装在 Profile 顶层、移除专家与技能包里的 KubeSphere 产品文案。
 - **Web 外壳重建**：前台进程（身份、授权、路由）+ 每位成员一个 Host 进程；共享 profile 只做协调、不重写；账户由控制台签发一次性口令，首次登录必须先设密码。
+- **Windows 打包修复**：切换到 pnpm 后，打包工具调用 NSIS 时对带空格的引号参数转义方式改变，导致安装包版权信息被截断、Windows 构建失败；现已锁定该转义行为，Windows 安装包恢复正常构建。
 - 版本号推进到 `3.6.0`。
 
 ## 验证
 
-- `pnpm install --frozen-lockfile`，`pnpm check`（含 `check:composition`、两个 DSH 对齐检查、`workdsh-instance` / `workdsh-web` 测试与桌面 `check`）。
-- 安装根重建后 `pnpm check` 的第 4 条断言核对「已建安装 ↔ 组合」：`pnpm run build:packages` → `node apps/desktop/scripts/pack-workdsh-profile.mjs packages` → `pnpm --filter dsh-plugin-desktop run prepare:workdsh-runtime`。
+- 持续集成通过：依赖安装、组合一致性检查、两个 DSH 版本对齐检查、Web 与 Desktop 测试，以及 Windows / macOS 两个平台的打包。
+- 安装根重建后核对「已构建安装 ↔ 组合」一致。
 - 新装或覆盖升级后，个人区与企业区侧栏底部应出现「会话回收站」；设置 → 记忆系统应为产品默认（分层策略 + 自动捕获 + 轻上下文），且成员修改后重启不回退。
 - 发行工作流仍会核对版本、来源提交、随包运行时、企业插件来源及附件 SHA-256。
 
 ## 下载与升级
 
-- Windows x64：`kaiwu-3.6.0-x64-Setup.exe`（本轮唯一构建并验收的平台）。
-- macOS：本轮不产出 macOS 产物。`package-mac.ts` / `release-mac.ts` 仍是 yarn 调用，需在迁移到 pnpm 并完成 mac 实机验收后另行发布。
+- Windows x64：`kaiwu-3.6.0-x64-Setup.exe`。
+- macOS：Apple 芯片下载 `arm64` 的 `.dmg`，Intel 机型下载 `x64` 的 `.dmg`。
 - 基础安装包已内置企业连接；Release 中的企业连接独立归档仅供应急补装或单独升级，不是常规交付步骤。
 - 附件名称带构建平台前缀；下载后可依据 `SHA256SUMS` 核对完整性。
 - 首次构建安装根需要 `git` 与 GitHub 访问：社区目录中的 `dsh-session-cleaner` 只从 GitHub 安装，离线环境无法首次准备运行时。
