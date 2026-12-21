@@ -7,14 +7,13 @@ import { DEFAULT_SCHEMA, Type, load, dump } from 'js-yaml'
 import { syncBundledCompatibility } from './runtime-compatibility.ts'
 import { cachedPackageManager } from './plugin-archive-cache.ts'
 import { enterpriseNamespace } from './connection-mode.ts'
+import { enterpriseArchivePrefix, enterprisePluginNames } from './enterprise-plugins.ts'
 import type { EnterpriseMember, Authority } from './enterprise-auth.ts'
 
 type ProfilePackage = { dependencies?: Record<string, string>, optionalDependencies?: Record<string, string>, dsh?: { profile?: { bundles?: string[] } }, [key: string]: unknown }
 const BASE_STATE = '.workdsh-desktop-base.json'
-const ENTERPRISE_PLUGIN_NAMES = ['workdsh-provider-identity-enterprise', 'workdsh-plugin-enterprise-collaboration'] as const
-const ENTERPRISE_ARCHIVE_PREFIX = 'file:./enterprise-plugin-archives/'
 const isEnterpriseArchivePin = (value: unknown): value is string =>
-  typeof value === 'string' && value.startsWith(ENTERPRISE_ARCHIVE_PREFIX)
+  typeof value === 'string' && value.startsWith(enterpriseArchivePrefix)
 const json = (file: string): ProfilePackage => JSON.parse(readFileSync(file, 'utf8')) as ProfilePackage
 const writeIfChanged = (file: string, content: string): void => {
   if (existsSync(file) && readFileSync(file, 'utf8') === content) return
@@ -356,13 +355,13 @@ function clearEnterpriseArchiveState(target: string): boolean {
       const table = current[section]
       if (!table) continue
       for (const [name, spec] of Object.entries(table)) {
-        if ((ENTERPRISE_PLUGIN_NAMES as readonly string[]).includes(name) || isEnterpriseArchivePin(spec)) {
+        if ((enterprisePluginNames as readonly string[]).includes(name) || isEnterpriseArchivePin(spec)) {
           delete table[name]
           stripped = true
         }
       }
     }
-    for (const name of ENTERPRISE_PLUGIN_NAMES) {
+    for (const name of enterprisePluginNames) {
       if (current.dsh?.profile?.bundles?.includes(name)) {
         current.dsh.profile.bundles = current.dsh.profile.bundles.filter(item => item !== name)
         stripped = true

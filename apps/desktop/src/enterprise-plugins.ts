@@ -7,6 +7,7 @@ import {promisify} from 'node:util';
 import {dump,load} from 'js-yaml';
 const execute=promisify(execFile);
 export const enterprisePluginNames=['workdsh-provider-identity-enterprise','workdsh-plugin-enterprise-collaboration'] as const;
+export const enterpriseArchivePrefix='file:./enterprise-plugin-archives/';
 type ProfileManifest={dependencies?:Record<string,string>,optionalDependencies?:Record<string,string>};
 type PackageManifest={name?:string,version?:string,dependencies?:Record<string,string>,exports?:Record<string,unknown>,peerDependencies?:Record<string,string>};
 function connectionSpec(manifest:ProfileManifest):string|undefined{
@@ -192,14 +193,14 @@ export async function composeInstalledEnterprisePlugins(
   toPack.set(name,directory);
   // Offline customer networks cannot fetch production deps such as schemastery.
   for(const [depName] of Object.entries(pkg.dependencies??{})){
-   if(toPack.has(depName)||manifest.dependencies[depName]?.startsWith('file:./enterprise-plugin-archives/'))continue;
+   if(toPack.has(depName)||manifest.dependencies[depName]?.startsWith(enterpriseArchivePrefix))continue;
    const depDirectory=resolveInstalledPackage(directory,depName);
    if(!depDirectory)throw Error(`企业插件缺少运行依赖：${depName}（${name}）`);
    toPack.set(depName,depDirectory);
   }
  }
  const packed=await Promise.all([...toPack.entries()].map(async([pkgName,directory])=>[pkgName,await packIntoArchives(node,pnpm,directory,archives,run)] as const));
- for(const [pkgName,filename] of packed)manifest.dependencies[pkgName]='file:./enterprise-plugin-archives/'+filename;
+ for(const [pkgName,filename] of packed)manifest.dependencies[pkgName]=enterpriseArchivePrefix+filename;
  for(const name of enterprisePluginNames)if(!names.includes(name)){delete manifest.dependencies[name];delete manifest.optionalDependencies?.[name];}
  writeFileSync(manifestFile,JSON.stringify(manifest,null,2)+'\n',{mode:0o600});
  // Profile pnpm-workspace overrides pin registry versions (e.g. schemastery@3.18.5).
@@ -218,7 +219,7 @@ export async function composeInstalledEnterprisePlugins(
 export function pinEnterpriseArchiveOverrides(profile:string,dependencies:Record<string,string>):boolean{
  const workspaceFile=join(profile,'pnpm-workspace.yaml');
  if(!existsSync(workspaceFile))return false;
- const archivePins=Object.fromEntries(Object.entries(dependencies).filter(([,spec])=>spec.startsWith('file:./enterprise-plugin-archives/')));
+ const archivePins=Object.fromEntries(Object.entries(dependencies).filter(([,spec])=>spec.startsWith(enterpriseArchivePrefix)));
  if(!Object.keys(archivePins).length)return false;
  const parsed=load(readFileSync(workspaceFile,'utf8'));
  if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('Profile 包管理配置必须是 YAML 对象');

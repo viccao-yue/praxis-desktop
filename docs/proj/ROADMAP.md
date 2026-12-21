@@ -193,3 +193,11 @@ M7 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不�
 ## `workspace-dependencies` / `skill-office` 的服务器运行时：低优先级
 
 官方这两行按 `profileContext.name === 'desktop'` 自门控，并把 `pythonEnvironment` 落到 `'user'`；Web 现在用的是服务器的系统 Python。要自带 payload 就得先有服务器平台的运行时（官方只发 mac/win 桌面归档，没有 Linux）。专项推迟。
+
+## 自组装桌面 `primary-runtime`（摆脱上游 `dsh-desk/bin/` 归档依赖）
+
+`2026-12-21` 实测发现：上游 `dsh-desk/bin/mac-x64/` 自 `0.2.1-rc.1`（`2026-10-17`）后停发 Intel Mac 归档（官网 `desktop/dsh-latest-macos-x64.dmg` 字节数与 `0.2.1-rc.1` 完全一致，主页也已撤下入口）；同时 `dsh-desk/bin/mac-arm64/` 下 `0.2.3-alpha.4`、`0.3.0-rc.4` 也返回 404，官网仅保留无版本号、原地覆盖的 `desktop/dsh-latest-macos-arm64.dmg` 与 `desktop/dsh-latest-windows-x64.exe`，与当前 `upstream.json` 的精确 URL + size + SHA-512 锁源模型存在长期冲突。
+
+目前桌面端从官方归档实际只取 `runtime/primary-runtime/`（独立的 Node / pnpm / Python 二进制）与 `runtime/cli/`（强校验 `command-manager.js`）；`office-skills` 在 `0.2.2+` 已迁入 `@deepseek-ai/dsh-skill-office`。因此未来可不克隆/编译官方源码，改为从公开官方发行源按目标平台（`win-x64`、`mac-arm64`、`mac-x64`）自行组装并按校验和锁定 `primary-runtime`（动手前先核查 `runtime/cli/command-manager.js` 是否含原生依赖或版本强耦合）。
+
+触发时机：停在 `0.2.2-rc.5` 时不动；准备升级 DSH 至 `0.3.x` 或更新 `primaryRuntime.pnpm` / Node 版本时再评估，届时一并拍板是否继续支持 Intel Mac 桌面包，并同步调整 `official-runtime-provenance.mjs`、`official-desktop-release.mjs`、对应测试与 `AGENTS.md` 红线 1。

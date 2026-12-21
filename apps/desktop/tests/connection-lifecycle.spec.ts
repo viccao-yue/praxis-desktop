@@ -12,6 +12,8 @@ vi.mock('../src/enterprise-auth.ts', () => ({
   startEnterpriseAuthority: async () => ({ url: 'http://127.0.0.1:19898', key: 'a'.repeat(64), close: state.closed }),
 }))
 vi.mock('../src/enterprise-plugins.ts',()=>({
+  enterprisePluginNames:['workdsh-provider-identity-enterprise','workdsh-plugin-enterprise-collaboration'],
+  enterpriseArchivePrefix:'file:./enterprise-plugin-archives/',
   installedEnterprisePlugins:vi.fn(()=>['workdsh-provider-identity-enterprise','workdsh-plugin-enterprise-collaboration']),
   enterprisePluginsHostReady:vi.fn(()=>true),
   composeInstalledEnterprisePlugins:vi.fn(async()=>['workdsh-provider-identity-enterprise','workdsh-plugin-enterprise-collaboration']),
