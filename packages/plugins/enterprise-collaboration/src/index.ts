@@ -27,11 +27,19 @@ export interface MessageEntry {
 
 export interface CollaborationNotification { id: string; handoffId: string; authorName: string; kind: string; preview: string; createdAt: string }
 
+export class CollaborationError extends Error {
+  constructor(message: string, readonly status?: number) { super(message); }
+}
+
+const CONTRACT_CACHE_TTL_MS = 5 * 60 * 1000;
+
 export class CollaborationClient {
   private readonly origin: URL;
   private readonly memberAuthorization: () => Promise<string>;
   private readonly memberOrigin?:string;
   private readonly memberCookie?:()=>Promise<string>;
+  private contractVerifiedAt = 0;
+  private contractInFlight?: Promise<void>;
 
   constructor(config: Config) {
     const url = new URL(config.adminUrl);
@@ -70,19 +78,46 @@ export class CollaborationClient {
     } catch {
       throw new Error('Enterprise collaboration service is unavailable; check inbox/sent before retrying a write');
     }
-    if (!response.ok) throw new Error(`Enterprise collaboration request denied (${response.status})`);
+    if (!response.ok) {
+      let detail = '';
+      try {
+        const body = await response.json() as { detail?: unknown; error?: unknown };
+        const candidate = body?.detail ?? body?.error;
+        if (typeof candidate === 'string') detail = candidate.trim().slice(0, 200);
+      } catch { /* fallback message remains */ }
+      if (response.status === 401 || response.status === 403) this.contractVerifiedAt = 0;
+      throw new CollaborationError(
+        detail ? `${detail} (${response.status})` : `Enterprise collaboration request denied (${response.status})`,
+        response.status,
+      );
+    }
     try { return await response.json() as T; }
     catch { throw new Error('Enterprise collaboration response is invalid'); }
+  }
+
+  private async ensureContract(signal?: AbortSignal): Promise<void> {
+    if (this.contractVerifiedAt > 0 && Date.now() - this.contractVerifiedAt < CONTRACT_CACHE_TTL_MS) return;
+    if (this.contractInFlight) return this.contractInFlight;
+    const task = (async () => {
+      const contract = await this.request<CollaborationContract>('/api/collaboration/contract', 'GET', undefined, signal);
+      if (contract?.contractVersion !== 1) {
+        this.contractVerifiedAt = 0;
+        throw new Error('Enterprise collaboration service contract is incompatible (expected v1)');
+      }
+      this.contractVerifiedAt = Date.now();
+    })();
+    this.contractInFlight = task;
+    try { await task; } finally { this.contractInFlight = undefined; }
   }
 
   async verify(identity: IdentityService, sessionId?: string, signal?: AbortSignal): Promise<void> {
     const actor = await identity.resolve(sessionId ? { sessionId } : undefined, signal);
     const bound = await this.request<{id:string;organizationId:string}>('/api/auth/me', 'GET', undefined, signal);
-    if (!bound || bound.id !== actor.principalId || bound.organizationId !== actor.organizationId)
+    if (!bound || bound.id !== actor.principalId || bound.organizationId !== actor.organizationId) {
+      this.contractVerifiedAt = 0;
       throw new Error('Enterprise collaboration member identity does not match this DSH instance');
-    const contract = await this.request<CollaborationContract>('/api/collaboration/contract', 'GET', undefined, signal);
-    if (contract?.contractVersion !== 1)
-      throw new Error('Enterprise collaboration service contract is incompatible (expected v1)');
+    }
+    await this.ensureContract(signal);
   }
 
   async sendMaterials(identity:IdentityService,bundle:object,sessionId:string,signal?:AbortSignal):Promise<Handoff> {
@@ -251,8 +286,9 @@ export function installEnterpriseCollaboration(ctx: Context, client: Collaborati
         else return Response.json({ ok: false, error: '请求无效' }, { status: 400 });
         return Response.json({ ok: true, value }, { headers: { 'cache-control': 'no-store' } });
       } catch (cause) {
+        const status = cause instanceof CollaborationError && cause.status ? cause.status : 502;
         return Response.json({ ok: false, error: cause instanceof Error ? cause.message : '协作服务暂不可用' },
-          { status: 502, headers: { 'cache-control': 'no-store' } });
+          { status, headers: { 'cache-control': 'no-store' } });
       }
     },
   });

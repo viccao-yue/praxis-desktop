@@ -14,28 +14,47 @@ export interface EnterpriseMember {
   mustChangePassword: boolean
 }
 
+const RENEW_WINDOW_MS = 4 * 60 * 60 * 1000
+
+/** Distinguishes authoritative revocation (401/403/ownership change) from transient blips. */
+export class EnterpriseAuthError extends Error {
+  constructor(message: string, readonly status?: number, readonly authoritative = false) {
+    super(message)
+  }
+}
+
+async function readProblemDetail(response: Response): Promise<string> {
+  try {
+    const body: unknown = await response.json()
+    if (body && typeof body === 'object') {
+      const candidate = (body as { detail?: unknown, error?: unknown }).detail ?? (body as { error?: unknown }).error
+      if (typeof candidate === 'string') return candidate.trim().slice(0, 200)
+    }
+  } catch { /* fallback message remains */ }
+  return ''
+}
+
 async function loginFailure(response: Response): Promise<Error> {
   if (response.status === 401) return new Error('账号或密码不正确')
   // kaiwu login stays on this HTTP contract. Admin problem details use `detail`.
-  let detail = ''
-  try {
-    const body: unknown = await response.json()
-    if (body && typeof body === 'object' && typeof (body as { detail?: unknown }).detail === 'string') {
-      detail = (body as { detail: string }).detail.trim().slice(0, 200)
-    }
-  } catch { /* status text remains the fallback */ }
+  const detail = await readProblemDetail(response)
   return new Error(detail || `企业登录失败 (${response.status})`)
 }
 
 function member(value: unknown): EnterpriseMember {
-  if (!value || typeof value !== 'object') throw new Error('企业后台返回了无效的成员信息')
+  if (!value || typeof value !== 'object') throw new EnterpriseAuthError('企业后台返回了无效的成员信息', undefined, false)
   const m = value as Record<string, unknown>
   if (['id', 'organizationId', 'organizationName', 'displayName', 'email', 'role'].some(k => typeof m[k] !== 'string' || !(m[k] as string).length)
-    || typeof m.mustChangePassword !== 'boolean' || !['OWNER', 'ADMIN', 'MEMBER'].includes(String(m.role))) throw new Error('企业后台返回了无效的成员信息')
-  if (m.mustChangePassword) throw new Error('请先在企业后台修改初始密码，再登录 Desktop')
+    || typeof m.mustChangePassword !== 'boolean' || !['OWNER', 'ADMIN', 'MEMBER'].includes(String(m.role))) {
+    throw new EnterpriseAuthError('企业后台返回了无效的成员信息', undefined, false)
+  }
+  if (m.mustChangePassword) throw new EnterpriseAuthError('请先在企业后台修改初始密码，再登录 Desktop', 403, true)
   return { id: m.id as string, organizationId: m.organizationId as string, organizationName: m.organizationName as string,
     displayName: m.displayName as string, email: m.email as string, role: m.role as EnterpriseMember['role'], mustChangePassword: m.mustChangePassword }
 }
+
+const finiteTimestamp = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
 
 export class EnterpriseLogin {
   readonly backendUrl: string
@@ -43,8 +62,14 @@ export class EnterpriseLogin {
   #token: string
   #fetch: typeof fetch
   #lifetime = new AbortController()
-  private constructor(origin: string, token: string, actor: EnterpriseMember, request: typeof fetch) {
+  #expiresAt: number | undefined
+  #renewalLimit: number | undefined
+  #renewable = true
+  #verifyInFlight: Promise<EnterpriseMember> | undefined
+  #renewInFlight: Promise<boolean> | undefined
+  private constructor(origin: string, token: string, actor: EnterpriseMember, request: typeof fetch, expiresAt?: number, renewalLimit?: number) {
     this.backendUrl = origin; this.#token = token; this.actor = Object.freeze(actor); this.#fetch = request
+    this.#expiresAt = expiresAt; this.#renewalLimit = renewalLimit
   }
   static async login(origin: string, account: string, password: string, request: typeof fetch = fetch): Promise<EnterpriseLogin> {
     const backend = enterpriseConnection(origin).portalOrigin
@@ -58,7 +83,7 @@ export class EnterpriseLogin {
     })
     if (!response.ok) throw await loginFailure(response)
     const result: unknown = await response.json()
-    const data = result as { token?: unknown, member?: unknown }
+    const data = result as { token?: unknown, member?: unknown, expiresAt?: unknown, renewalLimit?: unknown }
     if (!data || typeof data.token !== 'string' || !/^[A-Za-z0-9_-]{32,256}$/u.test(data.token)) throw new Error('企业登录响应无效')
     try {
       const verified = await request(`${backend}/api/auth/me`, { headers: { Authorization: `Bearer ${data.token}` }, redirect: 'error', signal: AbortSignal.timeout(10_000) })
@@ -70,7 +95,7 @@ export class EnterpriseLogin {
       const actor = member(await verified.json())
       const admitted = data.member as { id?: unknown, organizationId?: unknown }
       if (!admitted || admitted.id !== actor.id || admitted.organizationId !== actor.organizationId) throw new Error('企业账号归属不一致')
-      return new EnterpriseLogin(backend, data.token, actor, request)
+      return new EnterpriseLogin(backend, data.token, actor, request, finiteTimestamp(data.expiresAt), finiteTimestamp(data.renewalLimit))
     } catch (error) {
       // Login already created a backend session, even though local admission has not succeeded.
       let revoked = false
@@ -83,7 +108,7 @@ export class EnterpriseLogin {
     }
   }
   async request(path: string, method = 'GET', body?: string): Promise<Response> {
-    if (!this.#token) throw new Error('企业登录已退出')
+    if (!this.#token) throw new EnterpriseAuthError('企业登录已退出', 401, true)
     this.#lifetime.signal.throwIfAborted()
     return this.#fetch(`${this.backendUrl}${path}`, {
       method, headers: { Authorization: `Bearer ${this.#token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
@@ -91,12 +116,58 @@ export class EnterpriseLogin {
     })
   }
   cancelRequests(): void { this.#lifetime.abort() }
+  /** Extend the current desktop session within the backend's 4h renewal window (up to 72h). */
+  async renewIfDue(): Promise<boolean> {
+    if (!this.#token || !this.#renewable || this.#expiresAt === undefined || this.#renewalLimit === undefined) return false
+    if (this.#expiresAt >= this.#renewalLimit || this.#expiresAt - Date.now() > RENEW_WINDOW_MS) return false
+    if (this.#renewInFlight) return this.#renewInFlight
+    const task = (async () => {
+      try {
+        const response = await this.request('/api/auth/desktop/renew', 'POST')
+        if (response.status === 404 || response.status === 405) { this.#renewable = false; return false }
+        if (!response.ok) return false
+        const body = await response.json() as { expiresAt?: unknown }
+        const next = finiteTimestamp(body?.expiresAt)
+        if (next === undefined) return false
+        this.#expiresAt = Math.max(this.#expiresAt ?? 0, next)
+        return true
+      } catch {
+        return false
+      } finally {
+        this.#renewInFlight = undefined
+      }
+    })()
+    this.#renewInFlight = task
+    return task
+  }
+  /** Coalesce concurrent /api/auth/me checks without serving stale memberships across revocations. */
   async verify(): Promise<EnterpriseMember> {
-    const response = await this.request('/api/auth/me')
-    if (!response.ok) throw new Error(`企业认证无效 (${response.status})`)
-    const current = member(await response.json())
-    if (current.id !== this.actor.id || current.organizationId !== this.actor.organizationId) throw new Error('企业账号归属已改变，请重新登录')
-    return current
+    if (!this.#token) throw new EnterpriseAuthError('企业登录已退出', 401, true)
+    if (this.#verifyInFlight) return this.#verifyInFlight
+    const task = (async () => {
+      try {
+        let response: Response
+        try { response = await this.request('/api/auth/me') }
+        catch (error) {
+          if (error instanceof EnterpriseAuthError) throw error
+          throw new EnterpriseAuthError('企业后台暂时不可达', 503, false)
+        }
+        if (!response.ok) {
+          const authoritative = response.status === 401 || response.status === 403
+          const detail = await readProblemDetail(response)
+          throw new EnterpriseAuthError(detail || `企业认证无效 (${response.status})`, response.status, authoritative)
+        }
+        const current = member(await response.json())
+        if (current.id !== this.actor.id || current.organizationId !== this.actor.organizationId) {
+          throw new EnterpriseAuthError('企业账号归属已改变，请重新登录', 401, true)
+        }
+        return current
+      } finally {
+        this.#verifyInFlight = undefined
+      }
+    })()
+    this.#verifyInFlight = task
+    return task
   }
   async logout(): Promise<boolean> {
     const token = this.#token
@@ -117,7 +188,7 @@ export interface Authority {
 }
 
 /** A capability-protected loopback bridge with a closed set of member-authorized operations. */
-export async function startEnterpriseAuthority(login: EnterpriseLogin, deviceId: string, onLogout: () => void, onInvalid: () => void): Promise<Authority> {
+export async function startEnterpriseAuthority(login: EnterpriseLogin, deviceId: string, onLogout: () => void, onInvalid: (reason?: string) => void): Promise<Authority> {
   const key = randomBytes(32).toString('hex')
   const expected = Buffer.from(`Bearer ${key}`)
   let closing = false
@@ -140,9 +211,17 @@ export async function startEnterpriseAuthority(login: EnterpriseLogin, deviceId:
     const extension = !url.search && ['GET', 'POST'].includes(req.method ?? '') && /^\/api\/extensions\/[a-z][a-z0-9-]{0,63}\/[a-z][a-z0-9-]{0,63}$/.test(url.pathname)
     if (!auth && !ingest && !collaboration && !extension) { reject(404, 'Unknown Desktop operation'); return }
     let current: EnterpriseMember
-    try { current = await login.verify() } catch {
-      reject(401, 'Enterprise authorization unavailable')
-      if (!closing) { closing = true; login.cancelRequests(); setImmediate(onInvalid) }
+    try { current = await login.verify() } catch (error) {
+      if (closing) { reject(401, 'Desktop is signing out'); return }
+      const authError = error instanceof EnterpriseAuthError ? error : undefined
+      // Only authoritative rejections terminate the workspace; transient 5xx/network blips fail this call.
+      if (authError && !authError.authoritative) {
+        reject(authError.status && authError.status >= 500 ? authError.status : 503, authError.message || 'Enterprise backend temporarily unavailable')
+        return
+      }
+      const message = authError?.message || 'Enterprise authorization unavailable'
+      reject(authError?.status === 403 ? 403 : 401, message)
+      closing = true; login.cancelRequests(); setImmediate(() => onInvalid(message))
       return
     }
     if (closing) { reject(401, 'Desktop is signing out'); return }
@@ -160,7 +239,11 @@ export async function startEnterpriseAuthority(login: EnterpriseLogin, deviceId:
         }
         const response=await login.request(url.pathname,req.method,body);
         if(closing)return;
-        if(!response.ok){reject(response.status, extension ? 'Enterprise extension rejected' : 'Enterprise collaboration rejected');return}
+        if(!response.ok){
+          const detail=await readProblemDetail(response);
+          reject(response.status, detail || (extension ? 'Enterprise extension rejected' : 'Enterprise collaboration rejected'));
+          return;
+        }
         res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(await response.json()));
       } catch {reject(502, extension ? 'Enterprise extension unavailable' : 'Enterprise collaboration unavailable')}
       return;
@@ -188,7 +271,11 @@ export async function startEnterpriseAuthority(login: EnterpriseLogin, deviceId:
       const response = await login.request(target, req.method, body)
       if (closing) return
       // Never relay arbitrary upstream headers, cookies, secrets or diagnostics.
-      if (!response.ok) { reject(response.status, 'Enterprise body synchronization rejected'); return }
+      if (!response.ok) {
+        const detail = await readProblemDetail(response)
+        reject(response.status, detail || 'Enterprise body synchronization rejected')
+        return
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(await response.json()))
     } catch { reject(502, 'Enterprise body synchronization unavailable') }
   })

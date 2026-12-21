@@ -87,8 +87,11 @@ test('Desktop identity installs a verified fixed member and rejects expiry, role
 test('authority requires a protected non-symlink file, literal loopback and immutable backend/member/device binding', async () => {
   const f = await fixture();
   try {
-    await f.authority.verify(); await chmod(f.config.authFile, 0o644); await assert.rejects(f.authority.verify(), /Protected/);
-    await chmod(f.config.authFile, 0o600);
+    await f.authority.verify();
+    if (process.platform !== 'win32') {
+      await chmod(f.config.authFile, 0o644); await assert.rejects(f.authority.verify(), /Protected/);
+      await chmod(f.config.authFile, 0o600);
+    }
     await writeFile(f.config.authFile, JSON.stringify({ ...f.file, authorityKey: randomBytes(32).toString('hex') }));
     await assert.rejects(f.authority.verify(), /changed/);
     await writeFile(f.config.authFile, JSON.stringify({ ...f.file, authorityUrl: 'http://localhost:12345' }));
@@ -97,6 +100,9 @@ test('authority requires a protected non-symlink file, literal loopback and immu
     await assert.rejects(new DesktopAuthority({ ...f.config, authFile: link }).verify());
     await writeFile(f.config.authFile, JSON.stringify(f.file));
     await assert.rejects(f.authority.body('POST', 'session-a', { deviceId: 'other', sessionId: 'session-a' }), /binding/);
+    const sync = await DesktopBodySync.create(f.authority, async () => ({ events: [human(0, 'x')] }));
+    await assert.rejects(sync.capture('s'.repeat(129)), /Invalid Desktop Session identity/);
+    sync.close();
     assert.equal(f.state.posts.length, 0);
   } finally { f.authority.close(); await f.close(); }
 });
@@ -114,6 +120,10 @@ test('visible projection excludes synthetic/system/reasoning/tools/attachments a
   assert.deepEqual(visibleEntries(events, 'fixed-owner', 'session-a'), entries);
   assert.notEqual(visibleEntries(events, 'other-owner', 'session-a')[0].recordId, entries[0].recordId);
   assert.equal(JSON.stringify(entries).includes(secret), false);
+  for (const prefix of ['ghp_', 'gho_', 'ghu_', 'ghs_', 'ghr_']) {
+    const token = prefix + 'B'.repeat(24);
+    assert.equal(visibleEntries([human(0, `tok=${token}`)], 'fixed-owner', 'session-a')[0].text, 'tok=[credential redacted]');
+  }
 });
 
 test('durable outbox retains an ambiguous request and retries exactly once across restart, then appends next revision', async () => {
@@ -123,7 +133,7 @@ test('durable outbox retains an ambiguous request and retries exactly once acros
     await sync.capture('session-a');
     const before = JSON.parse(await readFile(sync.file, 'utf8')); const pending = before.sessions['session-a'].pending;
     assert.ok(pending); assert.equal(JSON.stringify(before).includes(f.file.authorityKey), false); assert.equal((await sync.status()).sessions[0].acknowledged, 0);
-    assert.equal((await stat(sync.file)).mode & 0o077, 0);
+    if (process.platform !== 'win32') assert.equal((await stat(sync.file)).mode & 0o077, 0);
     sync.close(); sync = await DesktopBodySync.create(f.authority, async () => ({ events }));
     await sync.retry();
     assert.deepEqual(f.state.posts[1], pending); assert.equal(f.state.stored.get('session-a').entries.length, 1);

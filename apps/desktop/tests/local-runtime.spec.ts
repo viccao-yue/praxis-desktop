@@ -299,6 +299,7 @@ it('isolates account/backend directories, device records and credential/skill en
   expect(env.DSH_AGENTS_HOME).toBe(join(a.root, 'agents')); expect(env.HOME).toBe(join(a.root, 'home'))
   const bridge = desktopEnterprisePatch(a.home, { url: 'http://127.0.0.1:12345', key: 'capability', close: async () => {} }, actor, 'https://company.test', a.deviceId)
   expect(readFileSync(bridge.patch, 'utf8')).toContain('workdsh-provider-identity-enterprise/desktop')
+  expect(readFileSync(bridge.patch, 'utf8')).not.toContain('workdsh-enterprise-account-client')
   expect(readFileSync(bridge.patch, 'utf8')).not.toContain('id: workdsh-identity-enterprise\n  disabled: true')
   expect(readFileSync(bridge.patch, 'utf8')).not.toContain('capability')
   expect(JSON.parse(readFileSync(bridge.authFile, 'utf8')).principalId).toBe('A')

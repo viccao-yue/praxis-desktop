@@ -241,3 +241,25 @@ test('Web Cookie writes carry configured public Origin without Bearer credential
     await client.send({resolve:async()=>({principalId:a,organizationId:'org'})},b,'test',randomUUID());assert.equal(posted,true);
   }finally{await new Promise(resolve=>backend.close(resolve));}
 });
+
+test('caches verified contract version across calls and preserves upstream detail and status', async () => {
+  let contractHits = 0;
+  let deny = false;
+  const backend = createServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/api/auth/me') { res.end(JSON.stringify({ id: a, organizationId: 'org' })); return; }
+    if (req.url === '/api/collaboration/contract') { contractHits++; res.end('{"contractVersion":1}'); return; }
+    if (deny) { res.writeHead(403).end(JSON.stringify({ detail: '企业已关闭新的协作分享' })); return; }
+    res.end('[]');
+  });
+  await new Promise(resolve => backend.listen(0, '127.0.0.1', resolve));
+  try {
+    const client = new Plugin.CollaborationClient({ adminUrl: `http://127.0.0.1:${backend.address().port}`, memberAuthorization: async () => `Bearer ${[...tokens.keys()][0]}` });
+    const identity = { resolve: async () => ({ principalId: a, organizationId: 'org' }) };
+    await client.list(identity, 'inbox');
+    await client.list(identity, 'sent');
+    assert.equal(contractHits, 1, 'contract check should be cached after initial verification');
+    deny = true;
+    await assert.rejects(() => client.list(identity, 'inbox'), error => error.status === 403 && /企业已关闭新的协作分享 \(403\)/.test(error.message));
+  } finally { await new Promise(resolve => backend.close(resolve)); }
+});

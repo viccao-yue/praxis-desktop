@@ -18,7 +18,7 @@ import { connectionPartition, enterpriseConnection, isReturnToEntryUrl, type Des
 import { readBackendPreference, readEnterpriseConnectionFile, shouldRememberManualBackend, writeBackendPreference, type BackendPreference } from './enterprise-connection-file.ts'
 import { createPinnedEnterpriseRequest, probeEnterpriseConnection } from './enterprise-transport.ts'
 import { parseDeploymentConfig } from './deployment-config.ts'
-import { EnterpriseLogin, startEnterpriseAuthority, type Authority } from './enterprise-auth.ts'
+import { EnterpriseAuthError, EnterpriseLogin, startEnterpriseAuthority, type Authority } from './enterprise-auth.ts'
 import { desktopEnterprisePatch, enterpriseEnvironment, enterpriseSpace, fixMineruDropSession, hideEmailWorkbench, materializeRuntimeProfile, markProfileUpdated, officialLauncher, officialHostLauncher } from './local-runtime.ts'
 import { manageCommand } from './command-management.ts'
 import { createRuntimeOutputRedactor, redactRuntimeOutput, runtimeFailureDetail, runtimeFailureLog } from './runtime-diagnostics.ts'
@@ -327,7 +327,7 @@ async function startRuntime(home: string, connection: DesktopConnection, patches
       dialog.showErrorBox('本机运行失败，进程清理未确认', failureDetail(code, true))
     })
   })
-  const readyTimeout = setTimeout(() => { if (!ready && runtime === child) { dialog.showErrorBox('启动超时', '官方 DSH 尚未就绪，已停止本机进程'); void returnToEntry() } }, 90_000)
+  const readyTimeout = setTimeout(() => { if (!ready && runtime === child) { dialog.showErrorBox('启动超时', `官方 DSH 尚未就绪，已停止本机进程\n\n${failureDetail(null)}`); void returnToEntry() } }, 90_000)
   child.once('exit', () => clearTimeout(readyTimeout))
 }
 
@@ -498,13 +498,22 @@ async function activateEnterprise(existingHome: boolean): Promise<void> {
   const selected = JSON.parse(readFileSync(manifest, 'utf8')) as { dsh?: { profile?: { bundles?: string[] } } }
   selected.dsh ??= {}; selected.dsh.profile ??= {}; selected.dsh.profile.bundles ??= []
   const bundles = selected.dsh.profile.bundles
+  const hasConnectionBundle = bundles.includes('workdsh-enterprise-connection')
   // Disable personal identity at composition, rather than allow an identity fallback.
-  selected.dsh.profile.bundles = bundles.filter(name => name !== 'workdsh-provider-identity-local')
+  // workdsh-enterprise-connection already embeds the enterprise account client companion;
+  // listing workdsh-provider-identity-enterprise as a bundle too registers settings.section twice.
+  selected.dsh.profile.bundles = bundles.filter(name =>
+    name !== 'workdsh-provider-identity-local'
+    && !(hasConnectionBundle && name === 'workdsh-provider-identity-enterprise'))
   for (const name of pluginNames) {
+    if (hasConnectionBundle && name === 'workdsh-provider-identity-enterprise') continue
     if (!selected.dsh.profile.bundles.includes(name)) selected.dsh.profile.bundles.push(name)
   }
   writeFileSync(manifest, JSON.stringify(selected, null, 2) + '\n', { mode: 0o600 })
-  session.authority = await startEnterpriseAuthority(session.login, session.deviceId, () => { void returnToEntry() }, () => { void returnToEntry() })
+  session.authority = await startEnterpriseAuthority(session.login, session.deviceId, () => { void returnToEntry() }, reason => {
+    dialog.showErrorBox('企业认证不可用', reason || '企业账号已过期、被撤销或权限已变更。本机企业运行将停止，请检查后重新登录。')
+    void returnToEntry()
+  })
   // Record before writing either file, so a partial patch failure is also cleaned.
   session.authFile = join(session.home, 'enterprise-auth.json')
   const patch = desktopEnterprisePatch(session.home, session.authority, session.login.actor, session.login.backendUrl, session.deviceId, pluginNames.includes('workdsh-plugin-enterprise-collaboration'))
@@ -513,15 +522,23 @@ async function activateEnterprise(existingHome: boolean): Promise<void> {
   if (window) await window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(connectionLoadingHtml('enterprise')))
   entrySurface = false
   await startRuntime(session.home, connection, [patch.patch], existingHome)
+  let transientFailures = 0
   verifyTimer = setInterval(() => {
     if (verifying || switching) return
     verifying = true
-    void session.login.verify().then(()=>{
+    void (async () => {
+      await session.login.renewIfDue()
+      await session.login.verify()
       // Plugins were installed into this enterprise Home. The personal Home
       // only records the connection package and does not carry its node_modules.
-      if(!enterprisePluginsHostReady(join(session.home,'profiles',PROFILE_NAME),JSON.parse(readFileSync(join(bundledProfileDirectory(),'node_modules','@deepseek-ai','dsh','package.json'),'utf8')).version))throw new Error('企业插件已卸载，请重新安装后登录')
-    }).catch(() => {
-      dialog.showErrorBox('企业认证不可用', '企业账号已过期、被撤销、后台不可达或企业插件已卸载。本机企业运行将停止，请检查后重新登录。')
+      if (!enterprisePluginsHostReady(join(session.home, 'profiles', PROFILE_NAME), dshVersion())) {
+        throw new EnterpriseAuthError('企业插件已卸载，请重新安装后登录', 401, true)
+      }
+      transientFailures = 0
+    })().catch(error => {
+      if (error instanceof EnterpriseAuthError && !error.authoritative && ++transientFailures < 3) return
+      const detail = error instanceof EnterpriseAuthError && error.authoritative && error.message ? `${error.message}\n\n` : ''
+      dialog.showErrorBox('企业认证不可用', `${detail}企业账号已过期、被撤销、后台不可达或企业插件已卸载。本机企业运行将停止，请检查后重新登录。`)
       void returnToEntry()
     }).finally(() => { verifying = false })
   }, 30_000)

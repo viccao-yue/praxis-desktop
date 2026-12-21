@@ -58,8 +58,8 @@ function documentShell(title: string, csp: string, stage: string): string {
       <p class="slogan">洞察事物之理，成就企业之务。</p>
       <ul class="feat">
         <li>个人空间与企业空间相互隔离</li>
-        <li>一处登录，随处调用企业模型</li>
-        <li>数据在本机运行，不外传</li>
+        <li>连接企业账号与同事协作</li>
+        <li>Agent 与工作区在本机运行</li>
       </ul>
     </div>
     <div class="brand-foot">
@@ -130,7 +130,7 @@ export function enterpriseLoginHtml(backend: string): string {
           <div class="field" id="f-account">
             <label for="account">账号</label>
             <div class="control">
-              <input id="account" name="account" type="text" placeholder="企业邮箱或工号" autocomplete="username" spellcheck="false" required maxlength="254">
+              <input id="account" name="account" type="text" placeholder="企业邮箱或登录用户名" autocomplete="username" spellcheck="false" required maxlength="254">
             </div>
           </div>
           <div class="field" id="f-password">

@@ -31,12 +31,22 @@ async function enterpriseAuthenticated(signal?:AbortSignal):Promise<boolean>{
   if(!legacy.ok)throw new Error('暂时无法读取账号状态，请稍后重试');
   return Boolean((await legacy.json()).authenticated);
 }
+const SIDEBAR_POLL_MS = 15_000;
+const PANEL_POLL_MS = 10_000;
+const THREAD_POLL_MS = 5_000;
+const NOTIFICATIONS_EVENT = 'kaiwu:collaboration:notifications';
+let sharedNotifications: CollaborationNotification[] = [];
+
 async function invoke<T>(endpoint: string, payload: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, { method: 'POST', credentials: 'same-origin',
     headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint, ...payload }),
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(8_000)]) : AbortSignal.timeout(8_000) });
   const body = await response.json() as { ok?: boolean; value?: T; error?: string };
-  if (!response.ok || !body.ok) throw new Error(body.error || '协作服务暂不可用');
+  if (!response.ok || !body.ok) {
+    const error = new Error(body.error || '协作服务暂不可用') as Error & { status?: number };
+    error.status = response.status;
+    throw error;
+  }
   return body.value as T;
 }
 
@@ -77,44 +87,76 @@ const markdownLabels={code:{copyLabel:'复制',copiedLabel:'已复制'},footnote
 type SharedMaterials={context:string;files:{name:string;bytes:number;url:string}[]};
 type Injected={toggleNavigation:()=>void;continueWithAI:(id:string)=>Promise<void>};
 type Props=PropsRuntime<'main'> & InjectFace<Injected>;
-function Panel({toggleNavigation,continueWithAI}:Props){
- const [unread,setUnread]=useState<Set<string>>(new Set());
+ function Panel({toggleNavigation,continueWithAI}:Props){
+ const [unread,setUnread]=useState<Set<string>>(()=>new Set(sharedNotifications.map(item=>item.handoffId)));
  const [tab,setTab]=useState<'inbox'|'sent'>('inbox');const [rows,setRows]=useState<Handoff[]>([]);
  const [selected,setSelected]=useState<Handoff>();const [materials,setMaterials]=useState<SharedMaterials>();
  const [thread,setThread]=useState<MessageEntry[]>([]);const [draft,setDraft]=useState('');
  const [error,setError]=useState('');const [busy,setBusy]=useState(false);const [loading,setLoading]=useState(false);
  const requestKey=useRef(crypto.randomUUID());const selection=useRef('');
  const [account,setAccount]=useState<'checking'|'required'|'ready'>('checking');
+ const accountRef=useRef(account);accountRef.current=account;
  const refreshVersion=useRef(0);
- const refresh=useCallback(async()=>{
+ const checkAccount=useCallback(async(signal?:AbortSignal)=>{
+  const authenticated=await enterpriseAuthenticated(signal);
+  if(signal?.aborted)return false;
+  if(!authenticated){selection.current='';setSelected(undefined);setMaterials(undefined);setThread([]);setRows([]);setUnread(new Set());setError('');setAccount('required');return false;}
+  setAccount('ready');return true;
+ },[]);
+ const refresh=useCallback(async(forceAuth=false)=>{
   const version=++refreshVersion.current;
   try{
-   const authenticated=await enterpriseAuthenticated(AbortSignal.timeout(8000));if(version!==refreshVersion.current)return;
-   if(!authenticated){selection.current='';setSelected(undefined);setMaterials(undefined);setThread([]);setRows([]);setUnread(new Set());setError('');setAccount('required');return;}
-   setAccount('ready');
-   const [items,notifications]=await Promise.all([invoke<Handoff[]>(tab),invoke<CollaborationNotification[]>('notifications')]);
+   if(forceAuth||accountRef.current!=='ready'){
+    if(!await checkAccount(AbortSignal.timeout(8000))||version!==refreshVersion.current)return;
+   }
+   const items=await invoke<Handoff[]>(tab);
    if(version!==refreshVersion.current)return;
-   setError('');setRows([...items].sort((a,b)=>Date.parse(b.lastMessageAt||b.createdAt)-Date.parse(a.lastMessageAt||a.createdAt)));setUnread(new Set(notifications.map(item=>item.handoffId)));
-  }catch(e){if(version===refreshVersion.current)setError(e instanceof Error&&e.message.includes('runtime identity')?'企业身份已变化，请在设置中重新登录企业账号':e instanceof Error?e.message:'读取失败');}
- },[tab]);
+   setError('');setRows([...items].sort((a,b)=>Date.parse(b.lastMessageAt||b.createdAt)-Date.parse(a.lastMessageAt||a.createdAt)));
+  }catch(e){
+   if(version!==refreshVersion.current)return;
+   const status=(e as {status?:number})?.status;
+   if(status===401){selection.current='';setSelected(undefined);setMaterials(undefined);setThread([]);setRows([]);setUnread(new Set());setError('');setAccount('required');return;}
+   setError(e instanceof Error&&e.message.includes('runtime identity')?'企业身份已变化，请在设置中重新登录企业账号':e instanceof Error?e.message:'读取失败');
+  }
+ },[tab,checkAccount]);
  const open=useCallback(async(row:Handoff)=>{
   selection.current=row.id;setSelected(row);setMaterials(undefined);setThread([]);setDraft('');setError('');setLoading(true);
   try{
    const [messages,shared]=await Promise.all([invoke<MessageEntry[]>('thread',{handoffId:row.id}),materialRequest<SharedMaterials>({action:'view',handoffId:row.id}).catch(error=>{if(error instanceof Error&&error.message.endsWith('(404)'))return undefined;throw error;})]);
    if(selection.current!==row.id)return;setThread(messages);setMaterials(shared);
-   const notifications=await invoke<CollaborationNotification[]>('notifications');
-   await Promise.all(notifications.filter(item=>item.handoffId===row.id).map(item=>invoke('read-notification',{id:item.id})));
-   window.dispatchEvent(new Event('kaiwu:collaboration:changed'));
+   const unreadForRow=sharedNotifications.filter(item=>item.handoffId===row.id);
+   if(unreadForRow.length){
+    await Promise.all(unreadForRow.map(item=>invoke('read-notification',{id:item.id})));
+    window.dispatchEvent(new Event('kaiwu:collaboration:changed'));
+   }
   }catch(e){if(selection.current===row.id)setError(e instanceof Error?e.message:'读取失败');}
   finally{if(selection.current===row.id)setLoading(false);}
  },[]);
- useEffect(()=>{void refresh();const changed=()=>{selection.current='';setSelected(undefined);setMaterials(undefined);setThread([]);setRows([]);setError('');setAccount('checking');void refresh();};window.addEventListener('kaiwu:identity:changed',changed);const timer=setInterval(()=>void refresh(),2000);return()=>{refreshVersion.current++;clearInterval(timer);window.removeEventListener('kaiwu:identity:changed',changed);};},[refresh]);
+ useEffect(()=>{
+  void refresh(false);
+  const changed=()=>{selection.current='';setSelected(undefined);setMaterials(undefined);setThread([]);setRows([]);setError('');setAccount('checking');void refresh(true);};
+  const syncNotifications=()=>setUnread(new Set(sharedNotifications.map(item=>item.handoffId)));
+  const refreshVisible=()=>{if(!document.hidden&&accountRef.current==='ready')void refresh(false);};
+  window.addEventListener('kaiwu:identity:changed',changed);
+  window.addEventListener(NOTIFICATIONS_EVENT,syncNotifications);
+  document.addEventListener('visibilitychange',refreshVisible);
+  window.addEventListener('focus',refreshVisible);
+  const timer=setInterval(refreshVisible,PANEL_POLL_MS);
+  return()=>{refreshVersion.current++;clearInterval(timer);window.removeEventListener('kaiwu:identity:changed',changed);window.removeEventListener(NOTIFICATIONS_EVENT,syncNotifications);document.removeEventListener('visibilitychange',refreshVisible);window.removeEventListener('focus',refreshVisible);};
+ },[refresh]);
  useEffect(()=>{
   const focus=async()=>{const notice=focusedNotification;if(!notice)return;focusedNotification=undefined;
    try{const row=await invoke<Handoff>('detail',{handoffId:notice.handoffId});await open(row);}catch(e){setError(e instanceof Error?e.message:'读取失败');}};
   void focus();window.addEventListener('kaiwu:collaboration:open',focus);return()=>window.removeEventListener('kaiwu:collaboration:open',focus);
  },[open]);
- useEffect(()=>{if(!selected)return;const timer=setInterval(()=>{void invoke<MessageEntry[]>('thread',{handoffId:selected.id}).then(value=>{if(selection.current===selected.id)setThread(value);}).catch(()=>{});},2000);return()=>clearInterval(timer);},[selected]);
+ useEffect(()=>{
+  if(!selected)return;
+  const poll=()=>{if(document.hidden)return;void invoke<MessageEntry[]>('thread',{handoffId:selected.id}).then(value=>{if(selection.current===selected.id)setThread(value);}).catch(()=>{});};
+  document.addEventListener('visibilitychange',poll);
+  window.addEventListener('focus',poll);
+  const timer=setInterval(poll,THREAD_POLL_MS);
+  return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',poll);window.removeEventListener('focus',poll);};
+ },[selected]);
  const reply=async()=>{if(!selected||!draft.trim())return;setBusy(true);setError('');
   try{await invoke('reply',{handoffId:selected.id,content:draft.trim(),requestKey:requestKey.current});requestKey.current=crypto.randomUUID();setDraft('');setThread(await invoke<MessageEntry[]>('thread',{handoffId:selected.id}));}
   catch(e){setError(e instanceof Error?e.message:'发送失败');}finally{setBusy(false);}};
@@ -151,23 +193,36 @@ function SidebarMark({ size = 20, openConversation }: InjectFace<{openConversati
     return()=>observer.disconnect();
   },[]);
   useEffect(()=>{
-    const abort=new AbortController(); let running=false;
-    const refresh=async()=>{
+    const abort=new AbortController(); let running=false; let authenticated:boolean|undefined;
+    const publish=(rows:CollaborationNotification[])=>{sharedNotifications=rows;window.dispatchEvent(new Event(NOTIFICATIONS_EVENT));};
+    const refresh=async(forceAuth=false)=>{
       if(running || abort.signal.aborted)return;
       running=true;
       try {
-        if(!await enterpriseAuthenticated(abort.signal)){if(!abort.signal.aborted)setNotifications([]);return;}
+        if(forceAuth||authenticated===undefined){
+          authenticated=await enterpriseAuthenticated(abort.signal);
+          if(!authenticated){if(!abort.signal.aborted){publish([]);setNotifications([]);setOnline(true);}return;}
+        }
+        if(!authenticated)return;
         const rows=await invoke<CollaborationNotification[]>('notifications',{},abort.signal);
-        if(!abort.signal.aborted){if(firstRefresh.current){setHidden(new Set(rows.map(item=>item.id)));firstRefresh.current=false;}setNotifications(rows);setOnline(true);}
-      }catch{if(!abort.signal.aborted){setNotifications([]);setOnline(false);}}
+        if(!abort.signal.aborted){if(firstRefresh.current){setHidden(new Set(rows.map(item=>item.id)));firstRefresh.current=false;}publish(rows);setNotifications(rows);setOnline(true);}
+      }catch(cause){
+        if(abort.signal.aborted)return;
+        if((cause as {status?:number})?.status===401){authenticated=false;publish([]);setNotifications([]);setOnline(true);return;}
+        setOnline(false);
+      }
       finally{running=false;}
     };
-    void refresh();const timer=window.setInterval(()=>void refresh(),2000);
-    const changed=()=>void refresh();
-    window.addEventListener('kaiwu:identity:changed',changed);
+    const poll=()=>{if(!document.hidden)void refresh(false);};
+    void refresh(true);const timer=window.setInterval(poll,SIDEBAR_POLL_MS);
+    const identityChanged=()=>{authenticated=undefined;void refresh(true);};
+    const changed=()=>void refresh(false);
+    window.addEventListener('kaiwu:identity:changed',identityChanged);
     window.addEventListener('kaiwu:collaboration:changed',changed);
-    return()=>{abort.abort();window.clearInterval(timer);window.removeEventListener('kaiwu:identity:changed',changed);
-      window.removeEventListener('kaiwu:collaboration:changed',changed);};
+    document.addEventListener('visibilitychange',poll);
+    window.addEventListener('focus',poll);
+    return()=>{abort.abort();window.clearInterval(timer);window.removeEventListener('kaiwu:identity:changed',identityChanged);
+      window.removeEventListener('kaiwu:collaboration:changed',changed);document.removeEventListener('visibilitychange',poll);window.removeEventListener('focus',poll);};
   },[]);
   const open=(notification:CollaborationNotification)=>{
     void openConversation(notification).catch(cause=>{setOnline(false);console.error('协作会话打开失败',cause);});

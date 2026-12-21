@@ -8,7 +8,10 @@ import { enterpriseSpace } from '../src/local-runtime.ts'
 const state = vi.hoisted(() => ({ loadGate: undefined as Promise<void> | undefined, windows: [] as any[], menu: [] as any[], handlers: {} as Record<string, (...args: any[]) => Promise<any>>, logins: [] as string[], userData: '', revoked: true, stop: vi.fn(async () => {}), logout: vi.fn(async () => false), verify: vi.fn(async () => {}), closed: vi.fn(async () => {}) }))
 const actor = { id: 'a', organizationId: 'org-a', organizationName: 'Company', displayName: 'A', email: 'a@test', role: 'MEMBER' as const, mustChangePassword: false }
 vi.mock('../src/enterprise-auth.ts', () => ({
-  EnterpriseLogin: { login: async (origin: string) => { state.logins.push(origin); return { backendUrl: origin, actor, verify: state.verify, logout: state.logout, cancelRequests() {} } } },
+  EnterpriseAuthError: class EnterpriseAuthError extends Error {
+    constructor(message: string, readonly status?: number, readonly authoritative = false) { super(message) }
+  },
+  EnterpriseLogin: { login: async (origin: string) => { state.logins.push(origin); return { backendUrl: origin, actor, verify: state.verify, renewIfDue: async () => false, logout: state.logout, cancelRequests() {} } } },
   startEnterpriseAuthority: async () => ({ url: 'http://127.0.0.1:19898', key: 'a'.repeat(64), close: state.closed }),
 }))
 vi.mock('../src/enterprise-plugins.ts',()=>({
