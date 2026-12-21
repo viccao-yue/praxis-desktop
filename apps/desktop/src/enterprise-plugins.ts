@@ -170,6 +170,33 @@ export function resolveEnterprisePluginSource(personalProfile:string,bundledProf
  }
  return undefined;
 }
+/** Collect enterprise plugins and their full transitive production dependency closure via BFS. */
+export function collectEnterprisePluginPackages(source:string,names:readonly string[]):Map<string,string>{
+ const sourceManifest=JSON.parse(readFileSync(join(source,'package.json'),'utf8')) as ProfileManifest;
+ const connectionRoot=connectionSpec(sourceManifest)?join(source,'node_modules','workdsh-enterprise-connection'):source;
+ const toPack=new Map<string,string>();
+ const queue:Array<{name:string,directory:string}>=[];
+ for(const name of names){
+  const directory=join(connectionRoot,'node_modules',name);
+  if(!existsSync(join(directory,'package.json')))throw Error(`企业插件尚未完成安装：${name}`);
+  if(!toPack.has(name)){toPack.set(name,directory);queue.push({name,directory});}
+ }
+ // Offline customer networks cannot fetch transitive production deps such as
+ // @deepseek-ai/schemastery -> @standard-schema/spec / @deepseek-ai/cosmokit.
+ for(let index=0;index<queue.length;index++){
+  const current=queue[index]!;
+  const pkg=JSON.parse(readFileSync(join(current.directory,'package.json'),'utf8')) as PackageManifest;
+  for(const depName of Object.keys(pkg.dependencies??{})){
+   if(toPack.has(depName))continue;
+   const depDirectory=resolveInstalledPackage(current.directory,depName);
+   if(!depDirectory)throw Error(`企业插件缺少运行依赖：${depName}（${current.name}）`);
+   toPack.set(depName,depDirectory);
+   queue.push({name:depName,directory:depDirectory});
+  }
+ }
+ return toPack;
+}
+
 export async function composeInstalledEnterprisePlugins(
  source:string,target:string,version:string,node:string,pnpm:string,
  options:PackageManagerRun={},
@@ -183,34 +210,21 @@ export async function composeInstalledEnterprisePlugins(
  const manifestFile=join(target,'package.json');const manifest=JSON.parse(readFileSync(manifestFile,'utf8'));
  const archives=join(target,'enterprise-plugin-archives');mkdirSync(archives,{recursive:true,mode:0o700});
  manifest.dependencies??={};
- // Pack installed code in parallel through the bundled package manager; do not copy Profile files or credentials.
- const sourceManifest=JSON.parse(readFileSync(join(source,'package.json'),'utf8')) as ProfileManifest;
- const connectionRoot=connectionSpec(sourceManifest)?join(source,'node_modules','workdsh-enterprise-connection'):source;
- const toPack=new Map<string,string>();
- for(const name of names){
-  const directory=join(connectionRoot,'node_modules',name);
-  const pkg=JSON.parse(readFileSync(join(directory,'package.json'),'utf8')) as PackageManifest;
-  toPack.set(name,directory);
-  // Offline customer networks cannot fetch production deps such as schemastery.
-  for(const [depName] of Object.entries(pkg.dependencies??{})){
-   if(toPack.has(depName)||manifest.dependencies[depName]?.startsWith(enterpriseArchivePrefix))continue;
-   const depDirectory=resolveInstalledPackage(directory,depName);
-   if(!depDirectory)throw Error(`企业插件缺少运行依赖：${depName}（${name}）`);
-   toPack.set(depName,depDirectory);
-  }
- }
+ // Always collect the full closure from source (ignoring partial target archive entries
+ // left by an earlier failed compose) and pack in parallel without copying credentials.
+ const toPack=collectEnterprisePluginPackages(source,names);
  const packed=await Promise.all([...toPack.entries()].map(async([pkgName,directory])=>[pkgName,await packIntoArchives(node,pnpm,directory,archives,run)] as const));
  for(const [pkgName,filename] of packed)manifest.dependencies[pkgName]=enterpriseArchivePrefix+filename;
  for(const name of enterprisePluginNames)if(!names.includes(name)){delete manifest.dependencies[name];delete manifest.optionalDependencies?.[name];}
  writeFileSync(manifestFile,JSON.stringify(manifest,null,2)+'\n',{mode:0o600});
- // Profile pnpm-workspace overrides pin registry versions (e.g. schemastery@3.18.5).
+ // Profile pnpm-workspace overrides pin registry versions (e.g. schemastery@3.18.5, cosmokit@1.8.6).
  // Those pins beat package.json file: archives under --offline and force registry metadata.
  pinEnterpriseArchiveOverrides(target,manifest.dependencies??{});
  // Match personal-home installs: Desktop has no TTY, and the Profile packageManager
  // pin must not make bundled pnpm fetch/run another engine before this install.
  // Prefer local archives only; customer sites often block the public registry.
  // --no-frozen-lockfile is required: CI=true would otherwise reject the rewritten
- // package.json (e.g. newly packed @deepseek-ai/schemastery) before offline install.
+ // package.json (e.g. newly packed @deepseek-ai/schemastery and transitive deps) before offline install.
  await runPluginPackageManager(node,[pnpm,'--dir',target,'--pm-on-fail=ignore','--config.verify-deps-before-run=false','--config.confirmModulesPurge=false','install','--prod','--force','--ignore-scripts','--offline','--no-frozen-lockfile'],target,run);
  return names;
 }

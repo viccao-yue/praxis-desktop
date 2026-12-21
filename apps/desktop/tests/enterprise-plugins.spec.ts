@@ -1,7 +1,7 @@
 import {it,expect} from 'vitest';
 import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';import {tmpdir} from 'node:os';
-import {enterprisePluginsHostReady,installedEnterprisePlugins,packedArchiveName,pinEnterpriseArchiveOverrides,pluginInstallEnv,resolveEnterprisePluginSource,resolveInstalledPackage} from '../src/enterprise-plugins.ts';
+import {collectEnterprisePluginPackages,enterprisePluginsHostReady,installedEnterprisePlugins,packedArchiveName,pinEnterpriseArchiveOverrides,pluginInstallEnv,resolveEnterprisePluginSource,resolveInstalledPackage} from '../src/enterprise-plugins.ts';
 import {load} from 'js-yaml';
 
 function writeConnectionProfile(root:string,version='0.2.0-rc.2'){
@@ -133,6 +133,38 @@ it('rejects a refreshed connection nest when composed archive plugins still pin 
   }
   expect(()=>installedEnterprisePlugins(root,'0.2.2-rc.5')).toThrow('不兼容');
  }finally{rmSync(root,{recursive:true,force:true})}
+});
+
+it('collects transitive production dependencies recursively and handles cycles',()=>{
+ const root=mkdtempSync(join(tmpdir(),'enterprise-transitive-'));
+ try{
+  writeConnectionProfile(root,'0.2.2-rc.5');
+  const collab=join(root,'node_modules','workdsh-enterprise-connection','node_modules','workdsh-plugin-enterprise-collaboration');
+  writeFileSync(join(collab,'package.json'),JSON.stringify({
+   name:'workdsh-plugin-enterprise-collaboration',exports:{'./desktop':'./dist/desktop.js'},peerDependencies:{'@deepseek-ai/dsh':'0.2.2-rc.5'},
+   dependencies:{'@deepseek-ai/schemastery':'3.18.5'},
+  }));
+  const schemastery=join(root,'node_modules','@deepseek-ai','schemastery');
+  const spec=join(root,'node_modules','@standard-schema','spec');
+  const cosmokit=join(root,'node_modules','@deepseek-ai','cosmokit');
+  for(const dir of [schemastery,spec,cosmokit])mkdirSync(dir,{recursive:true});
+  writeFileSync(join(schemastery,'package.json'),JSON.stringify({name:'@deepseek-ai/schemastery',version:'3.18.5',dependencies:{'@standard-schema/spec':'^1.1.0','@deepseek-ai/cosmokit':'~1.8.6'}}));
+  // Introduce a back-edge cycle to ensure traversal terminates cleanly.
+  writeFileSync(join(spec,'package.json'),JSON.stringify({name:'@standard-schema/spec',version:'1.1.0',dependencies:{'@deepseek-ai/cosmokit':'~1.8.6'}}));
+  writeFileSync(join(cosmokit,'package.json'),JSON.stringify({name:'@deepseek-ai/cosmokit',version:'1.8.6',dependencies:{'@deepseek-ai/schemastery':'3.18.5'}}));
+  const collected=collectEnterprisePluginPackages(root,['workdsh-provider-identity-enterprise','workdsh-plugin-enterprise-collaboration']);
+  expect([...collected.keys()].sort()).toEqual([
+   '@deepseek-ai/cosmokit',
+   '@deepseek-ai/schemastery',
+   '@standard-schema/spec',
+   'workdsh-plugin-enterprise-collaboration',
+   'workdsh-provider-identity-enterprise',
+  ]);
+  expect(collected.get('@standard-schema/spec')).toBe(spec);
+  expect(collected.get('@deepseek-ai/cosmokit')).toBe(cosmokit);
+  rmSync(spec,{recursive:true,force:true});
+  expect(()=>collectEnterprisePluginPackages(root,['workdsh-provider-identity-enterprise','workdsh-plugin-enterprise-collaboration'])).toThrow('@standard-schema/spec');
+ }finally{rmSync(root,{recursive:true,force:true});}
 });
 
 it('falls back to the bundled installer Profile when personal Home declares connection but is not ready',()=>{
