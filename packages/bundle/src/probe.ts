@@ -11,6 +11,13 @@ import { registerDiagramRuntime } from './diagram/runtime.js';
 export const name = 'workdsh-installation-probe';
 export const inject = ['connection', 'tools', 'systemPrompt'];
 
+export interface ProbeConfig {
+  /** Set only by the Web front-door layer (`apps/web/src/instance.mjs`). */
+  frontDoor?: boolean;
+}
+
+const SHELL_PATH = '/api/workdsh-shell';
+
 const FLOWCHART_PROMPT = [
   '图表与流程图规范（全局生效）：',
   '- 当用户要求绘制流程图、时序图、状态图、类图、ER图，或问题涉及流程、审批链、架构交互、状态流转时，统一以 Mermaid 图表呈现（流程图/结构图 == mermaid）。',
@@ -23,7 +30,18 @@ const FLOWCHART_PROMPT = [
   '- 普通事实问答不要滥用制图工具。',
 ].join('\n');
 
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config: ProbeConfig = {}): void {
+  const connection = (ctx as Context & { connection: import('@deepseek-ai/dsh-client-connection').HostConnectionHandle }).connection;
+  const unregisterShell = connection.fetch.register({
+    path: SHELL_PATH,
+    methods: ['GET'],
+    requestBody: 'buffered',
+    fetch: async () => Response.json(
+      { frontDoor: config?.frontDoor === true },
+      { headers: { 'cache-control': 'no-store' } },
+    ),
+  });
+  ctx.effect(() => unregisterShell, 'workdsh.shell.fetch');
   ctx.inject(['agents', 'attachments'], (scope) => {
     registerBrowserView(scope);
   });

@@ -11,11 +11,13 @@
  */
 import { createElement as h, useEffect, useState, type FormEvent } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
+import { hasFrontDoor, readWhoami } from './door.js'
 
 /** Same value for the sidebar entry and the panel key: the sidebar selects by id. */
 const PANEL_ID = 'workdsh-org-admin'
 
 async function isAdministrator(): Promise<boolean> {
+  if (!(await hasFrontDoor())) return false
   try {
     const response = await fetch('/admin/self', { credentials: 'same-origin', headers: { accept: 'application/json' } })
     return response.ok
@@ -89,8 +91,7 @@ function useWhoami(): CardMember | undefined {
   const [member, setMember] = useState<CardMember>()
   useEffect(() => {
     let live = true
-    fetch('/whoami', { credentials: 'same-origin', headers: { accept: 'application/json' } })
-      .then(response => (response.ok ? response.json() : undefined))
+    void readWhoami()
       .then(body => {
         if (!live || body === undefined) return
         const holder = body.member ?? body
@@ -98,7 +99,6 @@ function useWhoami(): CardMember | undefined {
         if (typeof name !== 'string' || name === '') return
         setMember({ name, role: typeof holder.role === 'string' ? holder.role : '' })
       })
-      .catch(() => {})
     return () => { live = false }
   }, [])
   return member

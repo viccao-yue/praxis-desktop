@@ -1,0 +1,45 @@
+/**
+ * Front-door capability probe for Web-only endpoints (`/whoami`, `/admin/self`).
+ *
+ * Desktop mounts this same bundle without the Web front door, so calling those
+ * routes directly produces 404s on startup. The bundle's Host plugin reports
+ * whether this process sits behind the Web front door, and `/whoami` is fetched
+ * once and shared across the identity card and single-workspace layout.
+ */
+
+export interface WhoamiBody {
+  readonly member?: { readonly name?: string; readonly id?: string; readonly role?: string }
+  readonly name?: string
+  readonly id?: string
+  readonly role?: string
+  readonly workspaces?: string
+}
+
+let frontDoorPromise: Promise<boolean> | undefined
+let whoamiPromise: Promise<WhoamiBody | undefined> | undefined
+
+export function hasFrontDoor(): Promise<boolean> {
+  if (frontDoorPromise === undefined) {
+    frontDoorPromise = fetch('/api/workdsh-shell', {
+      credentials: 'same-origin',
+      headers: { accept: 'application/json' },
+    })
+      .then(response => (response.ok ? response.json() : undefined))
+      .then((body: { frontDoor?: unknown } | undefined) => body?.frontDoor === true)
+      .catch(() => false)
+  }
+  return frontDoorPromise
+}
+
+export function readWhoami(): Promise<WhoamiBody | undefined> {
+  if (whoamiPromise === undefined) {
+    whoamiPromise = hasFrontDoor()
+      .then(present => {
+        if (!present) return undefined
+        return fetch('/whoami', { credentials: 'same-origin', headers: { accept: 'application/json' } })
+          .then(response => (response.ok ? response.json() : undefined) as Promise<WhoamiBody | undefined>)
+      })
+      .catch(() => undefined)
+  }
+  return whoamiPromise
+}

@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client';
 import type {} from '@deepseek-ai/dsh-client-ui-slots';
 import type {} from '@deepseek-ai/dsh-api-session-controller/client';
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client';
-import { browserSessionClient } from './client/api.js';
+import { BrowserAccessDeniedError, browserSessionClient } from './client/api.js';
 import { BrowserSessionPane } from './client/BrowserSessionPane.js';
 import { browserSessionStyles } from './client/styles.js';
 
@@ -24,29 +24,24 @@ export const name = 'workdsh-browser-session-client';
 export const inject = ['slots', 'sidebarRight', 'sidebarRightTabs', 'sessions'];
 
 export function apply(ctx: Context): void {
-  ctx.effect(() => {
-    const style = document.createElement('style');
-    style.textContent = browserSessionStyles;
-    document.head.append(style);
-    return () => style.remove();
-  }, 'workdsh.browserSession.styles');
-  ctx.effect(() => ctx.sidebarRightTabs.register({
-    id: TAB, kind: TAB, title: () => '任务浏览器',
-    guide: [{ id: 'managed-browser', order: 25, title: () => '任务浏览器', description: () => '查看并操作当前任务的网页' }],
-  }));
-  ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
-    name: 'sidebar.right.pane.tab', key: TAB,
-  }, BrowserSessionPane));
-
   const sessions = ctx.sessions as unknown as ISessions;
   ctx.effect(() => {
     let stopped = false;
     let checking = false;
+    let timer: number | undefined;
+    let unregisterTab: (() => void) | undefined;
+    let unregisterSlot: (() => void) | undefined;
+    let unsubscribe: (() => void) | undefined;
+    let style: HTMLStyleElement | undefined;
+    const stopPolling = () => {
+      stopped = true;
+      if (timer !== undefined) { window.clearInterval(timer); timer = undefined; }
+    };
+
     const observed = new Map<string, number>();
     const selectedSession = () => Object.values(sessions.list.getSnapshot().byId).find(row => (row.retainedBy.mainView ?? 0) > 0)?.id;
     let selection = selectedSession(), selectionRevision = 0;
     const changed = () => { const next = selectedSession(); if (next !== selection) { selection = next; selectionRevision++; } };
-    const unsubscribe = sessions.list.subscribe(changed);
     const tick = async () => {
       if (checking || stopped) return;
       changed(); const sessionId = selection, requestedSelection = selectionRevision;
@@ -77,11 +72,40 @@ export function apply(ctx: Context): void {
         if (ctx.sidebarRight.openTabs.getSnapshot().some(tab => tab.sessionId === sessionId && tab.kind === TAB)) {
           observed.set(sessionId, status.revision);
         }
-      } catch { /* The browser provider is optional and may be unavailable. */ }
+      } catch (cause) {
+        if (cause instanceof BrowserAccessDeniedError) {
+          stopPolling();
+          return;
+        }
+        /* The browser provider is optional and may be unavailable. */
+      }
       finally { checking = false; }
     };
-    const timer = window.setInterval(() => void tick(), 1_500);
-    void tick();
-    return () => { stopped = true; unsubscribe(); window.clearInterval(timer); };
+
+    void browserSessionClient.available().then(allowed => {
+      if (stopped || !allowed) return;
+      style = document.createElement('style');
+      style.textContent = browserSessionStyles;
+      document.head.append(style);
+      unregisterTab = ctx.sidebarRightTabs.register({
+        id: TAB, kind: TAB, title: () => '任务浏览器',
+        guide: [{ id: 'managed-browser', order: 25, title: () => '任务浏览器', description: () => '查看并操作当前任务的网页' }],
+      });
+      unregisterSlot = ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+        name: 'sidebar.right.pane.tab', key: TAB,
+      }, BrowserSessionPane));
+      selection = selectedSession();
+      unsubscribe = sessions.list.subscribe(changed);
+      timer = window.setInterval(() => void tick(), 1_500);
+      void tick();
+    }).catch(() => { /* The browser provider is optional and may be unavailable. */ });
+
+    return () => {
+      stopPolling();
+      unsubscribe?.();
+      unregisterSlot?.();
+      unregisterTab?.();
+      style?.remove();
+    };
   }, 'workdsh.browserSession.autoOpen');
 }
