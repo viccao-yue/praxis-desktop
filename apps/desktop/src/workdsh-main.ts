@@ -184,6 +184,9 @@ function openWindow(url: string, connection: DesktopConnection = { mode: 'person
 }
 
 function runtimeEnvironment(home: string): NodeJS.ProcessEnv {
+  const compileCache = enterprise
+    ? join(enterprise.root, 'localappdata', 'node-compile-cache')
+    : join(app.getPath('userData'), 'node-compile-cache')
   return {
     ...(enterprise ? enterpriseEnvironment(enterprise.root, bundledNodeExecutable(), process.env) : process.env),
     DSH_HOME: home,
@@ -191,6 +194,7 @@ function runtimeEnvironment(home: string): NodeJS.ProcessEnv {
     DSH_BUNDLED_PRIMARY_RUNTIME: bundledPrimaryRuntime(),
     DSH_ELECTRON_EXECUTABLE: process.execPath,
     WORKDSH_ELECTRON_APP: app.isPackaged ? undefined : app.getAppPath(),
+    NODE_COMPILE_CACHE: compileCache,
     ELECTRON_RUN_AS_NODE: undefined,
   }
 }
@@ -327,7 +331,9 @@ async function startRuntime(home: string, connection: DesktopConnection, patches
       dialog.showErrorBox('本机运行失败，进程清理未确认', failureDetail(code, true))
     })
   })
-  const readyTimeout = setTimeout(() => { if (!ready && runtime === child) { dialog.showErrorBox('启动超时', `官方 DSH 尚未就绪，已停止本机进程\n\n${failureDetail(null)}`); void returnToEntry() } }, 90_000)
+  // Match Web's READY_TIMEOUT_MS (240s): first-ever cold boot on low-RAM HDD/AV machines
+  // scans hundreds of packages before emitting the first line of output.
+  const readyTimeout = setTimeout(() => { if (!ready && runtime === child) { dialog.showErrorBox('启动超时', `官方 DSH 尚未就绪，已停止本机进程\n\n${failureDetail(null)}`); void returnToEntry() } }, 240_000)
   child.once('exit', () => clearTimeout(readyTimeout))
 }
 

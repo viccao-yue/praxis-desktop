@@ -198,7 +198,8 @@
           "node/**",
           "primary-runtime/**",
           "office-skills/**",
-          "!profiles/kaiwu/node_modules/**/*.pdb"
+          "!profiles/kaiwu/node_modules/**/*.pdb",
+          "!profiles/kaiwu/node_modules/**/*.map"
         ]
       }
     ],

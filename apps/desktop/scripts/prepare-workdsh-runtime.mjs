@@ -67,7 +67,7 @@ const enterpriseRelease = JSON.parse(readFileSync(enterpriseManifestFile, 'utf8'
 // layout v12: hoisted Profile node_modules. Windows NSIS often materializes pnpm
 // junctions as plain folders, so nested .pnpm siblings like js-yaml/cosmokit/
 // resolve.exports/commander disappear unless packages are reachable from the Profile root.
-const marker = JSON.stringify({ harness: DSH_VERSION, pnpm: OFFICIAL_PNPM_VERSION, layout: 'workbench-platform-external-enterprise-v16', architecture, release: manifest, catalog: CATALOG_PACKAGES, catalogInstallSpecs: CATALOG_PACKAGE_INSTALL_SPECS, contextDefaults, enterprise: enterpriseRelease.sha256 })
+const marker = JSON.stringify({ harness: DSH_VERSION, pnpm: OFFICIAL_PNPM_VERSION, layout: 'workbench-platform-external-enterprise-v17', architecture, release: manifest, catalog: CATALOG_PACKAGES, catalogInstallSpecs: CATALOG_PACKAGE_INSTALL_SPECS, contextDefaults, enterprise: enterpriseRelease.sha256 })
 const PROFILE_ROOT_JS_YAML = '4.3.2'
 const PROFILE_ROOT_COSMOKIT = '1.8.6'
 // dsh-app-boot imports resolve.exports; first-run `plugin install` fails on Windows
@@ -400,17 +400,13 @@ if (!prepared) {
     const pkg = { name: 'workdsh-desktop-profile', private: true, type: 'module', packageManager: `pnpm@${OFFICIAL_PNPM_VERSION}`, dependencies, optionalDependencies,
       dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', ...PRODUCT_PACKAGES, ...Object.keys(CATALOG_PACKAGES), ...PERSONAL_DEFAULT_EXTRA_BUNDLES, 'workdsh-enterprise-connection'] } } }
     writeProfileManifest(profile, { name: pkg.name, bundles: pkg.dsh.profile.bundles, manifest: pkg })
-    // Prefer a flat node_modules for the packaged Profile. Isolated pnpm links
-    // break after Windows NSIS copies, producing ERR_MODULE_NOT_FOUND for
-    // packages such as js-yaml, cosmokit, resolve.exports, commander and dsh-cmdline.
-    writeFileSync(join(profile, '.npmrc'), 'node-linker=hoisted\n')
-    // An empty table here used to ship as a bare `overrides:` key, which YAML reads
-    // as null. Fail closed instead: a Profile without its official-version pins is
-    // not a releasable installation.
+    // pnpm 11 reads `nodeLinker` from pnpm-workspace.yaml (not .npmrc). Using true
+    // hoisted layout avoids shipping a duplicate ~1.1 GiB / ~66k-file `.pnpm` store
+    // beside the materialized root packages that Windows NSIS requires.
     const overrideTable = Object.entries(manifest.runtimeOverrides ?? {})
     if (overrideTable.length === 0) throw new Error('kaiwu release carries no product-owned runtime overrides; repack the Profile with scripts/pack-workdsh-profile.mjs')
     const overrides = overrideTable.map(([name, version]) => `  ${JSON.stringify(name)}: ${JSON.stringify(version)}`).join('\n')
-    writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'autoInstallPeers: true\nstrictPeerDependencies: false\n' + runtimeArchitectureYaml(architecture) + 'overrides:\n' + overrides + '\n')
+    writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'nodeLinker: hoisted\nautoInstallPeers: true\nstrictPeerDependencies: false\n' + runtimeArchitectureYaml(architecture) + 'overrides:\n' + overrides + '\n')
     timed('pnpm install (full)', () => pnpmInProfile('install', '--prod', '--ignore-scripts'))
     // Promote mandatory official peers into this installation's single root
     // graph, so CLI, Config Editor and Agent providers share module instances.

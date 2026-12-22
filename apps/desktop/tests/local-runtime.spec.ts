@@ -320,6 +320,7 @@ it('delegates startup and plugin installation to official runCli using one packa
   expect(host).toContain('dsh-email.workbench')
   expect(host).toContain('retainedBy.mainView')
   expect(host).toContain('runProfile({ environment: loadLayeredEnv')
+  expect(host).toContain('flushCompileCache')
   expect(host).toContain('resolvedProfile: { profile, installAnchor }')
   expect(host).toContain(JSON.stringify(join(source, 'profile-installation.json')))
   expect(host).toContain('patchFiles: ["/user/patch.yml"]')
