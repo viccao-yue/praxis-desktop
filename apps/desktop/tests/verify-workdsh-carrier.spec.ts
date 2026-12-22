@@ -58,7 +58,7 @@ describe('packaged Node cross-arch invocation', () => {
 })
 
 describe('final copied public SDK exports', () => {
-  it('uses the real resource filter to preserve declarations, and rejects a missing copied SDK type', () => {
+  it('uses the real resource filter to drop runtime-only extras, preserve owned SDK declarations, and reject a missing copied SDK type', () => {
     const root = mkdtempSync(join(tmpdir(), 'workdsh-copied-sdk-'))
     const source = join(root, 'build/workdsh-runtime')
     const resources = join(root, 'kaiwu.app/Contents/Resources/workdsh-runtime')
@@ -86,6 +86,17 @@ describe('final copied public SDK exports', () => {
       const officialType = join(relativeProfile, 'node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/types/client/index.d.ts')
       mkdirSync(dirname(join(source, officialType)), { recursive: true })
       writeFileSync(join(source, officialType), 'export interface OfficialConversation {}')
+      const officialMap = join(relativeProfile, 'node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/index.js.map')
+      mkdirSync(dirname(join(source, officialMap)), { recursive: true })
+      writeFileSync(join(source, officialMap), '{}')
+      const officialJs = join(relativeProfile, 'node_modules/@deepseek-ai/dsh-client-ui-conversation/lib/index.js')
+      writeFileSync(join(source, officialJs), 'export {}')
+      const storeFile = join(relativeProfile, 'node_modules/.pnpm/js-yaml@4.1.0/node_modules/js-yaml/index.js')
+      mkdirSync(dirname(join(source, storeFile)), { recursive: true })
+      writeFileSync(join(source, storeFile), 'module.exports = {}')
+      const nestedOwnedType = join(relativeProfile, 'node_modules/workdsh-enterprise-connection/node_modules/workdsh-provider-identity-enterprise/index.d.ts')
+      mkdirSync(dirname(join(source, nestedOwnedType)), { recursive: true })
+      writeFileSync(join(source, nestedOwnedType), 'export interface Identity {}')
       const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
         build: { extraResources: Array<{ from: string; filter?: string[] }> }
       }
@@ -95,7 +106,11 @@ describe('final copied public SDK exports', () => {
       cpSync(source, resources, { recursive: true, filter: path => path === source || filter(path, lstatSync(path)) })
       const copiedProfile = join(resources, relativeProfile)
       expect(() => verifyPackagedOwnedExports(copiedProfile, [sdk])).not.toThrow()
-      expect(readFileSync(join(resources, officialType), 'utf8')).toContain('OfficialConversation')
+      expect(readFileSync(join(resources, nestedOwnedType), 'utf8')).toContain('Identity')
+      expect(readFileSync(join(resources, officialJs), 'utf8')).toContain('export')
+      expect(() => readFileSync(join(resources, officialType))).toThrow()
+      expect(() => readFileSync(join(resources, officialMap))).toThrow()
+      expect(() => readFileSync(join(resources, storeFile))).toThrow()
       rmSync(join(resources, relativePackage, 'dist/index.d.ts'))
       expect(() => verifyPackagedOwnedExports(copiedProfile, [sdk])).toThrow('Missing built export ./dist/index.d.ts')
     } finally {

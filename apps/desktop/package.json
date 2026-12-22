@@ -199,7 +199,15 @@
           "primary-runtime/**",
           "office-skills/**",
           "!profiles/kaiwu/node_modules/**/*.pdb",
-          "!profiles/kaiwu/node_modules/**/*.map"
+          "!profiles/kaiwu/node_modules/**/*.map",
+          "!profiles/kaiwu/node_modules/**/*.d.ts",
+          "!profiles/kaiwu/node_modules/**/*.d.mts",
+          "!profiles/kaiwu/node_modules/**/*.d.cts",
+          "profiles/kaiwu/node_modules/**/workdsh-*/**/*.d.ts",
+          "profiles/kaiwu/node_modules/**/workdsh-*/**/*.d.mts",
+          "profiles/kaiwu/node_modules/**/workdsh-*/**/*.d.cts",
+          "!profiles/kaiwu/node_modules/.pnpm",
+          "!profiles/kaiwu/node_modules/.pnpm/**"
         ]
       }
     ],
