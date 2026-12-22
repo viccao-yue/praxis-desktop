@@ -135,7 +135,7 @@
 
 ---
 
-## M6：老版本 Web 数据迁移与海光 / openEuler 容器化部署：快完成
+## M6：老版本 Web 数据迁移与海光 / openEuler 容器化部署：已完成
 
 依据：[B1-002](../adr/batch1/B1-002：隔离单位是进程与DSH_HOME而非principal.md) · [B1-005](../adr/batch1/B1-005：一份共享profile，每人一份门层.md) · [B1-006](../adr/batch1/B1-006：安装根优先解析，成员profile零依赖.md) · [B1-007](../adr/batch1/B1-007：组织模型只在admin，经门层投影.md) · [B1-008](../adr/batch1/B1-008：一次性口令加进程播种owner.md) · [B2-001](../adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md) · [B2-002](../adr/batch2/B2-002：知识库原件自持，脱离成员私有library.md) · [B4-001](../adr/batch4/B4-001：公文重写为轻RT对象与markdown.fence内联，去工作台双轨.md)
 
@@ -148,18 +148,36 @@
 
 验收：
 - `pnpm check` 退出 0；老密码兼容、防覆写、`compat` 保留、向导决策与 `--plan`/`--yes` 复现、多帧 `zstd` 迁移与各域转换测试全绿。
-- **真实副本迁移 + 海光实机容器调试验收**：在 `10.10.1.61`（隔离目录 `/home/kaiwu-neo` 或临时高端口目录，零影响 `80`/`8518` 与原 `/home/kaiwu`）用 `/home/kaiwu/dsh-home` 副本走通交互向导迁移 → `--plan --yes` 复跑 → 容器启服 → 接本机 Qwen vLLM（6069）与 Embedding（8082），真实浏览器验证登录、199 份历史会话、知识库检索下载、公文导出、资料库与容器重启回退全通。
+- **真实副本迁移 + 海光实机容器调试验收**：已在客户侧部署上线（2026-12-23 确认完成；详情与施工笔记见 [m6.md](m6.md)）。
 
 ---
 
-## 后续方向（M7+，按需排期）
+## M7：统一资产空间、附件自动解析、JS/SQLite 表格计算、引用重写与公文配方：已立项（M7-0 完成）
 
-M7 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不要直接进代码。
+依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-009](../adr/batch1/B1-009：不改官方页面字节，身份走插件槽位.md) · [B1-011](../adr/batch1/B1-011：pnpm单工作区，禁用corepack.md) · [B1-012](../adr/batch1/B1-012：组合单一来源加对账闸门.md) · [B2-001](../adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md) · [B2-004](../adr/batch2/B2-004：文件夹是一等对象，路径是投影.md) · [B4-001](../adr/batch4/B4-001：公文重写为轻RT对象与markdown.fence内联，去工作台双轨.md) · [B5-001](../adr/batch5/B5-001：统一资产空间与解析内核，顶替attachment-local.md) · [B5-002](../adr/batch5/B5-002：保真表格派生与JS+SQLite双模计算运行时.md) · [B5-003](../adr/batch5/B5-003：稳定引用句柄与落定端确定性重编号，不动ui-chat.md) · [B5-004](../adr/batch5/B5-004：公文模板配方单一真源与输入框弹窗直填.md)
+
+目标：以「先砍旧胶水、再立干净契约」一次根治客户 4 条核心反馈并还清三套文件管道与 1.32 万行知识库的历史债务——收拢 `library` 与 `knowledge` 为统一资产空间（`my` 私有 + `team` 共享，知识索引成为正交开关），用自有插件顶替官方 `id: attachment-local` 实现附件即传即解析，落地「保真网格 + 隔离 JS（`dsh-ptc-runtime-node`）+ 只读 `node:sqlite`」双模表格计算引擎，重写引用协议为稳定句柄 + 落定端确定性 `[1]..[m]` 重编号（不动 `ui-chat`），并打通输入框公文模板弹窗直填结构化配方。任务清单与精确「先砍清单」见 [m7.md](m7.md)。
+
+范围：
+- **M7-0（已完成）**：同步 M6 为已完成、落盘 [m7.md](m7.md) 与 `batch5/` 四篇 ADR，锁定精确删除清单与契约边界。
+- **M7-1（底座 + 解析 + 表格计算）**：清理重复格式表/窄白名单/未挂载僵尸包 `packages/plugins/office`；建 `workdsh-asset-core` 单源内核（含 GB18030 解码回退与 `sha256` 派生缓存）；按 `id: attachment-local` 顶替官方实现（保留原件 + 文档分页工具 `asset_read` + 表格无损派生）；落地 `table_inspect` + `table_exec` 双模计算（支持会话直传即算与跨表联查），并实测 `libreoffice-kit` Linux/openEuler `wasm` 边界。
+- **M7-2（引用重写 + 公文配方）**：删除 `CitationRegistry` 与正则反推逻辑，改为稳定句柄 + 落定端确定性 `[1]..[m]` 重编号（保持 `ui-chat` 零改动，复用 `turnTail`）；扩展 `DocTemplate` 内建 `draftRecipe`，在 `conversation.input.left` 挂模板按钮与二级弹窗直填当前会话草稿。
+- **M7-3（A 档空间合体 + M6 升级）**：合并 `library` 与 `knowledge` 为统一资产空间（`my` 含基础多媒体原件/草稿版本/交付物 + `team` 共享 + 正交 `knowledgeIndex` 开关，预留 `grant` 扩展位）；迁入 `projects` / `quality-analysis`；提供一次性幂等离线工具 `migrate-m6-to-m7` 无损迁入 M6 实例数据；删除旧双胞胎代码。
+
+验收：
+- `pnpm check`、`check:composition`、`check:desktop-dsh-alignment`、`check:web-dsh-alignment` 及新增内核/表计算/引用/迁移单测全绿。
+- 全仓格式白名单与解码仅存 `workdsh-asset-core` 一处；`CitationRegistry` 与硬编码公文单行提示词已清零。
+- **Web 多成员 + Desktop 双壳真浏览器验收** + **M6 副本幂等迁移与海光/openEuler 离线核验**：详见 [m7.md](m7.md) 第 3 节。
+
+---
+
+## 后续方向（M8+，按需排期）
+
+M8 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不要直接进代码。
 
 候选方向，按依赖顺序：
 
-- **共享内容根 + 发布 API**：`<instance>/shared/` 以固定名字的普通工作区出现在每个成员侧栏，默认只读，`edit` / `manage` 通过「发布」动作（API + 审计）写入。依赖资源级 grant 模型。
-- **资源级 grant**：`read ⊂ edit ⊂ manage`，对象级授权，与角色正交。已拍板未实现，接口位在 `/admin/shared*`。
+- **资源级 grant**：`read ⊂ edit ⊂ manage`，对象级授权，与角色正交，直接挂在 M7 统一资产空间节点上，接口位在 `/admin/shared*`。
 - **技能面板**：`/admin/skills/*`，组织级技能启停与导入清单。
 - **插件审计**：当前只有「组合摘要变化时记 `plugins.changed`」的近似，安装发生在成员 Host 内，前台看不到调用。
 - **真隔离选项**：每成员一个 OS 账户或容器（见 [B1-002](../adr/batch1/B1-002：隔离单位是进程与DSH_HOME而非principal.md) 的代价）。
@@ -178,7 +196,7 @@ M7 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不�
 
 现在任何人不能对自己执行成员动作，所以改密只能由上级重签。自助改密需要「当前口令」验证；限流为零（79 bit 的一次性口令打不穿，但成员自设弱口令是真实风险），失败计数退避留作可选。
 
-## 成员磁盘配额
+## 成员磁盘配额：低优先级
 
 成员能把任意大的文件传上服务器，目前没有配额。属运维缺口。
 
