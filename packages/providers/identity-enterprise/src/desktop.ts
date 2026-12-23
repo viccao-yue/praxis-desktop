@@ -5,6 +5,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller';
 import { EnterpriseMemberIdentity } from './member-identity.js';
 import { DesktopAuthority, type EnterpriseDesktopConfig } from './desktop-authority.js';
 import { DesktopBodySync, observeDesktopSessions } from './desktop-body-sync.js';
+import { syncDesktopTooling, toolingStateFile } from './desktop-tooling.js';
 export type { EnterpriseDesktopConfig } from './desktop-authority.js';
 
 declare module '@deepseek-ai/cordis' { interface Context { workdshIdentity: IdentityService; workdshEnterprise: EnterpriseService } }
@@ -23,13 +24,14 @@ export default class EnterpriseDesktopIdentity extends Service implements Identi
   private readonly authority: DesktopAuthority;
   private sync?: DesktopBodySync;
   private syncError = '正文同步组件尚未就绪。';
+  private toolingTimer?: ReturnType<typeof setInterval>;
 
   constructor(ctx: Context, config: EnterpriseDesktopConfig) {
     super(ctx, 'workdshIdentity');
     this.authority = new DesktopAuthority(Object.freeze({ ...config }));
     ctx.plugin(EnterpriseTransport, this);
 
-    ctx.effect(() => () => { this.identity?.revoke(); this.authority.close(); this.sync?.close(); }, 'workdsh.enterprise-desktop.authority');
+    ctx.effect(() => () => { this.identity?.revoke(); this.authority.close(); this.sync?.close(); if (this.toolingTimer) clearInterval(this.toolingTimer); }, 'workdsh.enterprise-desktop.authority');
     const register = (path: string, methods: Array<'GET' | 'POST'>, fetch: (request: Request) => Promise<Response>) => {
       ctx.effect(() => ctx.connection.fetch.register({ path, methods, requestBody: 'buffered', fetch }), `workdsh.enterprise-desktop.${path}`);
     };
@@ -71,6 +73,22 @@ export default class EnterpriseDesktopIdentity extends Service implements Identi
         this.sync = sync; observeDesktopSessions(ready, sync);
         ready.effect(() => () => { if (this.sync === sync) this.sync = undefined; }, 'workdsh.enterprise-desktop.sync-owner');
       } catch { this.syncError = '正文同步初始化失败；请检查企业认证及受保护的本机同步文件。'; }
+    });
+    this.ctx.inject(['workdshConnectors', 'workdshSkills'], async ready => {
+      const apply = async () => {
+        try {
+          await this.resolve();
+          await syncDesktopTooling(
+            this.authority,
+            (ready as Context & { workdshConnectors: { syncOrganization?(servers: readonly unknown[]): Promise<readonly string[]> } }).workdshConnectors,
+            (ready as Context & { workdshSkills: { detail(name: string): Promise<{ revision?: string; state?: string; document?: string } | undefined>; update(request: { name: string; document: string; expectedRevision: string }): Promise<unknown>; saveDraft(request: { name: string; document: string; scope?: 'shared-agents' | 'profile' }): Promise<{ id: string; revision: string }>; publishDraft(id: string, expectedRevision: string): Promise<unknown>; setEnabled(name: string, enabled: boolean): Promise<unknown> } }).workdshSkills,
+            toolingStateFile(this.authority.config.authFile),
+          );
+        } catch { /* Keep the last applied organization tools if the pull fails. */ }
+      };
+      await apply();
+      this.toolingTimer = setInterval(() => { void apply(); }, 30_000);
+      ready.effect(() => () => { if (this.toolingTimer) { clearInterval(this.toolingTimer); this.toolingTimer = undefined; } }, 'workdsh.enterprise-desktop.tooling');
     });
   }
   async enterpriseIdentity(signal?: AbortSignal) {

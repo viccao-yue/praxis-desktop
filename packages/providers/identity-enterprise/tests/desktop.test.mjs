@@ -29,6 +29,7 @@ async function fixture() {
     if (request.url === '/auth/me') return send({ id: state.member, organizationId: state.organization, deviceId: state.device, backendUrl: state.backend,
       role: state.role, mustChangePassword: state.mustChangePassword, displayName: 'Member A', organizationName: 'Company A', email: 'a@company.example', unexpected: 'not-relayed' });
     if (request.url === '/api/extensions/reports/list') return send({ reports: ['demo'] });
+    if (request.url === '/api/member/tooling') return send({ fingerprint: 'tooling-1', mcps: [{ id: 'filesystem', transport: 'stdio', command: 'npx' }], skills: [{ id: 'code-review', body: '# review' }] });
     if (!request.url.startsWith('/visible-sessions/ingest')) return send({}, 404);
     const id = new URL(request.url, 'http://127.0.0.1').searchParams.get('sessionId');
     if (request.method === 'DELETE') {
@@ -98,6 +99,10 @@ test('authority requires a protected non-symlink file, literal loopback and immu
     await writeFile(f.config.authFile, JSON.stringify(f.file));
     await assert.rejects(f.authority.body('POST', 'session-a', { deviceId: 'other', sessionId: 'session-a' }), /binding/);
     assert.equal(f.state.posts.length, 0);
+    await writeFile(f.config.authFile, JSON.stringify(f.file), { mode: 0o600 });
+    const tooling = await f.authority.tooling();
+    assert.equal(tooling.fingerprint, 'tooling-1');
+    assert.equal(tooling.mcps[0].id, 'filesystem');
   } finally { f.authority.close(); await f.close(); }
 });
 
