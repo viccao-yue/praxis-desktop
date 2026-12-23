@@ -67,7 +67,7 @@ RUN set -eu; \
   rm -rf /opt/staging/app/apps/web/node_modules /opt/staging/app/apps/web/tests; \
   cp -a /src/packages/instance /opt/staging/app/packages/; \
   rm -rf /opt/staging/app/packages/instance/node_modules /opt/staging/app/packages/instance/tests; \
-  cp /src/scripts/migrate-legacy-web.mjs /src/scripts/migrate-m6-to-m7.mjs /opt/staging/app/scripts/; \
+  cp /src/scripts/migrate-legacy-web.mjs /src/scripts/migrate-m6-to-m7.mjs /src/scripts/repair-instance-paths.mjs /opt/staging/app/scripts/; \
   cp -a /src/scripts/migration /opt/staging/app/scripts/; \
   mkdir -p /opt/staging/app/packages/asset-core/dist; \
   cp /src/packages/asset-core/package.json /opt/staging/app/packages/asset-core/; \
@@ -106,8 +106,8 @@ RUN set -eu; \
   rm -rf /var/lib/apt/lists/*; \
   groupadd --gid "${KAIWU_GID}" kaiwu || true; \
   useradd --uid "${KAIWU_UID}" --gid "${KAIWU_GID}" --home-dir /home/kaiwu-runner --create-home --shell /bin/bash kaiwu || true; \
-  mkdir -p /home/kaiwu-runner /var/lib/kaiwu-instance /var/lib/kaiwu-neo /opt/kaiwu; \
-  chown -R "${KAIWU_UID}:${KAIWU_GID}" /home/kaiwu-runner /var/lib/kaiwu-instance /var/lib/kaiwu-neo
+  mkdir -p /home/kaiwu-runner /var/lib/kaiwu-instance /opt/kaiwu; \
+  chown -R "${KAIWU_UID}:${KAIWU_GID}" /home/kaiwu-runner /var/lib/kaiwu-instance
 
 COPY --from=builder /opt/staging/workdsh-runtime /opt/kaiwu/workdsh-runtime
 COPY --from=builder /opt/staging/app /opt/kaiwu/app

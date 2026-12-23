@@ -777,6 +777,29 @@ cmd_migrate() {
   say "下一步：执行 ./deploy.sh 一键拉起新服务（可先看迁移报告确认无误后启动）。"
 }
 
+cmd_repair_paths() {
+  require_docker
+  init_defaults
+  ensure_images_loaded 0
+  [ -d "$KAIWU_INSTANCE_DIR" ] || die "实例目录 ${KAIWU_INSTANCE_DIR} 不存在，请先检查 ${ENV_FILE} 中的 KAIWU_INSTANCE_DIR。"
+  local dry_run=0
+  local extra_args=()
+  for arg in "$@"; do
+    case "$arg" in
+      --dry-run) dry_run=1; extra_args+=(--dry-run) ;;
+      --json) extra_args+=(--json) ;;
+      *) die "repair-paths 未知参数：${arg}（仅支持 --dry-run / --json）" ;;
+    esac
+  done
+  if [ "$dry_run" -eq 0 ] && [ -n "$(docker ps -q --filter 'name=^/kaiwu-praxis$' 2>/dev/null || true)" ]; then
+    die "kaiwu-praxis 正在运行！执行路径写入修复前请先运行 ./deploy.sh stop 停服，避免成员 Host 内存缓存回写覆盖；只读检查请加 --dry-run。"
+  fi
+  docker run --rm --user 1000:1000 \
+    -v "${KAIWU_INSTANCE_DIR}:/var/lib/kaiwu-instance:Z" \
+    "$KAIWU_WEB_IMAGE" \
+    node scripts/repair-instance-paths.mjs --instance /var/lib/kaiwu-instance "${extra_args[@]}"
+}
+
 cmd_upgrade() {
   require_docker
   init_defaults
@@ -819,6 +842,7 @@ kaiwu praxis-neo Docker 一键部署与运维脚本
   ./deploy.sh load                        仅校验并导入当前目录的离线镜像包
   ./deploy.sh scan --source <dir> [...]   仅只读盘点老版数据（不写任何目录）
   ./deploy.sh migrate --source <dir> ...  老版离线交互迁移（须在首次启动新服务之前执行）
+  ./deploy.sh repair-paths [--dry-run]    修复历史错位的工作区与会话 cwd 路径（写入前须先 stop）
   ./deploy.sh upgrade [tarball]           导入新版镜像包并滚动升级（零数据丢失）
 
 常用部署选项（deploy / up）:
@@ -864,6 +888,8 @@ case "$SUBCMD" in
     shift; cmd_scan "$@" ;;
   migrate)
     shift; cmd_migrate "$@" ;;
+  repair-paths)
+    shift; cmd_repair_paths "$@" ;;
   upgrade)
     shift; cmd_upgrade "$@" ;;
   help|-h|--help)

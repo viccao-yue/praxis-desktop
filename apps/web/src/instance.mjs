@@ -47,6 +47,10 @@ import {
 } from 'workdsh-instance'
 import { assertMemberId, findMember, readRoster } from './roster.mjs'
 import { COMPOSITION, MEMBER_BUNDLES, REPOSITORY_ROOT } from './composition.mjs'
+import {
+  memberNeedsWorkspacePathRepair,
+  repairMemberWorkspacePaths,
+} from '../../../scripts/migration/repair-workspace-paths.mjs'
 
 export { assertMemberId }
 /** The shared composition every member host boots; Desktop ships the same one. */
@@ -409,6 +413,13 @@ export function prepareMemberInstance(layout, memberId) {
   // The first-use Workspace root exists up front: the controller creates its leaf
   // directory lazily, but the root is this member's, never the host account's.
   mkdirSync(layout.memberDocuments(memberId), { recursive: true })
+  mkdirSync(join(layout.memberDocuments(memberId), 'deepseek-harness', 'default-workspace'), { recursive: true })
+  // Self-heal stale member workspace / session cwd prefixes (e.g. after moving an
+  // instance directory or upgrading an instance migrated with an old target prefix).
+  // Fast O(1) check returns immediately when paths already match `home`.
+  if (memberNeedsWorkspacePathRepair(home, memberId, home)) {
+    repairMemberWorkspacePaths({ memberHome: home, memberId, targetMemberHome: home })
+  }
   // Each member gets an isolated DSH_AGENTS_HOME inside their own home.
   mkdirSync(join(home, 'agents'), { recursive: true })
   // The shared asset space & immutable derived cache exist before any member host opens them.

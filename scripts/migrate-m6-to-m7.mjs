@@ -35,6 +35,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
 import { extensionToSpec } from '../packages/asset-core/dist/formats.js';
+import { repairInstanceWorkspacePaths } from './migration/repair-workspace-paths.mjs';
 
 const MANIFEST_FILE = '.m6-to-m7-manifest.json';
 const REPORT_FILE = 'migration-report.json';
@@ -358,21 +359,23 @@ function copyInstanceCoreFiles(srcRoot, dstRoot, dryRun) {
 function parseCliArgs(argv) {
   let source;
   let target;
+  let runtimeRoot;
   let dryRun = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--source') source = argv[++i];
     else if (arg === '--target') target = argv[++i];
+    else if (arg === '--runtime-root') runtimeRoot = argv[++i];
     else if (arg === '--dry-run') dryRun = true;
     else throw new Error(`Unknown argument: ${arg}`);
   }
   if (!source || !target) {
-    throw new Error('Usage: node scripts/migrate-m6-to-m7.mjs --source <m6-instance-dir> --target <m7-instance-dir> [--dry-run]');
+    throw new Error('Usage: node scripts/migrate-m6-to-m7.mjs --source <m6-instance-dir> --target <m7-instance-dir> [--runtime-root <dir>] [--dry-run]');
   }
-  return { source: resolve(source), target: resolve(target), dryRun };
+  return { source: resolve(source), target: resolve(target), runtimeRoot, dryRun };
 }
 
-export function migrateM6ToM7({ source, target, dryRun = false }) {
+export function migrateM6ToM7({ source, target, runtimeRoot, dryRun = false }) {
   const srcRoot = resolve(source);
   const dstRoot = resolve(target);
   if (!existsSync(srcRoot)) {
@@ -795,6 +798,26 @@ export function migrateM6ToM7({ source, target, dryRun = false }) {
       }
     }
   }
+
+  // ── 3. Normalize stale member workspace & session cwd paths to target runtime root ─
+  const effectiveRuntimeRoot = runtimeRoot ?? dstRoot;
+  const pathRepair = repairInstanceWorkspacePaths({
+    instanceDir: dryRun ? srcRoot : dstRoot,
+    targetRoot: effectiveRuntimeRoot,
+    dryRun,
+  });
+  report.workspacePathsRepaired = {
+    targetRoot: pathRepair.targetRoot,
+    membersChanged: pathRepair.membersChanged,
+    workspaceFilesRewritten: pathRepair.workspaceFilesRewritten,
+    sessionsRewritten: pathRepair.sessionsRewritten,
+    sessionDirsMoved: pathRepair.sessionDirsMoved,
+    projCacheRewritten: pathRepair.projCacheRewritten,
+    expertBindingsRewritten: pathRepair.expertBindingsRewritten,
+    defaultWorkspacesEnsured: pathRepair.defaultWorkspacesEnsured,
+    warnings: pathRepair.warnings,
+    errors: pathRepair.errors,
+  };
 
   report.vectorGenerations = [...vectorGenSet].sort();
   report.finishedAt = new Date().toISOString();
