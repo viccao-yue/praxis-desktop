@@ -67,8 +67,11 @@ RUN set -eu; \
   rm -rf /opt/staging/app/apps/web/node_modules /opt/staging/app/apps/web/tests; \
   cp -a /src/packages/instance /opt/staging/app/packages/; \
   rm -rf /opt/staging/app/packages/instance/node_modules /opt/staging/app/packages/instance/tests; \
-  cp /src/scripts/migrate-legacy-web.mjs /opt/staging/app/scripts/; \
+  cp /src/scripts/migrate-legacy-web.mjs /src/scripts/migrate-m6-to-m7.mjs /opt/staging/app/scripts/; \
   cp -a /src/scripts/migration /opt/staging/app/scripts/; \
+  mkdir -p /opt/staging/app/packages/asset-core/dist; \
+  cp /src/packages/asset-core/package.json /opt/staging/app/packages/asset-core/; \
+  cp /src/packages/asset-core/dist/formats.js /opt/staging/app/packages/asset-core/dist/; \
   YAML_DIR="$(node -e "const path=require('node:path');console.log(path.dirname(require.resolve('yaml/package.json',{paths:['/src/packages/instance/node_modules','/src/node_modules']})))")"; \
   cp -rL "$YAML_DIR" /opt/staging/app/node_modules/yaml; \
   ln -s ../packages/instance /opt/staging/app/node_modules/workdsh-instance; \

@@ -33,6 +33,7 @@ import {
 } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import YAML from 'yaml';
 import { extensionToSpec } from '../packages/asset-core/dist/formats.js';
 
 const MANIFEST_FILE = '.m6-to-m7-manifest.json';
@@ -241,8 +242,60 @@ function isReplacedLegacyPath(relPosix) {
  * `audit.jsonl`, `profile/`, member sessions/documents/agents/official-docs/other storages)
  * into `--target` so the output directory is directly bootable as an M7 instance.
  */
+function extractAndStripLegacyCordisPatch(rawYaml) {
+  let docs;
+  try {
+    docs = YAML.parse(rawYaml);
+  } catch {
+    return { strippedYaml: rawYaml, retrievalConfig: undefined };
+  }
+  if (!Array.isArray(docs)) return { strippedYaml: rawYaml, retrievalConfig: undefined };
+  let retrievalConfig;
+  const kept = [];
+  for (const entry of docs) {
+    const id = typeof entry?.id === 'string' ? entry.id : '';
+    const pkgName = typeof entry?.name === 'string' ? entry.name : '';
+    if (REMOVED_M6_BUNDLES.has(pkgName) || id === 'workdsh-knowledge' || id === 'workdsh-library') {
+      const cfg = entry?.config;
+      if (cfg && typeof cfg === 'object') {
+        const next = {};
+        const embEndpoint = typeof cfg.embeddingEndpoint === 'string' ? cfg.embeddingEndpoint.trim() : '';
+        if (embEndpoint) {
+          next.embedding = {
+            protocol: cfg.embeddingProtocol === 'custom' ? 'custom' : 'openai-compatible',
+            endpoint: embEndpoint,
+            ...(typeof cfg.embeddingModel === 'string' && cfg.embeddingModel.trim() ? { model: cfg.embeddingModel.trim() } : {}),
+            ...(typeof cfg.embeddingCredentialRef === 'string' && cfg.embeddingCredentialRef.trim() ? { credentialRef: cfg.embeddingCredentialRef.trim() } : {}),
+            ...(typeof cfg.embeddingTimeoutMs === 'number' && cfg.embeddingTimeoutMs > 0 ? { timeoutMs: cfg.embeddingTimeoutMs } : {}),
+            ...(cfg.embeddingAllowSelfSignedTls === true ? { allowSelfSignedTls: true } : {}),
+          };
+        }
+        const rerankEndpoint = typeof cfg.rerankEndpoint === 'string' ? cfg.rerankEndpoint.trim() : '';
+        if (rerankEndpoint) {
+          next.rerank = {
+            protocol: cfg.rerankProtocol === 'cohere-compatible' ? 'cohere-compatible' : 'custom',
+            endpoint: rerankEndpoint,
+            ...(typeof cfg.rerankModel === 'string' && cfg.rerankModel.trim() ? { model: cfg.rerankModel.trim() } : {}),
+            ...(typeof cfg.rerankCredentialRef === 'string' && cfg.rerankCredentialRef.trim() ? { credentialRef: cfg.rerankCredentialRef.trim() } : {}),
+            ...(typeof cfg.rerankTimeoutMs === 'number' && cfg.rerankTimeoutMs > 0 ? { timeoutMs: cfg.rerankTimeoutMs } : {}),
+            ...(cfg.rerankAllowSelfSignedTls === true ? { allowSelfSignedTls: true } : {}),
+          };
+        }
+        if (next.embedding || next.rerank) retrievalConfig = next;
+      }
+      continue;
+    }
+    kept.push(entry);
+  }
+  return {
+    strippedYaml: kept.length > 0 ? YAML.stringify(kept) : '[]\n',
+    retrievalConfig,
+  };
+}
+
 function copyInstanceCoreFiles(srcRoot, dstRoot, dryRun) {
   let copied = 0;
+  let migratedRetrievalConfig;
   const walk = (dir) => {
     for (const entry of readdirSync(dir)) {
       const srcPath = join(dir, entry);
@@ -258,6 +311,17 @@ function copyInstanceCoreFiles(srcRoot, dstRoot, dryRun) {
       }
       if (!st.isFile()) continue;
       if (existsSync(dstPath)) continue; // idempotent rerun preserves existing target files
+      if (relPosix === 'profile/cordis.patch.yml') {
+        const raw = readFileSync(srcPath, 'utf8');
+        const { strippedYaml, retrievalConfig } = extractAndStripLegacyCordisPatch(raw);
+        if (retrievalConfig) migratedRetrievalConfig = retrievalConfig;
+        if (!dryRun) {
+          mkdirSync(dirname(dstPath), { recursive: true });
+          writeAtomic(dstPath, strippedYaml);
+        }
+        copied += 1;
+        continue;
+      }
       if (!dryRun) {
         mkdirSync(dirname(dstPath), { recursive: true });
         if (relPosix === 'profile/package.json') {
@@ -277,7 +341,13 @@ function copyInstanceCoreFiles(srcRoot, dstRoot, dryRun) {
     }
   };
   walk(srcRoot);
-  return copied;
+  if (migratedRetrievalConfig && !dryRun) {
+    const cfgPath = join(dstRoot, 'shared', 'assets', 'index', 'retrieval-config.json');
+    if (!existsSync(cfgPath)) {
+      writeAtomic(cfgPath, JSON.stringify(migratedRetrievalConfig, null, 2));
+    }
+  }
+  return { copied, retrievalConfigMigrated: Boolean(migratedRetrievalConfig) };
 }
 
 function parseCliArgs(argv) {
@@ -341,7 +411,9 @@ export function migrateM6ToM7({ source, target, dryRun = false }) {
   };
 
   // ── 0. Copy remaining M6 instance files so `--target` is directly bootable ─
-  report.instanceFilesCopied = copyInstanceCoreFiles(srcRoot, dstRoot, dryRun);
+  const coreCopy = copyInstanceCoreFiles(srcRoot, dstRoot, dryRun);
+  report.instanceFilesCopied = coreCopy.copied;
+  report.retrievalConfigMigrated = coreCopy.retrievalConfigMigrated;
 
   const vectorGenSet = new Set();
   const teamRoot = join(dstRoot, 'shared', 'assets');
