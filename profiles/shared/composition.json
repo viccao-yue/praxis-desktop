@@ -16,6 +16,7 @@
   ],
   "officialBundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"],
   "productBundles": [
+    "workdsh-plugin-assets",
     "workdsh-plugin-connectors",
     "workdsh-plugin-experts",
     "workdsh-plugin-library",

@@ -1,0 +1,54 @@
+{
+  "name": "workdsh-asset-core",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Single source of truth for asset format registry, text decoding (UTF-8/GB18030), safe ZIP budgets, document conversion, lossless tabular derivation, SQLite mirrors, and sha256 immutable derived cache.",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./formats": {
+      "types": "./dist/formats.d.ts",
+      "default": "./dist/formats.js"
+    },
+    "./decode": {
+      "types": "./dist/decode.d.ts",
+      "default": "./dist/decode.js"
+    },
+    "./zip": {
+      "types": "./dist/zip.d.ts",
+      "default": "./dist/zip.js"
+    },
+    "./tabular": {
+      "types": "./dist/tabular.d.ts",
+      "default": "./dist/tabular.js"
+    },
+    "./cache": {
+      "types": "./dist/cache.d.ts",
+      "default": "./dist/cache.js"
+    },
+    "./licenses": "./dist/THIRD-PARTY-LICENSES.txt",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node ../../packages/tooling/scripts/build-asset-core.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "pnpm run build && node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "exceljs": "4.4.0",
+    "jszip": "3.10.1",
+    "papaparse": "5.7.0",
+    "pdfjs-dist": "5.4.624",
+    "saxes": "5.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.0",
+    "@types/papaparse": "5.5.2"
+  }
+}

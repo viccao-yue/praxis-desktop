@@ -8,7 +8,8 @@ import type {
   ActorContext, IdentityService, LibraryAsset, LibraryAssetKind, LibraryAssetStatus, LibraryDraft, LibraryContentDraft, LibrarySaveContentDraftInput, LibraryArchiveContentDraftInput, LibraryImportInput, LibraryOriginalRevisionInput, LibraryNode, LibraryRevision,
   LibrarySearchFilters, LibrarySearchHit, LibraryService, LibrarySpace, LibraryTaskReference, LibraryTreeEntry, ResourceOwner,
 } from 'workdsh-contracts';
-import { convertToMarkdown, type ConversionResult } from 'workdsh-converters';
+import { convertToMarkdown, type ConversionResult } from 'workdsh-asset-core';
+import { DEFAULT_MEDIA_TYPES, INDEXABLE_EXTENSION_KINDS } from 'workdsh-asset-core/formats';
 import { libraryDomainSpec, stateKey, type LibraryState } from '../storage/domain.js';
 
 declare module '@deepseek-ai/cordis' { interface Context { workdshLibrary: LibraryService; workdshIdentity: IdentityService; } }
@@ -32,15 +33,6 @@ const cleanName = (value: string): string => {
   const name = value.trim();
   if (!name || name.length > 256 || name === '.' || name === '..' || /[\/\\\u0000-\u001f]/.test(name)) throw new Error('library/invalid-name');
   return name;
-};
-const extensionKinds: Readonly<Record<string, LibraryAssetKind>> = {
-  '.md': 'markdown', '.markdown': 'markdown', '.txt': 'text', '.pdf': 'pdf', '.docx': 'docx', '.pptx': 'pptx', '.html': 'html', '.htm': 'html', '.csv': 'csv', '.xlsx': 'xlsx',
-};
-const defaultMediaTypes: Readonly<Record<LibraryAssetKind, string>> = {
-  markdown: 'text/markdown', text: 'text/plain', pdf: 'application/pdf',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  html: 'text/html', csv: 'text/csv', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 };
 
 export interface LibraryManagerOptions { readonly root?: string; readonly maxBytes?: number; readonly maxTotalBytes?: number; readonly maxSelectionBytes?: number; readonly maxSelectionAssets?: number; readonly converter?: typeof convertToMarkdown; }
@@ -109,7 +101,7 @@ export class LibraryManager extends Service implements LibraryService {
       if (!input.bytes.byteLength || input.bytes.byteLength > this.maxBytes) throw new Error('library/file-size');
       if (Object.values(state.revisions).reduce((total, revision) => total + revision.originalByteLength, 0) + input.bytes.byteLength > this.maxTotalBytes) throw new Error('library/quota-exceeded');
       signal?.throwIfAborted();
-      const kind = extensionKinds[extname(name).toLowerCase()];
+      const kind = INDEXABLE_EXTENSION_KINDS[extname(name).toLowerCase()];
       if (!kind) throw new Error('library/unsupported-format');
       // PDF.js transfers/detaches its input buffer. Keep the authoritative original
       // and the caller-owned buffer intact by converting an independent copy.
@@ -135,7 +127,7 @@ export class LibraryManager extends Service implements LibraryService {
       } catch (cause) { await rm(temporaryDirectory, { recursive: true, force: true }); throw cause; }
       const owner = this.owner(actor);
       const node: LibraryNode = { id: nodeId, spaceId: state.space.id, ...(input.parentId ? { parentId: input.parentId } : {}), kind: 'asset', name, assetId, createdAt: timestamp, updatedAt: timestamp };
-      const asset: LibraryState['assets'][string] = { id: assetId, spaceId: state.space.id, nodeId, kind, mediaType: input.mediaType?.trim() || defaultMediaTypes[kind], byteLength: input.bytes.byteLength, owner, status: 'active', currentRevisionId: revisionId, source: input.source ?? 'upload', ...(input.sourceTaskId ? { sourceTaskId: input.sourceTaskId } : {}), createdAt: timestamp, updatedAt: timestamp };
+      const asset: LibraryState['assets'][string] = { id: assetId, spaceId: state.space.id, nodeId, kind, mediaType: input.mediaType?.trim() || DEFAULT_MEDIA_TYPES[kind], byteLength: input.bytes.byteLength, owner, status: 'active', currentRevisionId: revisionId, source: input.source ?? 'upload', ...(input.sourceTaskId ? { sourceTaskId: input.sourceTaskId } : {}), createdAt: timestamp, updatedAt: timestamp };
       const revision: LibraryState['revisions'][string] = { id: revisionId, assetId, number: 1, originalSha256: sha256(originalBytes), contentSha256: sha256(converted.markdown), originalByteLength: originalBytes.byteLength, originalRelativePath, contentRelativePath, conversionStatus, conversionWarnings: [...converted.warnings], createdBy: actor.principalId, createdAt: timestamp };
       const next: LibraryState = { ...state, space: { ...state.space, updatedAt: timestamp }, nodes: { ...state.nodes, [nodeId]: node }, assets: { ...state.assets, [assetId]: asset }, revisions: { ...state.revisions, [revisionId]: revision }, receipts: { ...state.receipts, [input.operationId]: { operationId: input.operationId, assetId, revisionId, nodeId, inputSha256 } } };
       // Preserve immutable files if the storage commit acknowledgement is lost.

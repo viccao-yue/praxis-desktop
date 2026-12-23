@@ -24,7 +24,7 @@
     "locale/*.json"
   ],
   "scripts": {
-    "build": "pnpm --filter workdsh-contracts build && pnpm --filter workdsh-ui build && tsc -p tsconfig.json && node ../../../packages/tooling/scripts/build-projects.mjs",
+    "build": "pnpm --filter workdsh-contracts build && pnpm --filter workdsh-asset-core build && pnpm --filter workdsh-ui build && tsc -p tsconfig.json && node ../../../packages/tooling/scripts/build-projects.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "pnpm -r run build && node --test tests/*.test.mjs"
   },
@@ -69,6 +69,7 @@
     "@types/node": "22.19.0",
     "@types/react": "19.2.14",
     "react": "19.2.4",
+    "workdsh-asset-core": "workspace:*",
     "workdsh-contracts": "workspace:*",
     "workdsh-ui": "workspace:*",
     "@deepseek-ai/dsh-client-ui-renderer": "0.2.2-rc.5",

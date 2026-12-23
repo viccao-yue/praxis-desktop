@@ -1,2 +1,0 @@
-{"compilerOptions":{
-    "rootDir": "src","target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","jsx":"react","strict":true,"skipLibCheck":true,"allowJs":true,"checkJs":false,"noEmit":true},"include":["src/**/*"]}

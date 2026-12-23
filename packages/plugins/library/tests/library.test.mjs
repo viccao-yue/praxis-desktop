@@ -242,7 +242,7 @@ test('CSV and XLSX import preserve originals, search cells and supply task conte
 });
 
 test('tabular extraction reports truncation and never evaluates formulas', async () => {
-  const { extractTabularText } = await import('workdsh-tabular');
+  const { extractTabularText } = await import('workdsh-asset-core');
   const text = '名称,备注\n客户,"换行\n含|<script>"\n';
   const utf16 = new Uint8Array(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, 'utf16le')]));
   const decoded = await extractTabularText('csv', utf16);
@@ -256,13 +256,13 @@ test('tabular extraction reports truncation and never evaluates formulas', async
   await assert.rejects(extractTabularText('csv', utf16, controller.signal), { name: 'AbortError' });
 });
 
-test('Library release imports tabular extraction without an unpublished Office runtime dependency', async () => {
+test('Library release bundles asset-core without an unpublished Office runtime dependency', async () => {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(manifest.dependencies['workdsh-plugin-office'], undefined);
   assert.equal(manifest.devDependencies['workdsh-plugin-office'], undefined);
-  assert.equal(manifest.devDependencies['workdsh-tabular'], 'workspace:*');
+  assert.equal(manifest.devDependencies['workdsh-asset-core'], 'workspace:*');
   const host = await readFile(new URL('../dist/index.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(host, /(?:from\s*|import\s*\()\s*["'](?:workdsh-plugin-office|workdsh-tabular)/);
+  assert.doesNotMatch(host, /(?:from\s*|import\s*\()\s*["'](?:workdsh-plugin-office|workdsh-tabular|workdsh-asset-core)/);
 });
 
 test('original revision save preserves history, rejects stale writes and restores exact retry receipts',async()=>{

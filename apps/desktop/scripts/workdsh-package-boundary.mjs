@@ -1,6 +1,7 @@
 // Review this inventory when the kaiwu release adds or removes a package.
 // Only product packages are selected or exposed by the default personal Profile.
 export const PRODUCT_PACKAGES = Object.freeze([
+  'workdsh-plugin-assets',
   'workdsh-plugin-connectors',
   'workdsh-plugin-experts',
   'workdsh-plugin-library',
@@ -90,6 +91,7 @@ export const RELEASE_PACKAGES = Object.freeze([
   'workdsh-provider-browser-session',
   'workdsh-plugin-audit',
   'workdsh-plugin-access',
+  'workdsh-plugin-assets',
   'workdsh-plugin-skills',
   'workdsh-plugin-experts',
   'workdsh-plugin-connectors',
@@ -108,6 +110,7 @@ export const PACKAGE_DIRECTORIES = Object.freeze({
   'workdsh-provider-browser-session': './providers/browser-session',
   'workdsh-plugin-audit': './plugins/audit',
   'workdsh-plugin-access': './plugins/access',
+  'workdsh-plugin-assets': './plugins/assets',
   'workdsh-plugin-skills': './plugins/skills',
   'workdsh-plugin-experts': './plugins/experts',
   'workdsh-plugin-connectors': './plugins/connectors',

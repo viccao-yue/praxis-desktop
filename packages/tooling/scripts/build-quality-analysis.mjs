@@ -5,7 +5,7 @@ import {dirname,relative,join} from 'node:path';
 const root=new URL('../../../packages/plugins/quality-analysis/',import.meta.url);
 const manifest=JSON.parse(await readFile(new URL('package.json',root),'utf8'));
 const external=Object.keys({...manifest.dependencies,...manifest.peerDependencies});
-await copyFile(new URL('../../../packages/tabular/dist/THIRD-PARTY-LICENSES.txt',import.meta.url),new URL('dist/THIRD-PARTY-LICENSES.txt',root));
+await copyFile(new URL('../../../packages/asset-core/dist/THIRD-PARTY-LICENSES.txt',import.meta.url),new URL('dist/THIRD-PARTY-LICENSES.txt',root));
 for(const name of ['index','runtime/artifact-worker','runtime/analysis-worker','runtime/csv-worker','runtime/xlsx-worker']) {
  const outfile=name==='index'?'index':name.split('/').at(-1);
  await build({entryPoints:[fileURLToPath(new URL('src/'+name+'.ts',root))],outfile:fileURLToPath(new URL('dist/'+outfile+'.js',root)),bundle:true,platform:'node',format:'esm',external});

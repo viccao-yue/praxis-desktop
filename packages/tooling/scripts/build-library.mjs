@@ -11,12 +11,11 @@ const requireTabular = createRequire(new URL('package.json', entry));
 await build({
   entryPoints: [fileURLToPath(new URL('src/index.ts', entry))],
   bundle: true, format: 'esm', platform: 'node', target: 'node22', packages: 'external',
-  plugins: [{ name: 'shared-tabular-only', setup(builder) {
-    builder.onResolve({ filter: /^workdsh-tabular$/ }, () => ({ path: requireTabular.resolve('workdsh-tabular') }));
-    // `workdsh-converters` 的构建产物内联进本包 dist：安装后不新增运行时依赖。
-    builder.onResolve({ filter: /^workdsh-converters$/ }, () => ({ path: requireTabular.resolve('workdsh-converters') }));
+  plugins: [{ name: 'shared-asset-core', setup(builder) {
+    // Bundle `workdsh-asset-core` into dist so no runtime dependency is added to the profile.
+    builder.onResolve({ filter: /^workdsh-asset-core(?:\/.*)?$/ }, args => ({ path: requireTabular.resolve(args.path) }));
   } }],
   outfile: fileURLToPath(new URL('dist/index.js', entry)),
 });
 
-await copyFile(requireTabular.resolve('workdsh-tabular/licenses'),new URL('dist/THIRD-PARTY-TABULAR-LICENSES.txt',entry));
+await copyFile(requireTabular.resolve('workdsh-asset-core/licenses'), new URL('dist/THIRD-PARTY-TABULAR-LICENSES.txt', entry));
