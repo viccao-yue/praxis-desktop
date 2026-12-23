@@ -13,10 +13,10 @@
 
 ## 决定
 
-1. **工具层彻底废除整数预编号与 `CitationRegistry`**：
+1. **工具层与直喂层统一废除整数预编号，共用稳定短句柄**：
    - 删除 `CitationRegistry` 及其对 `agent/inbox/claimed` 的状态机依赖。
-   - 知识索引检索工具返回**短、不透明、本轮/本调用唯一的引用句柄**（如 `[^r1]`、`[^r2]` 或等价无歧义短 token），在工具结果元数据中绑定 `{ handle, assetId, collectionId, documentName, location, excerpt }`。
-   - 模型在正文中只需原样引用句柄，不再承担「记住并维护跨调用全局整数序列」的心智负担。
+   - `asset_search`、`asset_read`（持久文档精读）、`table_inspect`（持久表计算入口）以及 `agent/pre-step` 直接喂入的单选持久小文档，统一向本轮 `TurnCitationStore` 登记**短、不透明、本轮唯一的引用句柄**（如 `[^r1]`、`[^r2]`），绑定 `{ handle, space, node_id, document_name, location, excerpt }`。
+   - 模型在正文中只需原样引用句柄，不再承担「记住并维护跨调用全局整数序列」的心智负担；即使未调用 `asset_search`（例如单勾一篇小文档直接问答或调 `asset_read` 精读），引用同样走同一落定编译管道。
 2. **落定端单点确定性重编号（编译为严格 `[1]..[m]`）**：
    - 在一轮助手回答落定持久化/对外发布前，由单点纯函数编译器扫描本轮助手正文与本轮检索工具结果元数据：
      - 按句柄在正文中的**首次出现顺序**依次分配 `1, 2, ..., m`（重复引用同一句柄复用同号）；
