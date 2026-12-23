@@ -40,13 +40,37 @@ interface OverlayProps {
   readonly useInput?: <T>(selector: (state: { draft: string; attachmentIds: readonly unknown[]; phase: string }) => T) => T;
 }
 
+function placeCaretAtEnd(editor: HTMLElement): void {
+  editor.focus();
+  if (editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement) {
+    const len = editor.value.length;
+    editor.setSelectionRange(len, len);
+    editor.scrollTop = editor.scrollHeight;
+    return;
+  }
+  const selection = window.getSelection();
+  if (selection) {
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+  editor.scrollTop = editor.scrollHeight;
+}
+
 function focusActiveComposer(): void {
-  window.requestAnimationFrame(() => {
+  const move = () => {
     const editor = document.querySelector<HTMLElement>(
       '[data-slot="conversation.input"] [contenteditable="true"], [contenteditable="true"][role="textbox"], textarea',
     );
-    editor?.focus();
+    if (editor) placeCaretAtEnd(editor);
+  };
+  window.requestAnimationFrame(() => {
+    move();
+    window.requestAnimationFrame(move);
   });
+  window.setTimeout(move, 40);
 }
 
 /**

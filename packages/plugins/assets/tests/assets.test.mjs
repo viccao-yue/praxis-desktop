@@ -617,3 +617,75 @@ test('P1-7: AssetsTurnSources resolves v2 compiled turns, legacy pre-M7 replay, 
   assert.equal(legacyView.cited[0].document_name, '老文档A.pdf');
   assert.equal(legacyView.cited[1].document_name, '老文档B.pdf');
 });
+
+test('M7-5 UX: non-blocking upload on legacy metadataRequired folder, get-node with ancestors, table-preview, and search-detail RPC', async () => {
+  const { UnifiedAssetService, registerAssetsRemote } = await import('../dist/index.js');
+  const root = await mkdtemp(join(tmpdir(), 'kaiwu-m75-'));
+  const myRoot = join(root, 'my');
+  const teamRoot = join(root, 'team');
+  const cacheRoot = join(root, 'cache');
+  const service = new UnifiedAssetService({ myRoot, teamRoot, cacheRoot });
+  const actor = { principalId: 'alice', organizationId: 'org-1' };
+  try {
+    // 1. Folder carrying legacy `metadataRequired` MUST NOT block uploads without metadata
+    const parent = await service.createFolder(actor, 'team', '制度目录', undefined, {
+      enabled: true,
+      metadataRequired: ['department', 'year'],
+    });
+    const child = await service.createFolder(actor, 'team', '子目录', parent.id);
+    const doc = await service.uploadFile(actor, 'team', {
+      name: '规范.md',
+      parentId: child.id,
+      bytes: new TextEncoder().encode('# 预算规范\n\n无需手工填写元数据即可上传。'),
+    });
+    const csv = await service.uploadFile(actor, 'team', {
+      name: '台账.csv',
+      parentId: child.id,
+      bytes: new TextEncoder().encode('区域,金额\n华东,1200\n华南,800\n'),
+    });
+
+    // 2. getTreeEntry returns entry + full ancestor chain for search-hit locate & preview
+    const nodeInfo = service.getTreeEntry('team', doc.id);
+    assert.equal(nodeInfo.entry.id, doc.id);
+    assert.deepEqual(nodeInfo.ancestors.map((a) => a.name), ['制度目录', '子目录']);
+
+    // 3. readTablePreview returns sheet dimensions + sample rows
+    const preview = await service.readTablePreview('team', csv.id);
+    assert.equal(preview.sheets.length, 1);
+    assert.equal(preview.sheets[0].rowCount, 3);
+    assert.equal(preview.sheets[0].colCount, 2);
+    assert.deepEqual(preview.sheets[0].colLetters, ['A', 'B']);
+    assert.deepEqual(preview.sheets[0].sampleRows[0].values, ['区域', '金额']);
+    assert.deepEqual(preview.sheets[0].sampleRows[1].values, ['华东', '1200']);
+
+    // 4. Remote RPC supports `get-node`, `table-preview`, and `search-detail`
+    const routes = new Map();
+    const mockCtx = new Context();
+    mockCtx.provide('connection', { fetch: { register(r) { routes.set(r.path, r); return () => routes.delete(r.path); } } });
+    registerAssetsRemote(mockCtx, service, createHandleRegistry(cacheRoot), { listSession: () => [] });
+    const rpc = routes.get('/api/workdsh-assets');
+    const post = async (endpoint, payload) => {
+      const res = await rpc.fetch(new Request('http://127.0.0.1/api/workdsh-assets', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ endpoint, payload }),
+      }));
+      return res.json();
+    };
+    const rNode = await post('get-node', { space: 'team', nodeId: doc.id });
+    assert.equal(rNode.ok, true);
+    assert.equal(rNode.value.ancestors.length, 2);
+
+    const rTable = await post('table-preview', { space: 'team', nodeId: csv.id });
+    assert.equal(rTable.ok, true);
+    assert.equal(rTable.value.sheets[0].sampleRows.length, 3);
+
+    const rSearch = await post('search-detail', { query: '预算规范', space: 'team' });
+    assert.equal(rSearch.ok, true);
+    assert.equal(rSearch.value.retrievalMode, 'bm25');
+    assert.equal(rSearch.value.hits.length, 1);
+    assert.deepEqual(rSearch.value.warnings, []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

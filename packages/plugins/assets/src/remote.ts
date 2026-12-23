@@ -95,6 +95,14 @@ export function registerAssetsRemote(
           return Response.json(ok(service.list(space, parentId)));
         }
 
+        if (endpoint === 'get-node' && typeof payload.nodeId === 'string') {
+          return Response.json(ok(service.getTreeEntry(space, payload.nodeId)));
+        }
+
+        if (endpoint === 'table-preview' && typeof payload.nodeId === 'string') {
+          return Response.json(ok(await service.readTablePreview(space, payload.nodeId)));
+        }
+
         if (endpoint === 'create-folder' && typeof payload.name === 'string') {
           const parentId = typeof payload.parentId === 'string' && payload.parentId ? payload.parentId : undefined;
           const knowledgeIndex = payload.knowledgeIndex ? asRecord(payload.knowledgeIndex) : undefined;
@@ -167,6 +175,17 @@ export function registerAssetsRemote(
             : undefined;
           const res = await service.searchHybrid({ query: payload.query, space: filterSpace, folderId, topK, metadata }, request.signal);
           return Response.json(ok(res.hits));
+        }
+
+        if (endpoint === 'search-detail' && typeof payload.query === 'string') {
+          const filterSpace = payload.space === 'my' || payload.space === 'team' ? payload.space : undefined;
+          const folderId = typeof payload.folderId === 'string' && payload.folderId ? payload.folderId : undefined;
+          const topK = typeof payload.topK === 'number' ? payload.topK : undefined;
+          const metadata = payload.metadata && typeof payload.metadata === 'object'
+            ? Object.fromEntries(Object.entries(payload.metadata as Record<string, unknown>).map(([k, v]) => [k, String(v ?? '')]))
+            : undefined;
+          const res = await service.searchHybrid({ query: payload.query, space: filterSpace, folderId, topK, metadata }, request.signal);
+          return Response.json(ok(res));
         }
 
         if (endpoint === 'get-retrieval-config') {

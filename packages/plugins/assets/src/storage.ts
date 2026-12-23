@@ -31,12 +31,15 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
+  cellAddress,
   deriveAndCacheAsset,
   normalizeSha256,
   readDerivedMarkdownFull,
   readDerivedMarkdownSlice,
   readDerivedMeta,
+  readTableGridMeta,
   type DerivedAssetMeta,
+  type LosslessCell,
 } from 'workdsh-asset-core';
 import {
   assetCategoryOf,
@@ -545,6 +548,93 @@ export class UnifiedAssetService {
     return this.readAllNodes(space).get(nodeId);
   }
 
+  getTreeEntry(space: AssetSpace, nodeId: string) {
+    const nodes = this.readAllNodes(space);
+    const node = nodes.get(nodeId);
+    if (!node || node.status === 'archived') {
+      throw new Error('ASSET_NOT_FOUND: 资产或文件夹不存在。');
+    }
+    const ancestors: ReturnType<UnifiedAssetService['toTreeEntry']>[] = [];
+    let cursor = node.parentId;
+    const guard = new Set<string>();
+    while (cursor && !guard.has(cursor)) {
+      guard.add(cursor);
+      const parent = nodes.get(cursor);
+      if (!parent || parent.status === 'archived') break;
+      ancestors.unshift(this.toTreeEntry(parent, nodes));
+      cursor = parent.parentId;
+    }
+    return {
+      entry: this.toTreeEntry(node, nodes),
+      ancestors,
+    };
+  }
+
+  async readTablePreview(space: AssetSpace, nodeIdOrAssetId: string) {
+    const node = this.getNode(space, nodeIdOrAssetId) ?? this.findNodeByAssetId(space, nodeIdOrAssetId);
+    if (!node || node.kind !== 'file' || !node.sha256) {
+      throw new Error('ASSET_NOT_FOUND: 表格资产不存在。');
+    }
+    const expectedKind = node.assetKind ?? extensionToKind(node.name);
+    let grid = await readTableGridMeta(this.cacheRoot, node.sha256, expectedKind);
+    if (!grid) {
+      const origPath = this.objectPath(space, node.sha256);
+      if (existsSync(origPath)) {
+        const meta = await deriveAndCacheAsset({
+          cacheRoot: this.cacheRoot,
+          sha256: node.sha256,
+          name: node.name,
+          bytes: new Uint8Array(await readFile(origPath)),
+        });
+        grid = meta.gridMeta;
+      }
+    }
+    if (!grid) {
+      throw new Error('ASSET_NOT_FOUND: 暂未生成表格结构预览。');
+    }
+    const formatCell = (cell: LosslessCell | undefined): string => {
+      if (cell === null || cell === undefined) return '';
+      if (typeof cell === 'object') {
+        if ('formula' in cell) {
+          if (cell.cached !== undefined && cell.cached !== null) return String(cell.cached);
+          return `=${cell.formula}`;
+        }
+        if ('error' in cell) return cell.error;
+        return '';
+      }
+      return String(cell);
+    };
+    const maxPreviewCols = 12;
+    const maxPreviewRows = 10;
+    return {
+      sqliteReady: grid.sqliteReady,
+      warnings: grid.warnings,
+      sheets: grid.sheets.map((sheet) => {
+        const displayCols = Math.min(sheet.colCount, maxPreviewCols);
+        const colLetters: string[] = [];
+        for (let c = 1; c <= displayCols; c += 1) {
+          colLetters.push(cellAddress(1, c).replace(/\d+$/, ''));
+        }
+        const sampleRows = sheet.sampleRows.slice(0, maxPreviewRows).map((sr) => ({
+          row: sr.row,
+          values: colLetters.map((_, idx) => formatCell(sr.cells[cellAddress(sr.row, idx + 1)])),
+        }));
+        return {
+          name: sheet.name,
+          rowCount: sheet.rowCount,
+          colCount: sheet.colCount,
+          mergedRangeCount: sheet.mergedRanges.length,
+          formulaCount: sheet.formulaCount,
+          missingFormulaCacheCount: sheet.missingFormulaCacheCount,
+          colLetters,
+          sampleRows,
+          truncatedCols: sheet.colCount > maxPreviewCols,
+          truncatedRows: sheet.rowCount > sampleRows.length,
+        };
+      }),
+    };
+  }
+
   findNodeByAssetId(space: AssetSpace, assetId: string): AssetNodeRecord | undefined {
     for (const node of this.readAllNodes(space).values()) {
       if (node.kind === 'file' && (node.assetId === assetId || node.id === assetId)) return node;
@@ -883,12 +973,8 @@ export class UnifiedAssetService {
       }
       const idxScope = this.resolveEffectiveIndexConfig(map, input.parentId);
       if (idxScope) {
-        // Required metadata check
-        for (const key of idxScope.config.metadataRequired) {
-          if (!input.metadata?.[key]?.trim()) {
-            throw new Error(`ASSET_METADATA_MISSING: 缺少必填元数据键「${key}」。`);
-          }
-        }
+        // UX-1: `metadataRequired` is preserved on folder configs for M6 migration compatibility,
+        // but uploads never hard-block users for omitted manual metadata.
         // Dedup policy
         if (idxScope.config.dedup === 'sha256') {
           const dup = [...map.values()].find(

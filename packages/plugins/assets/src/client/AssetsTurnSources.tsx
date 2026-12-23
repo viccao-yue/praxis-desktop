@@ -306,7 +306,7 @@ const css = `
 .wd-asrc-item{padding:8px 12px;border-top:1px solid var(--dsw-alias-border-l1,#f1f5f9)}
 .wd-asrc-item:first-child{border-top:0}
 .wd-asrc-name{display:flex;align-items:center;gap:6px;font-weight:500;color:var(--dsw-alias-label-primary,#111827)}
-.wd-asrc-warn{margin:0;padding:7px 12px;color:#b42318;border-bottom:1px solid var(--dsw-alias-border-l2,#e5e7eb)}
+.wd-asrc-warn{margin:0;padding:7px 12px;color:color-mix(in srgb,#ef4444 85%,var(--dsw-alias-label-primary,#b42318));border-bottom:1px solid var(--dsw-alias-border-l2,#e5e7eb)}
 .wd-asrc-more>summary{padding:7px 12px;cursor:pointer;color:var(--dsw-alias-label-tertiary,#6b7280)}
 .wd-asrc-act{display:inline-flex;align-items:center;justify-content:center;width:calc(28px + var(--dsh-content-font-delta, 0px));height:calc(28px + var(--dsh-content-font-delta, 0px));padding:6px;border:none;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer}
 .wd-asrc-act:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12));color:var(--dsw-alias-label-primary,#111827)}
@@ -388,6 +388,14 @@ export function AssetsTurnSources({
                   <div className="wd-asrc-name">
                     <span>{item.document_name}</span>
                     {item.location ? <small>{item.location}</small> : null}
+                    {item.space && item.node_id ? (
+                      <a
+                        href={assetFileUrl(item.space, item.node_id, true)}
+                        style={{ marginLeft: 'auto', fontSize: 11 }}
+                      >
+                        原件
+                      </a>
+                    ) : null}
                   </div>
                 </li>
               ))}

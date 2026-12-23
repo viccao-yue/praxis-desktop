@@ -84,7 +84,12 @@ export function AssetsAssetPicker({
               <button type="button" data-active={space === 'my' ? 'true' : 'false'} onClick={() => { setSpace('my'); setPath([]); }}>我的资产</button>
               <button type="button" data-active={space === 'team' ? 'true' : 'false'} onClick={() => { setSpace('team'); setPath([]); }}>团队共享</button>
               {path.length > 0 ? (
-                <button type="button" style={{ marginLeft: 'auto' }} onClick={() => setPath((cur) => cur.slice(0, -1))}>← 返回</button>
+                <>
+                  <span style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary,#6b7280)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 110 }} title={path.map((p) => p.name).join(' / ')}>
+                    / {path.at(-1)?.name}
+                  </span>
+                  <button type="button" style={{ marginLeft: 'auto' }} onClick={() => setPath((cur) => cur.slice(0, -1))}>← 返回</button>
+                </>
               ) : null}
             </div>
             <div className="wd-assets-pop-list">
@@ -101,7 +106,19 @@ export function AssetsAssetPicker({
                     if (onSelect(row)) setOpen(false);
                   }}
                 >
-                  <span aria-hidden="true">{row.kind === 'folder' ? '📁' : row.category === 'table' ? '📊' : '📄'}</span>
+                  <span aria-hidden="true">
+                    {row.kind === 'folder'
+                      ? '📁'
+                      : row.category === 'table'
+                        ? '📊'
+                        : row.category === 'media'
+                          ? row.mediaType?.startsWith('image/')
+                            ? '🖼️'
+                            : row.mediaType?.startsWith('audio/')
+                              ? '🎵'
+                              : '🎬'
+                          : '📄'}
+                  </span>
                   <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{row.name}</span>
                   <small style={{ color: '#6b7280' }}>{row.kind === 'folder' ? '打开' : '选择'}</small>
                 </button>

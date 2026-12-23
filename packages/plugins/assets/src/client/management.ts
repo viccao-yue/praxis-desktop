@@ -72,6 +72,31 @@ export interface AssetSearchHitDto {
   readonly retrievalMode?: 'bm25' | 'hybrid' | 'hybrid+rerank';
 }
 
+export interface AssetSearchResultDto {
+  readonly hits: readonly AssetSearchHitDto[];
+  readonly retrievalMode: 'bm25' | 'hybrid' | 'hybrid+rerank';
+  readonly warnings: readonly string[];
+}
+
+export interface TablePreviewSheetDto {
+  readonly name: string;
+  readonly rowCount: number;
+  readonly colCount: number;
+  readonly mergedRangeCount: number;
+  readonly formulaCount: number;
+  readonly missingFormulaCacheCount: number;
+  readonly colLetters: readonly string[];
+  readonly sampleRows: readonly { readonly row: number; readonly values: readonly string[] }[];
+  readonly truncatedCols: boolean;
+  readonly truncatedRows: boolean;
+}
+
+export interface TablePreviewDto {
+  readonly sqliteReady: boolean;
+  readonly warnings: readonly string[];
+  readonly sheets: readonly TablePreviewSheetDto[];
+}
+
 export interface RetrievalConfigDto {
   readonly embedding?: {
     readonly protocol: 'custom' | 'openai-compatible';
@@ -185,6 +210,10 @@ export function createAssetsClient(_ctx?: unknown, lifetime?: AbortSignal) {
     space: () => invoke<{ myRoot: string; teamRoot: string; cacheRoot: string; principalId: string; organizationId: string }>('space', {}, lifetime),
     list: (parentId?: string, space: AssetSpace = 'my') =>
       invoke<AssetTreeEntryDto[]>('list', { space, parentId }, lifetime),
+    getNode: (space: AssetSpace, nodeId: string) =>
+      invoke<{ entry: AssetTreeEntryDto; ancestors: AssetTreeEntryDto[] }>('get-node', { space, nodeId }, lifetime),
+    tablePreview: (space: AssetSpace, nodeId: string) =>
+      invoke<TablePreviewDto>('table-preview', { space, nodeId }, lifetime),
     createFolder: (name: string, parentId?: string, space: AssetSpace = 'my', knowledgeIndex?: Partial<KnowledgeIndexConfigDto>) =>
       invoke<AssetTreeEntryDto>('create-folder', { space, name, parentId, knowledgeIndex }, lifetime),
     updateFolderIndex: (space: AssetSpace, folderId: string, knowledgeIndex: Partial<KnowledgeIndexConfigDto>) =>
@@ -213,6 +242,8 @@ export function createAssetsClient(_ctx?: unknown, lifetime?: AbortSignal) {
       invoke<AssetTreeEntryDto>('set-asset-status', { space, assetId, status }, lifetime),
     search: (query: string, opts?: { space?: AssetSpace; folderId?: string; topK?: number; metadata?: Record<string, string> }) =>
       invoke<AssetSearchHitDto[]>('search', { query, ...opts }, lifetime),
+    searchDetail: (query: string, opts?: { space?: AssetSpace; folderId?: string; topK?: number; metadata?: Record<string, string> }) =>
+      invoke<AssetSearchResultDto>('search-detail', { query, ...opts }, lifetime),
     getRetrievalConfig: () => invoke<RetrievalConfigDto>('get-retrieval-config', {}, lifetime),
     setRetrievalConfig: (config: RetrievalConfigDto) => invoke<RetrievalConfigDto>('set-retrieval-config', config, lifetime),
     rebuildFolderIndex: (space: AssetSpace, folderId: string) =>
