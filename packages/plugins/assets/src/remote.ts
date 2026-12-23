@@ -165,7 +165,26 @@ export function registerAssetsRemote(
           const metadata = payload.metadata && typeof payload.metadata === 'object'
             ? Object.fromEntries(Object.entries(payload.metadata as Record<string, unknown>).map(([k, v]) => [k, String(v ?? '')]))
             : undefined;
-          return Response.json(ok(service.search({ query: payload.query, space: filterSpace, folderId, topK, metadata })));
+          const res = await service.searchHybrid({ query: payload.query, space: filterSpace, folderId, topK, metadata }, request.signal);
+          return Response.json(ok(res.hits));
+        }
+
+        if (endpoint === 'get-retrieval-config') {
+          return Response.json(ok(service.getRetrievalConfig()));
+        }
+
+        if (endpoint === 'set-retrieval-config') {
+          const next = await service.setRetrievalConfig({
+            ...(payload.embedding && typeof payload.embedding === 'object' ? { embedding: payload.embedding as any } : {}),
+            ...(payload.rerank && typeof payload.rerank === 'object' ? { rerank: payload.rerank as any } : {}),
+            ...(typeof payload.rrfK === 'number' ? { rrfK: payload.rrfK } : {}),
+          });
+          return Response.json(ok(next));
+        }
+
+        if (endpoint === 'rebuild-folder-index' && typeof payload.folderId === 'string') {
+          await service.reindexFolderSubtree(space, payload.folderId);
+          return Response.json(ok({ rebuilt: true }));
         }
 
         if (endpoint === 'read-text' && typeof payload.assetId === 'string') {
@@ -266,13 +285,20 @@ export function registerAssetsRemote(
         const { node, bytes } = await service.readOriginalBytes(space, nodeId);
         const contentType = node.mediaType ?? mediaTypeForFile(node.name);
         const encoded = encodeURIComponent(node.name);
+        const isActiveContent = /^text\/html\b|^image\/svg\+xml\b|^application\/xhtml\+xml\b/i.test(contentType)
+          || /\.(?:html?|xhtml|svg)$/i.test(node.name);
+        const disposition = download || isActiveContent ? 'attachment' : 'inline';
+        const csp = isActiveContent
+          ? "sandbox; default-src 'none'"
+          : "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'";
         return new Response(Buffer.from(bytes), {
           status: 200,
           headers: {
             'content-type': contentType,
             'content-length': String(bytes.byteLength),
-            'content-disposition': `${download ? 'attachment' : 'inline'}; filename*=UTF-8''${encoded}`,
+            'content-disposition': `${disposition}; filename*=UTF-8''${encoded}`,
             'x-content-type-options': 'nosniff',
+            'content-security-policy': csp,
           },
         });
       } catch (error) {
@@ -303,6 +329,7 @@ export function registerAssetsRemote(
           'content-length': String(bytes.byteLength),
           'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(safe)}`,
           'x-content-type-options': 'nosniff',
+          'content-security-policy': "sandbox; default-src 'none'",
         },
       });
     },

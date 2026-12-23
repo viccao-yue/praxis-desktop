@@ -54,10 +54,18 @@ function parseNum(value: unknown): number | null {
   return Object.is(result, -0) ? 0 : result;
 }
 
-// Disable network globals in the worker root realm as well.
+// Disable network globals and native/builtin module escapes in the worker root realm.
+const sendToHost = process.send?.bind(process);
 for (const name of ['fetch', 'WebSocket', 'EventSource', 'XMLHttpRequest'] as const) {
   try {
     Object.defineProperty(globalThis, name, { value: undefined, configurable: false, writable: false });
+  } catch {
+    // ignore if non-configurable
+  }
+}
+for (const prop of ['getBuiltinModule', 'binding', '_linkedBinding', 'dlopen'] as const) {
+  try {
+    Object.defineProperty(process, prop, { value: undefined, configurable: false, writable: false });
   } catch {
     // ignore if non-configurable
   }
@@ -70,7 +78,7 @@ function rpc(method: string, args: unknown): Promise<unknown> {
   const id = ++rpcSeq;
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject });
-    process.send?.({ type: 'rpc', id, method, args });
+    sendToHost?.({ type: 'rpc', id, method, args });
   });
 }
 
@@ -200,7 +208,7 @@ async function execute(init: InitPayload): Promise<void> {
       serialized = JSON.stringify({ ok: true, result: String(result), logs });
     }
     if (Buffer.byteLength(serialized, 'utf8') > init.maxOutputBytes) {
-      process.send?.({
+      sendToHost?.({
         type: 'done',
         ok: false,
         error: `OUTPUT_LIMIT_EXCEEDED:>${init.maxOutputBytes}`,
@@ -208,14 +216,14 @@ async function execute(init: InitPayload): Promise<void> {
       });
       return;
     }
-    process.send?.({
+    sendToHost?.({
       type: 'done',
       ok: true,
       result: result === undefined ? null : JSON.parse(JSON.stringify(result)),
       logs,
     });
   } catch (error) {
-    process.send?.({
+    sendToHost?.({
       type: 'done',
       ok: false,
       error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),

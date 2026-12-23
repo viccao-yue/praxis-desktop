@@ -19,6 +19,7 @@ export interface CitationCandidate {
   readonly handle: string;
   readonly space?: 'my' | 'team';
   readonly node_id?: string;
+  readonly asset_handle?: string;
   readonly kb_id: string;
   readonly asset_id?: string;
   readonly collection_id?: string;
@@ -26,6 +27,8 @@ export interface CitationCandidate {
   readonly document_name: string;
   readonly chunk_id: string;
   readonly location?: string;
+  readonly char_offset?: number;
+  readonly total_chars?: number;
   readonly excerpt: string;
   readonly score: number;
   readonly table_only_metadata?: boolean;

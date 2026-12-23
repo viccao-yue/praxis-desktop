@@ -9,7 +9,7 @@
 import { fork } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
 import { randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripTypeScriptTypes } from 'node:module';
@@ -28,7 +28,42 @@ export const TABLE_EXEC_DEFAULTS = Object.freeze({
   maxOldGenerationSizeMb: 128,
   maxOutputBytes: 256 * 1024,
   maxSqlRows: 5_000,
+  maxEmitTables: 5,
+  exportMaxAgeMs: 24 * 60 * 60 * 1000,
+  exportMaxTotalBytes: 128 * 1024 * 1024,
 });
+
+async function pruneExportsDir(exportsDir: string): Promise<void> {
+  let names: string[];
+  try {
+    names = await readdir(exportsDir);
+  } catch {
+    return;
+  }
+  const now = Date.now();
+  const entries: { path: string; size: number; mtimeMs: number }[] = [];
+  for (const name of names) {
+    if (!name.endsWith('.xlsx')) continue;
+    const full = join(exportsDir, name);
+    try {
+      const st = await stat(full);
+      if (now - st.mtimeMs > TABLE_EXEC_DEFAULTS.exportMaxAgeMs) {
+        await rm(full, { force: true }).catch(() => {});
+      } else {
+        entries.push({ path: full, size: st.size, mtimeMs: st.mtimeMs });
+      }
+    } catch {
+      // ignore races
+    }
+  }
+  entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  let total = entries.reduce((sum, e) => sum + e.size, 0);
+  for (const entry of entries) {
+    if (total <= TABLE_EXEC_DEFAULTS.exportMaxTotalBytes) break;
+    await rm(entry.path, { force: true }).catch(() => {});
+    total -= entry.size;
+  }
+}
 
 export interface TableInspectEntry {
   readonly handle: string;
@@ -147,7 +182,7 @@ export async function runTableExec(params: {
     const alias = `t${idx}`;
     handleByKey.set(loc.handle, loc);
     handleByKey.set(alias, loc);
-    const dbPath = loc.meta.gridMeta ? sqliteMirrorPath(loc.cacheRoot, loc.sha256, loc.meta.gridMeta) : undefined;
+    const dbPath = loc.meta.gridMeta ? sqliteMirrorPath(loc.cacheRoot, loc.sha256, loc.meta.gridMeta, loc.meta.kind) : undefined;
     if (dbPath) mounts.push({ alias, path: dbPath });
     return {
       handle: loc.handle,
@@ -215,6 +250,7 @@ export async function runTableExec(params: {
   const child = fork(execWorkerPath, [], {
     execArgv: [
       '--permission',
+      '--disallow-code-generation-from-strings',
       '--no-warnings',
       `--max-old-space-size=${heapMb}`,
     ],
@@ -306,6 +342,7 @@ export async function runTableExec(params: {
               value = await readTableRowsRange({
                 cacheRoot: loc.cacheRoot,
                 sha256: loc.sha256,
+                kind: loc.meta.kind,
                 sheetIndex: Number(msg.args?.sheetIndex ?? 0),
                 range: typeof msg.args?.range === 'string' ? msg.args.range : undefined,
                 expandMerged: Boolean(msg.args?.expandMerged),
@@ -316,6 +353,9 @@ export async function runTableExec(params: {
                 Array.isArray(msg.args?.params) ? msg.args.params : [],
               );
             } else if (msg.method === 'emitTable') {
+              if (artifacts.length >= TABLE_EXEC_DEFAULTS.maxEmitTables) {
+                throw new Error(`EMIT_TABLE_LIMIT_EXCEEDED:>${TABLE_EXEC_DEFAULTS.maxEmitTables}`);
+              }
               const tables = msg.args?.tables as readonly ExportTableInput[];
               const bytes = await writeWorksheetTables(tables, params.signal);
               const artifactId = randomUUID();
@@ -324,6 +364,7 @@ export async function runTableExec(params: {
               const fileName = `${artifactId}.xlsx`;
               const outPath = join(exportsDir, fileName);
               await writeFile(outPath, bytes);
+              void pruneExportsDir(exportsDir).catch(() => {});
               const entry = { artifactId, name: fileName, bytes: bytes.byteLength, path: outPath };
               artifacts.push(entry);
               value = entry;

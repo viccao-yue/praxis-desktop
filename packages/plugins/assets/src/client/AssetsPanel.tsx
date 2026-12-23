@@ -60,6 +60,15 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
   const [busy, setBusy] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [showNewFolder, setShowNewFolder] = useState(false);
+  const [showRetrievalCfg, setShowRetrievalCfg] = useState(false);
+  const [embProtocol, setEmbProtocol] = useState<'openai-compatible' | 'custom'>('openai-compatible');
+  const [embEndpoint, setEmbEndpoint] = useState('');
+  const [embModel, setEmbModel] = useState('');
+  const [embCredRef, setEmbCredRef] = useState('');
+  const [rerankProtocol, setRerankProtocol] = useState<'cohere-compatible' | 'custom'>('cohere-compatible');
+  const [rerankEndpoint, setRerankEndpoint] = useState('');
+  const [rerankModel, setRerankModel] = useState('');
+  const [rerankCredRef, setRerankCredRef] = useState('');
   const [metaRequiredDraft, setMetaRequiredDraft] = useState('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -93,9 +102,11 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
       return;
     }
     if (selected.category === 'document') {
+      let cancelled = false;
       void management.readText(selected.id, selected.revision?.id, selected.space)
-        .then((res) => setPreviewText(res.content))
-        .catch(() => setPreviewText('（暂未提取出文本内容，仍可下载原件）'));
+        .then((res) => { if (!cancelled) setPreviewText(res.content); })
+        .catch(() => { if (!cancelled) setPreviewText('（暂未提取出文本内容，仍可下载原件）'); });
+      return () => { cancelled = true; };
     } else {
       setPreviewText('');
     }
@@ -163,19 +174,86 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
     }
   };
 
-  const handleToggleIndex = async (folder: AssetTreeEntryDto, enabled: boolean) => {
+  const handleOpenRetrievalConfig = async () => {
+    const next = !showRetrievalCfg;
+    setShowRetrievalCfg(next);
+    if (!next) return;
+    try {
+      const cfg = await management.getRetrievalConfig();
+      setEmbProtocol(cfg.embedding?.protocol ?? 'openai-compatible');
+      setEmbEndpoint(cfg.embedding?.endpoint ?? '');
+      setEmbModel(cfg.embedding?.model ?? '');
+      setEmbCredRef(cfg.embedding?.credentialRef ?? '');
+      setRerankProtocol(cfg.rerank?.protocol ?? 'cohere-compatible');
+      setRerankEndpoint(cfg.rerank?.endpoint ?? '');
+      setRerankModel(cfg.rerank?.model ?? '');
+      setRerankCredRef(cfg.rerank?.credentialRef ?? '');
+    } catch {
+      // ignore initial load error
+    }
+  };
+
+  const handleSaveRetrievalConfig = async () => {
+    setBusy(true);
+    try {
+      await management.setRetrievalConfig({
+        ...(embEndpoint.trim()
+          ? {
+              embedding: {
+                protocol: embProtocol,
+                endpoint: embEndpoint.trim(),
+                ...(embModel.trim() ? { model: embModel.trim() } : {}),
+                ...(embCredRef.trim() ? { credentialRef: embCredRef.trim() } : {}),
+              },
+            }
+          : {}),
+        ...(rerankEndpoint.trim()
+          ? {
+              rerank: {
+                protocol: rerankProtocol,
+                endpoint: rerankEndpoint.trim(),
+                ...(rerankModel.trim() ? { model: rerankModel.trim() } : {}),
+                ...(rerankCredRef.trim() ? { credentialRef: rerankCredRef.trim() } : {}),
+              },
+            }
+          : {}),
+      });
+      setNotice('已保存文档向量与 Rerank 检索配置（仅作用于文档类资产，表格不建向量）');
+      setShowRetrievalCfg(false);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : '保存检索配置失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleIndex = async (folder: AssetTreeEntryDto, enabled: boolean, vectorEnabled?: boolean) => {
     setBusy(true);
     try {
       const metadataRequired = metaRequiredDraft.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
       const updated = await management.updateFolderIndex(folder.space, folder.id, {
         enabled,
+        ...(vectorEnabled !== undefined ? { vectorEnabled } : {}),
         metadataRequired,
       });
-      setNotice(enabled ? `已为「${folder.name}」开启知识索引` : `已关闭「${folder.name}」知识索引`);
+      setNotice(enabled ? `已为「${folder.name}」更新知识索引配置` : `已关闭「${folder.name}」知识索引并清理索引`);
       await refresh();
       setSelected(updated);
     } catch (e) {
       setNotice(e instanceof Error ? e.message : '更新索引开关失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRebuildFolder = async (folder: AssetTreeEntryDto) => {
+    setBusy(true);
+    try {
+      await management.rebuildFolderIndex(folder.space, folder.id);
+      setNotice(`已重建「${folder.name}」目录分片与文档向量索引`);
+      await refresh();
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : '重建索引失败');
     } finally {
       setBusy(false);
     }
@@ -234,6 +312,9 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
         <button type="button" className="wd-assets-btn" onClick={() => void handleSearch()} disabled={busy}>
           检索
         </button>
+        <button type="button" className="wd-assets-btn" onClick={() => void handleOpenRetrievalConfig()} disabled={busy}>
+          向量/Rerank设置
+        </button>
         <button type="button" className="wd-assets-btn" onClick={() => setShowNewFolder((v) => !v)} disabled={busy}>
           ＋ 新建文件夹
         </button>
@@ -250,6 +331,37 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
           onChange={(e) => void handleUpload(e.currentTarget.files)}
         />
       </header>
+
+      {showRetrievalCfg ? (
+        <div className="wd-assets-notice" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <strong>Embedding（仅文档类）</strong>
+            <select value={embProtocol} onChange={(e) => setEmbProtocol(e.currentTarget.value as 'openai-compatible' | 'custom')}>
+              <option value="openai-compatible">openai-compatible</option>
+              <option value="custom">custom</option>
+            </select>
+            <input className="wd-assets-search" placeholder="Endpoint，如 http://127.0.0.1:8000/v1" value={embEndpoint} onChange={(e) => setEmbEndpoint(e.currentTarget.value)} />
+            <input className="wd-assets-search" style={{ maxWidth: 160 }} placeholder="Model（如 bge-m3）" value={embModel} onChange={(e) => setEmbModel(e.currentTarget.value)} />
+            <input className="wd-assets-search" style={{ maxWidth: 140 }} placeholder="凭据引用（可选）" value={embCredRef} onChange={(e) => setEmbCredRef(e.currentTarget.value)} />
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <strong>Rerank（可选）</strong>
+            <select value={rerankProtocol} onChange={(e) => setRerankProtocol(e.currentTarget.value as 'cohere-compatible' | 'custom')}>
+              <option value="cohere-compatible">cohere-compatible</option>
+              <option value="custom">custom</option>
+            </select>
+            <input className="wd-assets-search" placeholder="Endpoint，如 http://127.0.0.1:8001/v1" value={rerankEndpoint} onChange={(e) => setRerankEndpoint(e.currentTarget.value)} />
+            <input className="wd-assets-search" style={{ maxWidth: 160 }} placeholder="Model（如 bge-reranker）" value={rerankModel} onChange={(e) => setRerankModel(e.currentTarget.value)} />
+            <input className="wd-assets-search" style={{ maxWidth: 140 }} placeholder="凭据引用（可选）" value={rerankCredRef} onChange={(e) => setRerankCredRef(e.currentTarget.value)} />
+            <button type="button" className="wd-assets-btn wd-assets-btn-primary" onClick={() => void handleSaveRetrievalConfig()} disabled={busy}>
+              保存配置
+            </button>
+            <button type="button" className="wd-assets-btn" onClick={() => setShowRetrievalCfg(false)}>
+              关闭
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {showNewFolder ? (
         <div className="wd-assets-notice" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -384,10 +496,19 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
                     checked={selected.knowledgeIndex?.enabled === true}
                     onChange={(e) => void handleToggleIndex(selected, e.currentTarget.checked)}
                   />
-                  启用知识索引（RAG 检索）
+                  启用知识索引（BM25 篇目定位）
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    disabled={selected.knowledgeIndex?.enabled !== true}
+                    checked={selected.knowledgeIndex?.vectorEnabled === true}
+                    onChange={(e) => void handleToggleIndex(selected, selected.knowledgeIndex?.enabled === true, e.currentTarget.checked)}
+                  />
+                  启用文档向量召回（仅作用于文档类，表格不建向量）
                 </label>
                 <div style={{ color: 'var(--dsw-alias-label-tertiary,#6b7280)' }}>
-                  开启后：目录内文档会自动切片并支持 BM25 检索与 `[1]..[m]` 溯源引用；表格仅索引表头/描述/元信息，数值计算走 `table_exec`。
+                  开启后：目录内文档切片并支持 BM25 + 可选向量/Rerank 混合召回定位篇目与 `[1]..[m]` 溯源引用（可经 `asset_read` 精读全文）；表格仅索引表头/描述/元信息，数值计算走 `table_exec`。
                 </div>
                 <div className="wd-assets-field">
                   <label>必填元数据键（逗号分隔）</label>
@@ -397,13 +518,25 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
                     placeholder="如：department, year"
                   />
                 </div>
-                <button
-                  type="button"
-                  className="wd-assets-btn"
-                  onClick={() => void handleToggleIndex(selected, selected.knowledgeIndex?.enabled === true)}
-                >
-                  保存索引规则
-                </button>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="wd-assets-btn"
+                    onClick={() => void handleToggleIndex(selected, selected.knowledgeIndex?.enabled === true)}
+                  >
+                    保存索引规则
+                  </button>
+                  {selected.knowledgeIndex?.enabled ? (
+                    <button
+                      type="button"
+                      className="wd-assets-btn"
+                      onClick={() => void handleRebuildFolder(selected)}
+                      disabled={busy}
+                    >
+                      重建索引/向量
+                    </button>
+                  ) : null}
+                </div>
               </div>
               <button type="button" className="wd-assets-btn" onClick={() => void handleDelete(selected)}>
                 删除文件夹

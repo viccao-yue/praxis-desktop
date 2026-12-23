@@ -39,6 +39,7 @@ export * from './bm25.js';
 export * from './citation-compiler.js';
 export * from './registry.js';
 export * from './remote.js';
+export * from './retrieval.js';
 export * from './storage.js';
 export * from './table-runtime.js';
 export * from './tools.js';
@@ -50,6 +51,7 @@ export interface AssetsPluginConfig {
   assetsCacheRoot?: string;
   myAssetsRoot?: string;
   teamAssetsRoot?: string;
+  retrieval?: import('./retrieval.js').RetrievalEngineSettings;
 }
 
 export interface AssetsContextService extends HandleRegistry {
@@ -126,8 +128,22 @@ export function apply(ctx: Context, config: AssetsPluginConfig = {}): void {
   const teamRoot = resolveTeamAssetsRoot(config.teamAssetsRoot);
 
   const registry = createHandleRegistry(cacheRoot);
-  const service = new UnifiedAssetService({ myRoot, teamRoot, cacheRoot });
-  const citationStore = new TurnCitationStore(teamRoot);
+  const resolveCredential = async (credentialRef: string): Promise<string | undefined> => {
+    const auth = ctx.get('authorization') as { resolve?: (ref: string) => Promise<string | undefined> } | undefined;
+    if (auth && typeof auth.resolve === 'function') {
+      return auth.resolve(credentialRef);
+    }
+    return undefined;
+  };
+  const service = new UnifiedAssetService({
+    myRoot,
+    teamRoot,
+    cacheRoot,
+    retrieval: config.retrieval,
+    resolveCredential,
+  });
+  // Session-scoped compiled citations MUST live in member-private `myRoot`, NEVER shared `teamRoot`.
+  const citationStore = new TurnCitationStore(myRoot);
 
   // Seamless temp × persistent (`asset:my:<id>` / `asset:team:<id>`) joins in `table_exec`!
   ctx.effect(() => registry.registerExternalResolver((handle) => service.resolvePersistentHandle(handle)));
@@ -190,7 +206,8 @@ export function apply(ctx: Context, config: AssetsPluginConfig = {}): void {
         }
       }
     }
-    if (fileRefs.length === 0) return decision;
+    const taskSelections = service.taskSelection(sessionKey);
+    if (fileRefs.length === 0 && taskSelections.length === 0) return decision;
 
     let seen = injectedBySession.get(sessionKey);
     if (!seen) {
@@ -235,13 +252,45 @@ export function apply(ctx: Context, config: AssetsPluginConfig = {}): void {
           const sliceLen = (meta.charCount ?? 0) <= SMALL_DOC_INLINE_CHARS
             ? SMALL_DOC_INLINE_CHARS
             : LARGE_DOC_PREVIEW_CHARS;
-          const slice = await readDerivedMarkdownSlice(cacheRoot, meta.sha256, 0, sliceLen);
+          const slice = await readDerivedMarkdownSlice(cacheRoot, meta.sha256, 0, sliceLen, meta.kind);
           inlineContent = slice.content;
         }
         notices.push(formatSummaryForModel(ref, meta, inlineContent));
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         notices.push(`[附件：${ref.name} | handle=${id}] 自动解析异常（${message}）；原件已保留，未阻塞发送。`);
+      }
+    }
+
+    // Inject project/task-selected persistent assets (P1-9) using the same unified derivation contract.
+    for (const sel of taskSelections) {
+      const selHandle = `asset:${sel.space}:${sel.nodeId}`;
+      if (seen.has(selHandle)) continue;
+      seen.add(selHandle);
+      newlyInjected.push(selHandle);
+      try {
+        const resolved = await service.resolvePersistentHandle(selHandle);
+        if (!resolved) continue;
+        let inlineContent: string | undefined;
+        if (resolved.meta.status === 'ready' && resolved.meta.category === 'document') {
+          const sliceLen = (resolved.meta.charCount ?? 0) <= SMALL_DOC_INLINE_CHARS
+            ? SMALL_DOC_INLINE_CHARS
+            : LARGE_DOC_PREVIEW_CHARS;
+          const slice = await readDerivedMarkdownSlice(resolved.cacheRoot, resolved.sha256, 0, sliceLen, resolved.meta.kind);
+          inlineContent = slice.content;
+        }
+        const fakeRef = {
+          attachmentId: selHandle,
+          name: resolved.name,
+          bytes: resolved.meta.bytes,
+          mediaType: resolved.meta.mediaType,
+        } as unknown as FileAttachmentRef;
+        notices.push(
+          formatSummaryForModel(fakeRef, resolved.meta, inlineContent)
+            .replaceAll(`sha256:${resolved.meta.sha256}`, selHandle),
+        );
+      } catch {
+        // Fail open: a missing project asset selection never blocks the conversation turn.
       }
     }
 

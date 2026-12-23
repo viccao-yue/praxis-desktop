@@ -9,7 +9,7 @@
  *   file handle without blocking user workflows.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, existsSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -68,9 +68,61 @@ export function sha256Hex(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-export function derivedAssetDir(cacheRoot: string, sha256: string): string {
+export function derivedAssetDir(cacheRoot: string, sha256: string, kind?: AssetKind | 'unknown'): string {
   const hex = normalizeSha256(sha256);
-  return join(cacheRoot, 'derived', hex.slice(0, 2), hex);
+  const bucket = join(cacheRoot, 'derived', hex.slice(0, 2));
+  return kind ? join(bucket, `${hex}-${kind}`) : join(bucket, hex);
+}
+
+/**
+ * Resolve an existing derived directory for `sha256`:
+ * - When `kind` is given, check `<sha256>-<kind>` first, then fall back to legacy `<sha256>`
+ *   only if its `meta.json` matches `kind`.
+ * - When `kind` is omitted, prefer any `status === 'ready'` `<sha256>-<kind>` directory,
+ *   then fall back to legacy `<sha256>` or any `<sha256>-*` directory.
+ */
+function resolveExistingDerivedDir(cacheRoot: string, sha256: string, kind?: AssetKind | 'unknown'): string {
+  const hex = normalizeSha256(sha256);
+  const bucket = join(cacheRoot, 'derived', hex.slice(0, 2));
+  if (kind) {
+    const typed = join(bucket, `${hex}-${kind}`);
+    if (existsSync(join(typed, 'meta.json')) || existsSync(typed)) return typed;
+    const legacy = join(bucket, hex);
+    if (existsSync(join(legacy, 'meta.json'))) {
+      try {
+        const parsed = JSON.parse(readFileSync(join(legacy, 'meta.json'), 'utf8')) as { kind?: string };
+        if (parsed?.kind === kind) return legacy;
+      } catch {
+        // ignore corrupt legacy meta
+      }
+    }
+    return typed;
+  }
+
+  // Wildcard lookup when caller only knows sha256 (e.g. `sha256:<hex>` handle)
+  if (existsSync(bucket)) {
+    try {
+      const prefix = `${hex}-`;
+      const candidates = readdirSync(bucket).filter((entry) => entry.startsWith(prefix));
+      let fallbackDir: string | undefined;
+      for (const entry of candidates) {
+        const dir = join(bucket, entry);
+        const metaPath = join(dir, 'meta.json');
+        if (!existsSync(metaPath)) continue;
+        if (!fallbackDir) fallbackDir = dir;
+        try {
+          const parsed = JSON.parse(readFileSync(metaPath, 'utf8')) as { status?: string };
+          if (parsed?.status === 'ready') return dir;
+        } catch {
+          // ignore
+        }
+      }
+      if (fallbackDir) return fallbackDir;
+    } catch {
+      // ignore readdir failure
+    }
+  }
+  return join(bucket, hex);
 }
 
 async function atomicWriteText(target: string, content: string): Promise<void> {
@@ -88,12 +140,18 @@ async function atomicWriteText(target: string, content: string): Promise<void> {
   }
 }
 
-export async function readDerivedMeta(cacheRoot: string, sha256: string): Promise<DerivedAssetMeta | undefined> {
-  const metaPath = join(derivedAssetDir(cacheRoot, sha256), 'meta.json');
+export async function readDerivedMeta(
+  cacheRoot: string,
+  sha256: string,
+  kind?: AssetKind | 'unknown',
+): Promise<DerivedAssetMeta | undefined> {
+  const dir = resolveExistingDerivedDir(cacheRoot, sha256, kind);
+  const metaPath = join(dir, 'meta.json');
   try {
     const raw = await readFile(metaPath, 'utf8');
     const parsed = JSON.parse(raw) as DerivedAssetMeta;
     if (parsed && parsed.schemaVersion === DERIVED_SCHEMA_VERSION && parsed.sha256) {
+      if (kind && parsed.kind !== kind) return undefined;
       return parsed;
     }
     return undefined;
@@ -114,12 +172,13 @@ export async function deriveAndCacheAsset(params: {
   const { cacheRoot, name, bytes, signal } = params;
   signal?.throwIfAborted();
   const hex = normalizeSha256(params.sha256 ?? sha256Hex(bytes));
-  const cached = await readDerivedMeta(cacheRoot, hex);
-  if (cached) return cached;
-
-  const dir = derivedAssetDir(cacheRoot, hex);
-  await mkdir(dir, { recursive: true });
   const kind = extensionToKind(name);
+  const cacheKind: AssetKind | 'unknown' = kind ?? 'unknown';
+  const cached = await readDerivedMeta(cacheRoot, hex, cacheKind);
+  if (cached && cached.kind === cacheKind && cached.status === 'ready') return cached;
+
+  const dir = derivedAssetDir(cacheRoot, hex, cacheKind);
+  await mkdir(dir, { recursive: true });
   const category = assetCategoryOf(name);
   const mediaType = mediaTypeForFile(name);
   const createdAt = new Date().toISOString();
@@ -265,6 +324,7 @@ export async function readDerivedMarkdownSlice(
   sha256: string,
   offset = 0,
   limit = 16_000,
+  kind?: AssetKind | 'unknown',
 ): Promise<{
   readonly totalChars: number;
   readonly offset: number;
@@ -275,7 +335,7 @@ export async function readDerivedMarkdownSlice(
 }> {
   const safeOffset = Math.max(0, Math.floor(offset));
   const safeLimit = Math.max(1, Math.min(64_000, Math.floor(limit)));
-  const contentPath = join(derivedAssetDir(cacheRoot, sha256), 'content.md');
+  const contentPath = join(resolveExistingDerivedDir(cacheRoot, sha256, kind), 'content.md');
   const full = await readFile(contentPath, 'utf8');
   const totalChars = full.length;
   const clampedOffset = Math.min(safeOffset, totalChars);
@@ -291,8 +351,30 @@ export async function readDerivedMarkdownSlice(
   };
 }
 
-export async function readTableGridMeta(cacheRoot: string, sha256: string): Promise<TabularGridMeta | undefined> {
-  const gridPath = join(derivedAssetDir(cacheRoot, sha256), 'grid.meta.json');
+/**
+ * Read full derived Markdown without the 64k page cap (for indexing & full-document workflows).
+ * Throws explicit `ASSET_DOC_TOO_LARGE` when exceeding `maxChars` — never silently truncates.
+ */
+export async function readDerivedMarkdownFull(
+  cacheRoot: string,
+  sha256: string,
+  maxChars = 4_000_000,
+  kind?: AssetKind | 'unknown',
+): Promise<string> {
+  const contentPath = join(resolveExistingDerivedDir(cacheRoot, sha256, kind), 'content.md');
+  const full = await readFile(contentPath, 'utf8');
+  if (full.length > maxChars) {
+    throw new Error(`ASSET_DOC_TOO_LARGE:${full.length}>${maxChars}`);
+  }
+  return full;
+}
+
+export async function readTableGridMeta(
+  cacheRoot: string,
+  sha256: string,
+  kind?: AssetKind | 'unknown',
+): Promise<TabularGridMeta | undefined> {
+  const gridPath = join(resolveExistingDerivedDir(cacheRoot, sha256, kind), 'grid.meta.json');
   try {
     return JSON.parse(await readFile(gridPath, 'utf8')) as TabularGridMeta;
   } catch (err) {
@@ -301,19 +383,29 @@ export async function readTableGridMeta(cacheRoot: string, sha256: string): Prom
   }
 }
 
-export function sqliteMirrorPath(cacheRoot: string, sha256: string, gridMeta?: TabularGridMeta): string | undefined {
+export function sqliteMirrorPath(
+  cacheRoot: string,
+  sha256: string,
+  gridMeta?: TabularGridMeta,
+  kind?: AssetKind | 'unknown',
+): string | undefined {
   if (gridMeta && (!gridMeta.sqliteReady || !gridMeta.sqliteFile)) return undefined;
-  const candidate = join(derivedAssetDir(cacheRoot, sha256), gridMeta?.sqliteFile ?? 'table.sqlite');
+  const resolvedKind = kind ?? gridMeta?.kind;
+  const candidate = join(resolveExistingDerivedDir(cacheRoot, sha256, resolvedKind), gridMeta?.sqliteFile ?? 'table.sqlite');
   return existsSync(candidate) ? candidate : undefined;
 }
 
+export const TABLE_SLICE_DEFAULT_MAX_ROWS = 20_000;
+
 /**
  * Stream a bounded slice of lossless rows from `sheets/<index>.ndjson`, optionally
- * expanding merged cells.
+ * expanding merged cells. Refuses to silently truncate when the requested span
+ * exceeds `maxRows`, throwing `TABLE_SLICE_TOO_LARGE` with explicit pagination guidance.
  */
 export async function readTableRowsRange(params: {
   readonly cacheRoot: string;
   readonly sha256: string;
+  readonly kind?: AssetKind | 'unknown';
   readonly sheetIndex: number;
   readonly range?: string;
   readonly expandMerged?: boolean;
@@ -324,17 +416,24 @@ export async function readTableRowsRange(params: {
   readonly endRow: number;
   readonly totalRows: number;
   readonly colCount: number;
+  readonly hasMore: boolean;
   readonly rows: LosslessCell[][];
 }> {
-  const grid = await readTableGridMeta(params.cacheRoot, params.sha256);
+  const grid = await readTableGridMeta(params.cacheRoot, params.sha256, params.kind);
   if (!grid) throw new Error('TABLE_GRID_NOT_FOUND');
   const sheet = grid.sheets[params.sheetIndex];
   if (!sheet) throw new Error(`TABLE_SHEET_NOT_FOUND:${params.sheetIndex}`);
-  const maxRows = Math.max(1, Math.min(20_000, params.maxRows ?? 5_000));
+  const maxRows = Math.max(1, Math.min(TABLE_SLICE_DEFAULT_MAX_ROWS, params.maxRows ?? TABLE_SLICE_DEFAULT_MAX_ROWS));
   const bounds = params.range
     ? parseA1Range(params.range, sheet.rowCount, sheet.colCount)
-    : { startRow: 1, endRow: Math.min(sheet.rowCount, maxRows), startCol: 1, endCol: sheet.colCount };
-  const targetEndRow = Math.min(bounds.endRow, bounds.startRow + maxRows - 1);
+    : { startRow: 1, endRow: sheet.rowCount, startCol: 1, endCol: sheet.colCount };
+  const requestedRows = bounds.endRow >= bounds.startRow ? bounds.endRow - bounds.startRow + 1 : 0;
+  if (requestedRows > maxRows) {
+    throw new Error(
+      `TABLE_SLICE_TOO_LARGE: requested ${requestedRows} rows (${bounds.startRow}..${bounds.endRow} of ${sheet.rowCount}) exceeds maxRows=${maxRows}; pass an explicit A1 range like "${bounds.startRow}:${bounds.startRow + maxRows - 1}" and paginate through all ${sheet.rowCount} rows.`,
+    );
+  }
+  const targetEndRow = bounds.endRow;
 
   // Expand fetch window upward if any merged range starts above startRow and overlaps our slice.
   let fetchStartRow = bounds.startRow;
@@ -353,7 +452,7 @@ export async function readTableRowsRange(params: {
     if (bounds.startRow - fetchStartRow > maxRows) fetchStartRow = bounds.startRow;
   }
 
-  const ndjsonPath = join(derivedAssetDir(params.cacheRoot, params.sha256), sheet.rowsFile);
+  const ndjsonPath = join(resolveExistingDerivedDir(params.cacheRoot, params.sha256, params.kind ?? grid.kind), sheet.rowsFile);
   const rawRows: LosslessCell[][] = [];
   const rl = createInterface({
     input: createReadStream(ndjsonPath, { encoding: 'utf8' }),
@@ -382,12 +481,14 @@ export async function readTableRowsRange(params: {
     ? rowWindow
     : rowWindow.map(row => row.slice(bounds.startCol - 1, bounds.endCol));
 
+  const endRow = sliced.length > 0 ? bounds.startRow + sliced.length - 1 : bounds.startRow - 1;
   return {
     sheetName: sheet.name,
     startRow: bounds.startRow,
-    endRow: bounds.startRow + sliced.length - 1,
+    endRow,
     totalRows: sheet.rowCount,
     colCount: sheet.colCount,
+    hasMore: endRow < sheet.rowCount,
     rows: sliced,
   };
 }

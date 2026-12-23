@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import { createAssetsClient } from './client/management.js';
 import { AssetsPanel } from './client/AssetsPanel.js';
 import { AssetsAssetPicker } from './client/AssetsPicker.js';
-import { AssetsTurnSources } from './client/AssetsTurnSources.js';
+import { AssetsAssistantActions, AssetsTurnSources } from './client/AssetsTurnSources.js';
 import {
   AssetsOriginalSurface,
   createAssetsNativeFileClient,
@@ -113,17 +113,31 @@ export function apply(ctx: Context): void {
     ),
   );
 
+  const loadCompiledTurns = async (sessionId: string) => (await management.listTurnCitations(sessionId)).turns;
+
   ctx.effect(() =>
     slots.inject('conversation.chat.turnTail', () =>
       slots.register(
         {
           name: 'conversation.chat.turnTail',
           id: 'workdsh-assets-sources',
-          inject: () => ({
-            loadCompiledTurns: async (sessionId: string) => (await management.listTurnCitations(sessionId)).turns,
-          }),
+          inject: () => ({ loadCompiledTurns }),
         },
         AssetsTurnSources,
+      ),
+    ),
+  );
+
+  ctx.effect(() =>
+    slots.inject('conversation.chat.assistant-actions', () =>
+      slots.register(
+        {
+          name: 'conversation.chat.assistant-actions',
+          id: 'workdsh-assets-actions',
+          order: -10,
+          inject: () => ({ loadCompiledTurns }),
+        },
+        AssetsAssistantActions,
       ),
     ),
   );

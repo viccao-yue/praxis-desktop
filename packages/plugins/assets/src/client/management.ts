@@ -58,14 +58,38 @@ export interface AssetTreeEntryDto {
 export interface AssetSearchHitDto {
   readonly space: AssetSpace;
   readonly nodeId: string;
+  readonly handle?: string;
   readonly folderId?: string;
   readonly chunkId: string;
   readonly documentName: string;
   readonly location?: string;
+  readonly charOffset?: number;
+  readonly totalChars?: number;
   readonly excerpt: string;
   readonly score: number;
   readonly tableOnlyMetadata: boolean;
   readonly sha256?: string;
+  readonly retrievalMode?: 'bm25' | 'hybrid' | 'hybrid+rerank';
+}
+
+export interface RetrievalConfigDto {
+  readonly embedding?: {
+    readonly protocol: 'custom' | 'openai-compatible';
+    readonly endpoint: string;
+    readonly model?: string;
+    readonly credentialRef?: string;
+    readonly timeoutMs?: number;
+    readonly allowSelfSignedTls?: boolean;
+  };
+  readonly rerank?: {
+    readonly protocol?: 'custom' | 'cohere-compatible';
+    readonly endpoint: string;
+    readonly model?: string;
+    readonly credentialRef?: string;
+    readonly timeoutMs?: number;
+    readonly allowSelfSignedTls?: boolean;
+  };
+  readonly rrfK?: number;
 }
 
 export interface CompiledTurnCitationsDto {
@@ -189,6 +213,10 @@ export function createAssetsClient(_ctx?: unknown, lifetime?: AbortSignal) {
       invoke<AssetTreeEntryDto>('set-asset-status', { space, assetId, status }, lifetime),
     search: (query: string, opts?: { space?: AssetSpace; folderId?: string; topK?: number; metadata?: Record<string, string> }) =>
       invoke<AssetSearchHitDto[]>('search', { query, ...opts }, lifetime),
+    getRetrievalConfig: () => invoke<RetrievalConfigDto>('get-retrieval-config', {}, lifetime),
+    setRetrievalConfig: (config: RetrievalConfigDto) => invoke<RetrievalConfigDto>('set-retrieval-config', config, lifetime),
+    rebuildFolderIndex: (space: AssetSpace, folderId: string) =>
+      invoke<{ rebuilt: true }>('rebuild-folder-index', { space, folderId }, lifetime),
     readText: (assetId: string, _revisionId?: string, space: AssetSpace = 'my') =>
       invoke<{ content: string; totalChars: number; hasMore: boolean; nextOffset: number }>('read-text', { space, assetId }, lifetime),
     readOriginal: async (assetId: string, _revisionId?: string, signal?: AbortSignal, space?: AssetSpace): Promise<Uint8Array> => {

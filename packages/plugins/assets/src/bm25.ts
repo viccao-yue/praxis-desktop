@@ -129,10 +129,14 @@ export interface TextChunk {
   readonly ordinal: number;
   readonly location?: string;
   readonly content: string;
+  readonly charOffset: number;
+  readonly charLength: number;
 }
 
 /**
- * Simple heading-aware recursive chunker over derived Markdown (code-point safe).
+ * Heading-aware recursive chunker over derived Markdown (code-point safe),
+ * recording exact character offsets (`charOffset`, `charLength`) into `markdown`
+ * so `asset_search` hits can jump directly into `asset_read({ handle, offset })`.
  */
 export function chunkDocumentText(
   markdown: string,
@@ -141,34 +145,51 @@ export function chunkDocumentText(
   const size = Math.max(64, Math.min(7500, Math.floor(options.chunkSize ?? 512)));
   const overlap = Math.max(0, Math.min(Math.floor(size / 2), Math.floor(options.chunkOverlap ?? 80)));
   const maxChunks = Math.max(1, Math.min(20_000, Math.floor(options.maxChunks ?? 5000)));
-  const trimmed = markdown.trim();
-  if (!trimmed) return [];
+  if (!markdown.trim()) return [];
 
   const chunks: TextChunk[] = [];
-  const lines = trimmed.split(/\r?\n/);
+  const rawLines = markdown.split('\n');
   let heading = '';
   let buf = '';
+  let bufStartOffset = 0;
+  let cursor = 0;
+
+  const findOffset = (piece: string, hint: number): number => {
+    const probe = piece.slice(0, Math.min(64, piece.length));
+    const direct = markdown.indexOf(probe, Math.max(0, hint - 32));
+    if (direct >= 0) return direct;
+    const anywhere = markdown.indexOf(probe);
+    return anywhere >= 0 ? anywhere : Math.max(0, hint);
+  };
 
   const pushBuf = () => {
     const clean = buf.trim();
     if (!clean) return;
     const chars = Array.from(clean);
     if (chars.length <= size) {
+      const charOffset = findOffset(clean, bufStartOffset);
       chunks.push({
         ordinal: chunks.length,
         ...(heading ? { location: heading } : {}),
         content: clean,
+        charOffset,
+        charLength: clean.length,
       });
       return;
     }
     const step = Math.max(1, size - overlap);
+    let localHint = bufStartOffset;
     for (let pos = 0; pos < chars.length; pos += step) {
       const piece = chars.slice(pos, pos + size).join('').trim();
       if (!piece) continue;
+      const charOffset = findOffset(piece, localHint);
+      localHint = charOffset;
       chunks.push({
         ordinal: chunks.length,
         ...(heading ? { location: heading } : {}),
         content: piece,
+        charOffset,
+        charLength: piece.length,
       });
       if (chunks.length > maxChunks) {
         throw new Error(`ASSET_CHUNK_LIMIT: document exceeds maxChunks (${maxChunks})`);
@@ -177,19 +198,25 @@ export function chunkDocumentText(
     }
   };
 
-  for (const line of lines) {
+  for (const rawLine of rawLines) {
+    const line = rawLine.replace(/\r$/, '');
+    const lineOffset = cursor;
+    cursor += rawLine.length + 1;
     const headingMatch = /^(#{1,6})\s+(.*)$/.exec(line.trim());
     if (headingMatch) {
       pushBuf();
       buf = '';
+      bufStartOffset = lineOffset;
       heading = headingMatch[2]!.trim();
       continue;
     }
+    if (!buf) bufStartOffset = lineOffset;
     const candidate = buf ? `${buf}\n${line}` : line;
     if (Array.from(candidate).length > size && buf.trim().length > 0) {
       pushBuf();
       const tail = overlap > 0 ? Array.from(buf).slice(-overlap).join('').trim() : '';
       buf = tail ? `${tail}\n${line}` : line;
+      bufStartOffset = Math.max(0, lineOffset - tail.length);
     } else {
       buf = candidate;
     }
@@ -199,7 +226,8 @@ export function chunkDocumentText(
   }
   pushBuf();
   if (chunks.length === 0 && heading) {
-    chunks.push({ ordinal: 0, location: heading, content: heading });
+    const charOffset = findOffset(heading, 0);
+    chunks.push({ ordinal: 0, location: heading, content: heading, charOffset, charLength: heading.length });
   }
   return chunks.slice(0, maxChunks);
 }

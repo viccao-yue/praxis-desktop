@@ -20,6 +20,7 @@ import {
   mediaTypeForFile,
   parseA1Range,
   parseNum,
+  readDerivedMarkdownFull,
   readDerivedMarkdownSlice,
   readDerivedMeta,
   readTableRowsRange,
@@ -301,6 +302,67 @@ test('derived cache paginates large docs, fails open on unsupported/corrupt file
     // Bounded XLSX writer round-trips.
     const outXlsx = await writeWorksheetTables([{ name: 'Summary', headers: ['k', 'v'], rows: [['a', 1], ['b', 2]] }]);
     assert.ok(outXlsx.byteLength > 100);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('P0-5 / P0-6 / P1-10: full markdown read >64k, no silent row truncation, and sha256+kind cache isolation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'asset-core-m74-'));
+  try {
+    // 1. P0-5: document >64k chars reads completely via readDerivedMarkdownFull (not truncated at 64k)
+    const longDoc = `${'甲'.repeat(80_000)}TAIL_MARKER_999`;
+    const docMeta = await deriveAndCacheAsset({
+      cacheRoot: root,
+      name: 'policy.md',
+      bytes: new TextEncoder().encode(longDoc),
+    });
+    const full = await readDerivedMarkdownFull(root, docMeta.sha256, 4_000_000, docMeta.kind);
+    assert.equal(full.length, longDoc.length);
+    assert.ok(full.endsWith('TAIL_MARKER_999'));
+    await assert.rejects(
+      () => readDerivedMarkdownFull(root, docMeta.sha256, 10_000, docMeta.kind),
+      /ASSET_DOC_TOO_LARGE/,
+    );
+
+    // 2. P0-6: readTableRowsRange refuses silent truncation when requested span > maxRows
+    const rowsCsv = ['a,b', ...Array.from({ length: 120 }, (_, i) => `${i + 1},10`)].join('\n');
+    const tblMeta = await deriveAndCacheAsset({
+      cacheRoot: root,
+      name: 'rows.csv',
+      bytes: new TextEncoder().encode(rowsCsv),
+    });
+    await assert.rejects(
+      () => readTableRowsRange({ cacheRoot: root, sha256: tblMeta.sha256, kind: 'csv', sheetIndex: 0, maxRows: 50 }),
+      /TABLE_SLICE_TOO_LARGE/,
+    );
+    const page1 = await readTableRowsRange({
+      cacheRoot: root,
+      sha256: tblMeta.sha256,
+      kind: 'csv',
+      sheetIndex: 0,
+      range: '1:50',
+      maxRows: 50,
+    });
+    assert.equal(page1.rows.length, 50);
+    assert.equal(page1.hasMore, true);
+
+    // 3. P1-10: identical bytes uploaded first as unsupported `.bin` then as `.csv` and `.txt` do not poison each other
+    const sharedBytes = new TextEncoder().encode('k,v\nA,1\nB,2\n');
+    const binMeta = await deriveAndCacheAsset({ cacheRoot: root, name: 'raw.bin', bytes: sharedBytes });
+    assert.equal(binMeta.status, 'failed');
+    assert.equal(binMeta.kind, 'unknown');
+
+    const csvMeta = await deriveAndCacheAsset({ cacheRoot: root, name: 'data.csv', bytes: sharedBytes });
+    assert.equal(csvMeta.status, 'ready');
+    assert.equal(csvMeta.kind, 'csv');
+    assert.equal(csvMeta.category, 'table');
+
+    const txtMeta = await deriveAndCacheAsset({ cacheRoot: root, name: 'notes.txt', bytes: sharedBytes });
+    assert.equal(txtMeta.status, 'ready');
+    assert.equal(txtMeta.kind, 'text');
+    assert.equal(txtMeta.category, 'document');
+    assert.equal(await readDerivedMarkdownFull(root, txtMeta.sha256, 100_000, 'text'), 'k,v\nA,1\nB,2\n');
   } finally {
     await rm(root, { recursive: true, force: true });
   }

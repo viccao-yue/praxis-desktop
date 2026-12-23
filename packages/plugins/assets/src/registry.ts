@@ -11,6 +11,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import {
   deriveAndCacheAsset,
+  extensionToKind,
   normalizeSha256,
   readDerivedMeta,
   type DerivedAssetMeta,
@@ -82,8 +83,9 @@ export function createHandleRegistry(cacheRoot: string): HandleRegistry {
         return undefined;
       }
 
-      const cached = await readDerivedMeta(cacheRoot, hex);
       const orig = originals.get(hex);
+      const expectedKind = orig?.name ? (extensionToKind(orig.name) ?? 'unknown') : undefined;
+      const cached = await readDerivedMeta(cacheRoot, hex, expectedKind);
       if (cached) {
         return {
           handle: `sha256:${hex}`,

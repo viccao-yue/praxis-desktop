@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { assetFileUrl, type AssetSpace, type CompiledTurnCitationsDto } from './management.js';
 
 export interface AssetsSourceItem {
@@ -21,6 +21,39 @@ export interface AssetsTurnSourceView {
   readonly invalidHandles: readonly string[];
 }
 
+interface SnapshotLike {
+  readonly sessionId?: string;
+  readonly id?: string;
+  readonly locations?: { readonly getTurn?: (t: number) => Iterable<string> };
+  readonly nodes?: {
+    readonly get?: (k: string) => {
+      readonly kind?: string;
+      readonly messageId?: unknown;
+      readonly turn?: unknown;
+      readonly location?: { readonly turn?: unknown };
+      readonly data?: {
+        readonly blocks?: unknown;
+        readonly finalNode?: { readonly blocks?: unknown; readonly messageId?: unknown; readonly turn?: unknown };
+        readonly closing?: { readonly finalNode?: { readonly blocks?: unknown; readonly messageId?: unknown; readonly turn?: unknown } } | null;
+        readonly turn?: unknown;
+        readonly messageId?: unknown;
+        readonly root?: {
+          readonly kind?: string;
+          readonly call?: { readonly name?: string };
+          readonly name?: string;
+          readonly presentationMeta?: {
+            readonly version?: number;
+            readonly sources?: readonly Record<string, unknown>[];
+          };
+        };
+      };
+    } | undefined;
+    readonly values?: () => Iterable<unknown>;
+  };
+  readonly timeline?: { readonly turnOrder?: readonly number[] };
+  readonly legacy?: { readonly nodes?: readonly unknown[] };
+}
+
 function textOfBlocks(holder: unknown): string[] {
   const blocks = (holder as { readonly blocks?: readonly { kind?: string; text?: unknown }[] } | undefined)?.blocks;
   if (!Array.isArray(blocks)) return [];
@@ -30,43 +63,161 @@ function textOfBlocks(holder: unknown): string[] {
 }
 
 function answerTextOf(snapshot: unknown, turn: number): string {
-  const snap = snapshot as {
-    locations?: { getTurn?: (t: number) => Iterable<string> };
-    nodes?: { get?: (k: string) => { kind?: string; data?: { blocks?: unknown; finalNode?: unknown; closing?: unknown } } | undefined };
-  };
+  const snap = snapshot as SnapshotLike;
   const parts: string[] = [];
+  let tailClosing: unknown;
   for (const key of snap.locations?.getTurn?.(turn) ?? []) {
     const node = snap.nodes?.get?.(key);
     if (!node) continue;
     if (node.kind === 'assistant' || node.kind === 'assistant-step') {
       const direct = textOfBlocks(node.data);
       parts.push(...(direct.length ? direct : textOfBlocks(node.data?.finalNode)));
+    } else if (node.kind === 'turn-tail') {
+      tailClosing = node.data?.closing;
     }
+  }
+  if (parts.length > 0) return parts.join('\n');
+  if (tailClosing) {
+    const closingParts = textOfBlocks((tailClosing as { finalNode?: unknown }).finalNode ?? tailClosing);
+    if (closingParts.length > 0) return closingParts.join('\n');
+  }
+  for (const raw of snap.legacy?.nodes ?? []) {
+    const node = raw as { kind?: string; turn?: number } | null | undefined;
+    if (node?.kind === 'assistant' && node.turn === turn) parts.push(...textOfBlocks(node));
   }
   return parts.join('\n');
 }
 
-function hasAssetSearchInTurn(snapshot: unknown, turn: number): boolean {
-  const snap = snapshot as {
-    locations?: { getTurn?: (t: number) => Iterable<string> };
-    nodes?: { get?: (k: string) => { kind?: string; data?: { root?: { kind?: string; call?: { name?: string }; name?: string } } } | undefined };
-  };
+function inspectTurnState(snapshot: unknown, turn: number): {
+  readonly searched: boolean;
+  readonly isV2: boolean;
+  readonly settled: boolean;
+  readonly text: string;
+  readonly legacySources: readonly AssetsSourceItem[];
+} {
+  const snap = snapshot as SnapshotLike;
+  let searched = false;
+  let isV2 = false;
+  let settled = false;
+  const legacySources: AssetsSourceItem[] = [];
+  const seenLegacy = new Set<string>();
+
   for (const key of snap.locations?.getTurn?.(turn) ?? []) {
     const node = snap.nodes?.get?.(key);
-    if (node?.kind !== 'tool-call') continue;
-    const root = node.data?.root;
-    if (root?.kind !== 'tool-result') continue;
-    const name = root.call?.name ?? root.name;
-    if (name === 'asset_search' || name === 'kb_search' || name === 'kb_ask') return true;
+    if (!node) continue;
+    if (node.kind === 'turn-tail' && node.data?.closing !== null && node.data?.closing !== undefined) {
+      settled = true;
+    }
+    if (node.kind === 'tool-call') {
+      const root = node.data?.root;
+      if (root?.kind !== 'tool-result') continue;
+      const name = root.call?.name ?? root.name;
+      if (name === 'asset_search' || name === 'kb_search' || name === 'kb_ask') {
+        searched = true;
+        const meta = root.presentationMeta;
+        if (meta?.version === 2) {
+          isV2 = true;
+        } else if (Array.isArray(meta?.sources)) {
+          for (const raw of meta.sources) {
+            if (!raw || typeof raw !== 'object' || typeof raw.document_name !== 'string') continue;
+            const cid = typeof raw.chunk_id === 'string' ? raw.chunk_id : `${raw.document_name}:${raw.index ?? ''}`;
+            if (seenLegacy.has(cid)) continue;
+            seenLegacy.add(cid);
+            legacySources.push({
+              ...(typeof raw.index === 'number' ? { index: raw.index } : {}),
+              ...(typeof raw.handle === 'string' ? { handle: raw.handle } : {}),
+              ...(raw.space === 'my' || raw.space === 'team' ? { space: raw.space } : {}),
+              ...(typeof raw.node_id === 'string' ? { node_id: raw.node_id } : {}),
+              document_name: raw.document_name,
+              ...(typeof raw.location === 'string' ? { location: raw.location } : {}),
+              chunk_id: cid,
+              ...(typeof raw.excerpt === 'string' ? { excerpt: raw.excerpt } : {}),
+              ...(raw.table_only_metadata === true ? { table_only_metadata: true } : {}),
+            });
+          }
+        }
+      }
+    }
   }
-  return false;
+  legacySources.sort((a, b) => (a.index ?? Number.MAX_SAFE_INTEGER) - (b.index ?? Number.MAX_SAFE_INTEGER));
+  return { searched, isV2, settled, text: answerTextOf(snapshot, turn), legacySources };
+}
+
+/**
+ * Pure turn view resolver:
+ * - New v2 turns consume authoritative `compiled` citations from `TurnCitationStore`.
+ * - Historical pre-M7 turns fall back to safe read-only replay of persisted `tool-result` sources.
+ */
+export function resolveTurnSourceView(
+  snapshot: unknown,
+  turn: number,
+  compiled?: CompiledTurnCitationsDto,
+): AssetsTurnSourceView | null {
+  const info = inspectTurnState(snapshot, turn);
+  if (compiled) {
+    if (!compiled.sources.length && !compiled.unusedCandidates.length && !compiled.invalidHandles.length) return null;
+    return {
+      text: info.text,
+      cited: compiled.sources,
+      other: compiled.unusedCandidates,
+      invalidHandles: compiled.invalidHandles,
+    };
+  }
+  if (!info.isV2 && info.legacySources.length > 0) {
+    return {
+      text: info.text,
+      cited: info.legacySources,
+      other: [],
+      invalidHandles: [],
+    };
+  }
+  return null;
+}
+
+export function turnForMessageId(snapshot: unknown, messageId: string): number | undefined {
+  if (!messageId) return undefined;
+  const snap = snapshot as SnapshotLike;
+  const matches = (node: any): boolean => {
+    if (!node || typeof node !== 'object') return false;
+    if (node.kind === 'turn-tail') return node.data?.closing?.finalNode?.messageId === messageId;
+    if (node.kind === 'assistant' || node.kind === 'assistant-step') {
+      return node.messageId === messageId || node.data?.messageId === messageId || node.data?.finalNode?.messageId === messageId;
+    }
+    return false;
+  };
+  const turnOf = (node: any): number | undefined => {
+    const candidates = [node?.data?.turn, node?.data?.finalNode?.turn, node?.location?.turn?.turn, node?.location?.turn, node?.turn];
+    for (const c of candidates) if (typeof c === 'number' && Number.isInteger(c)) return c;
+    return undefined;
+  };
+  if (typeof snap.nodes?.values === 'function') {
+    for (const node of snap.nodes.values()) {
+      if (matches(node)) {
+        const t = turnOf(node);
+        if (t !== undefined) return t;
+      }
+    }
+  }
+  for (const t of snap.timeline?.turnOrder ?? []) {
+    for (const key of snap.locations?.getTurn?.(t) ?? []) {
+      const node = snap.nodes?.get?.(key);
+      if (matches(node)) return t;
+    }
+  }
+  for (const node of snap.legacy?.nodes ?? []) {
+    if (matches(node)) {
+      const t = turnOf(node);
+      if (t !== undefined) return t;
+    }
+  }
+  return undefined;
 }
 
 export function buildCitationAppendix(view: Pick<AssetsTurnSourceView, 'cited' | 'invalidHandles'>): string {
   const blocks: string[] = [];
   const lines = [...view.cited]
     .sort((a, b) => (a.index ?? 9999) - (b.index ?? 9999))
-    .map((s) => `[${s.index}] ${s.document_name}${s.location ? `，${s.location}` : ''}`);
+    .map((s) => `${typeof s.index === 'number' ? `[${s.index}] ` : ''}${s.document_name}${s.location ? `，${s.location}` : ''}`);
   if (lines.length) blocks.push(['参考来源', ...lines].join('\n'));
   if (view.invalidHandles.length) {
     blocks.push(`注：已移除不存在的引用句柄：${view.invalidHandles.map((h) => `[^${h}]`).join('、')}，未伪造来源条目。`);
@@ -80,6 +231,73 @@ export function composeAnswerWithSources(view: AssetsTurnSourceView): string {
   return appendix ? `${body}\n\n---\n\n${appendix}` : body;
 }
 
+function answerExportFileName(text: string, at: Date = new Date()): string {
+  const firstLine = text.split('\n').map((l) => l.trim()).find((l) => l.length > 0) ?? '';
+  const title = firstLine
+    .replace(/^#{1,6}\s*/, '')
+    .replace(/[`*_>#]/g, '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 40)
+    .trim();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${at.getFullYear()}${pad(at.getMonth() + 1)}${pad(at.getDate())}-${pad(at.getHours())}${pad(at.getMinutes())}`;
+  return `${title || '回答'}-${stamp}.md`;
+}
+
+function useCompiledTurnCitations(
+  sid: string | undefined,
+  turn: number | undefined,
+  searched: boolean,
+  settled: boolean,
+  hasText: boolean,
+  loadCompiledTurns?: (sessionId: string) => Promise<readonly CompiledTurnCitationsDto[]>,
+): CompiledTurnCitationsDto | undefined {
+  const [compiled, setCompiled] = useState<CompiledTurnCitationsDto | undefined>(undefined);
+  const fetchedSettledRef = useRef(false);
+
+  // Reset per turn/session change
+  useEffect(() => {
+    fetchedSettledRef.current = false;
+    setCompiled(undefined);
+  }, [sid, turn]);
+
+  // Fetch once when settled (or when text finishes) so live streaming never misses `commitTurn`.
+  useEffect(() => {
+    if (!searched || !sid || turn === undefined || !loadCompiledTurns) return;
+    if (!settled && !hasText) return;
+    if (settled && fetchedSettledRef.current) return;
+    let cancelled = false;
+    void loadCompiledTurns(sid)
+      .then((turns) => {
+        if (cancelled) return;
+        const hit = turns.find((t) => t.turn === turn);
+        if (hit) {
+          setCompiled(hit);
+          if (settled) fetchedSettledRef.current = true;
+        } else if (settled) {
+          // One brief retry in case `commitTurn` disk flush raced with `closing` frame.
+          setTimeout(() => {
+            if (cancelled) return;
+            void loadCompiledTurns(sid)
+              .then((retryTurns) => {
+                if (cancelled) return;
+                fetchedSettledRef.current = true;
+                const retryHit = retryTurns.find((t) => t.turn === turn);
+                if (retryHit) setCompiled(retryHit);
+              })
+              .catch(() => {});
+          }, 180);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [searched, settled, hasText, sid, turn, loadCompiledTurns]);
+
+  return compiled;
+}
+
 const css = `
 .wd-asrc{margin:10px 0 4px;border:1px solid var(--dsw-alias-border-l2,#e5e7eb);border-radius:10px;background:var(--dsw-alias-bg-layer-1,#fff);overflow:hidden;font:12px/18px "PingFang SC","Microsoft YaHei",sans-serif;color:var(--dsw-alias-label-secondary,#4b5563)}
 .wd-asrc-head{display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--dsw-alias-border-l2,#e5e7eb);font-weight:500;color:var(--dsw-alias-label-primary,#111827)}
@@ -90,6 +308,9 @@ const css = `
 .wd-asrc-name{display:flex;align-items:center;gap:6px;font-weight:500;color:var(--dsw-alias-label-primary,#111827)}
 .wd-asrc-warn{margin:0;padding:7px 12px;color:#b42318;border-bottom:1px solid var(--dsw-alias-border-l2,#e5e7eb)}
 .wd-asrc-more>summary{padding:7px 12px;cursor:pointer;color:var(--dsw-alias-label-tertiary,#6b7280)}
+.wd-asrc-act{display:inline-flex;align-items:center;justify-content:center;width:calc(28px + var(--dsh-content-font-delta, 0px));height:calc(28px + var(--dsh-content-font-delta, 0px));padding:6px;border:none;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer}
+.wd-asrc-act:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12));color:var(--dsw-alias-label-primary,#111827)}
+.wd-asrc-act svg{width:calc(16px + var(--dsh-content-font-delta, 0px));height:calc(16px + var(--dsh-content-font-delta, 0px))}
 `;
 
 export function AssetsTurnSources({
@@ -103,25 +324,23 @@ export function AssetsTurnSources({
   readonly useChat: <T>(selector: (snapshot: unknown) => T) => T;
   readonly loadCompiledTurns?: (sessionId: string) => Promise<readonly CompiledTurnCitationsDto[]>;
 }): React.ReactElement | null {
-  const searched = useChat((snap) => hasAssetSearchInTurn(snap, turn.turn));
+  const turnState = useChat((snap) => inspectTurnState(snap, turn.turn));
   const sid = useChat((snap) => {
     if (typeof sessionId === 'string' && sessionId) return sessionId;
-    const raw = snap as { sessionId?: string; id?: string };
+    const raw = snap as SnapshotLike;
     return raw?.sessionId ?? raw?.id;
   });
-  const [compiled, setCompiled] = useState<CompiledTurnCitationsDto | undefined>(undefined);
+  const compiled = useCompiledTurnCitations(
+    sid,
+    turn.turn,
+    turnState.searched && turnState.isV2,
+    turnState.settled,
+    turnState.text.length > 0,
+    loadCompiledTurns,
+  );
+  const view = useChat((snap) => resolveTurnSourceView(snap, turn.turn, compiled));
 
-  useEffect(() => {
-    if (!searched || !sid || !loadCompiledTurns) return;
-    let cancelled = false;
-    void loadCompiledTurns(sid)
-      .then((turns) => { if (!cancelled) setCompiled(turns.find((t) => t.turn === turn.turn)); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [searched, sid, turn.turn, loadCompiledTurns]);
-
-  if (!compiled) return null;
-  if (!compiled.sources.length && !compiled.unusedCandidates.length && !compiled.invalidHandles.length) return null;
+  if (!view) return null;
 
   return (
     <>
@@ -130,21 +349,21 @@ export function AssetsTurnSources({
         <div className="wd-asrc-head">
           <span>信息来源</span>
           <small>
-            正文引用 {compiled.sources.length} 条
-            {compiled.unusedCandidates.length ? ` · 另有 ${compiled.unusedCandidates.length} 条未引用` : ''}
+            正文引用 {view.cited.length} 条
+            {view.other.length ? ` · 另有 ${view.other.length} 条未引用` : ''}
           </small>
         </div>
-        {compiled.invalidHandles.length ? (
-          <p className="wd-asrc-warn" data-invalid-handles={compiled.invalidHandles.join(',')}>
-            已移除不存在的引用句柄：{compiled.invalidHandles.map((h) => `[^${h}]`).join('、')}，未伪造来源条目。
+        {view.invalidHandles.length ? (
+          <p className="wd-asrc-warn" data-invalid-handles={view.invalidHandles.join(',')}>
+            已移除不存在的引用句柄：{view.invalidHandles.map((h) => `[^${h}]`).join('、')}，未伪造来源条目。
           </p>
         ) : null}
-        {compiled.sources.length ? (
+        {view.cited.length ? (
           <ul className="wd-asrc-list">
-            {compiled.sources.map((item) => (
-              <li key={`${item.index}-${item.chunk_id}`} className="wd-asrc-item">
+            {view.cited.map((item, idx) => (
+              <li key={`${item.index ?? idx}-${item.chunk_id}`} className="wd-asrc-item">
                 <div className="wd-asrc-name">
-                  <span>【{item.index}】{item.document_name}</span>
+                  <span>{typeof item.index === 'number' ? `【${item.index}】` : ''}{item.document_name}</span>
                   {item.location ? <small>{item.location}</small> : null}
                   {item.space && item.node_id ? (
                     <a
@@ -160,12 +379,12 @@ export function AssetsTurnSources({
             ))}
           </ul>
         ) : null}
-        {compiled.unusedCandidates.length ? (
+        {view.other.length ? (
           <details className="wd-asrc-more">
-            <summary>其他参考检索结果（{compiled.unusedCandidates.length} 条，正文未引用）</summary>
+            <summary>其他参考检索结果（{view.other.length} 条，正文未引用）</summary>
             <ul className="wd-asrc-list">
-              {compiled.unusedCandidates.map((item) => (
-                <li key={item.handle} className="wd-asrc-item">
+              {view.other.map((item, idx) => (
+                <li key={item.handle ?? `${idx}-${item.chunk_id}`} className="wd-asrc-item">
                   <div className="wd-asrc-name">
                     <span>{item.document_name}</span>
                     {item.location ? <small>{item.location}</small> : null}
@@ -176,6 +395,98 @@ export function AssetsTurnSources({
           </details>
         ) : null}
       </section>
+    </>
+  );
+}
+
+/**
+ * Native `conversation.chat.assistant-actions` icons (B5-003):
+ * copy answer + aligned `[1]..[m]` sources, or export Markdown.
+ */
+export function AssetsAssistantActions({
+  messageId,
+  sessionId,
+  useChat,
+  loadCompiledTurns,
+}: {
+  readonly messageId: unknown;
+  readonly sessionId?: unknown;
+  readonly useChat: <T>(selector: (snapshot: unknown) => T) => T;
+  readonly loadCompiledTurns?: (sessionId: string) => Promise<readonly CompiledTurnCitationsDto[]>;
+}): React.ReactElement | null {
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const turn = useChat((snap) => turnForMessageId(snap, String(messageId ?? '')));
+  const sid = useChat((snap) => {
+    if (typeof sessionId === 'string' && sessionId) return sessionId;
+    const raw = snap as SnapshotLike;
+    return raw?.sessionId ?? raw?.id;
+  });
+  const turnState = useChat((snap) => (turn !== undefined ? inspectTurnState(snap, turn) : undefined));
+  const compiled = useCompiledTurnCitations(
+    sid,
+    turn,
+    Boolean(turnState?.searched && turnState?.isV2),
+    Boolean(turnState?.settled),
+    Boolean(turnState?.text.length),
+    loadCompiledTurns,
+  );
+  const view = useChat((snap) => (turn !== undefined ? resolveTurnSourceView(snap, turn, compiled) : null));
+
+  if (!view) return null;
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(composeAnswerWithSources(view));
+      setCopyState('copied');
+      setTimeout(() => setCopyState('idle'), 1600);
+    } catch {
+      setCopyState('failed');
+      setTimeout(() => setCopyState('idle'), 1600);
+    }
+  };
+
+  const handleExport = () => {
+    const blob = new Blob([composeAnswerWithSources(view)], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = answerExportFileName(view.text);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const copyLabel = copyState === 'copied' ? '已复制正文与来源' : copyState === 'failed' ? '复制失败' : '复制正文与来源';
+  return (
+    <>
+      <style>{css}</style>
+      <button
+        type="button"
+        className="wd-asrc-act"
+        data-action="copy-answer-with-sources"
+        aria-label={copyLabel}
+        title={copyLabel}
+        onClick={() => void handleCopy()}
+      >
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="5" y="5" width="8" height="9" rx="1.5" />
+          <path d="M3.5 11H3a1.5 1.5 0 0 1-1.5-1.5v-6A1.5 1.5 0 0 1 3 2h5.5A1.5 1.5 0 0 1 10 3.5V4" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="wd-asrc-act"
+        data-action="export-answer-markdown"
+        aria-label="导出回答与来源（Markdown）"
+        title="导出回答与来源（Markdown）"
+        onClick={handleExport}
+      >
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M8 2.5v7.5M5 7l3 3 3-3" />
+          <path d="M2.5 11.5v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5" />
+        </svg>
+      </button>
     </>
   );
 }

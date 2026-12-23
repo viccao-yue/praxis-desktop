@@ -5,7 +5,16 @@ import type {} from '@deepseek-ai/dsh-fs';
 import type {} from '@deepseek-ai/dsh-session';
 import type { PresentedFile } from '@deepseek-ai/dsh-tool-present/types';
 import type { ActorContext, IdentityService, LibraryService, LibraryTreeEntry, ProjectService } from 'workdsh-contracts';
-declare module '@deepseek-ai/cordis' { interface Context { workdshLibrary: LibraryService; } }
+interface AssetsServiceLike {
+  readonly service: {
+    uploadFile(
+      actor: { readonly principalId: string; readonly organizationId: string },
+      space: 'my' | 'team',
+      input: { readonly name: string; readonly bytes: Uint8Array; readonly description?: string },
+    ): Promise<unknown>;
+  };
+}
+declare module '@deepseek-ai/cordis' { interface Context { workdshAssets: AssetsServiceLike; workdshLibrary?: LibraryService; } }
 
 /**
  * Project deliverable attribution: files the model presents through the official
@@ -134,7 +143,24 @@ export function registerDeliverableAttribution(ctx: Context): void {
       addAsset: (actor, projectId, asset, signal) => ctx.workdshProjects.addAsset(actor, projectId, asset, signal),
       noteDeliveryGap: (actor, projectId, text, signal) => ctx.workdshProjects.noteDeliveryGap(actor, projectId, text, signal),
     },
-    library: { importAsset: (actor, input, signal) => ctx.workdshLibrary.importAsset(actor, input, signal) },
+    library: {
+      importAsset: async (actor, input, signal) => {
+        const legacy = ctx.get('workdshLibrary') as LibraryService | undefined;
+        if (legacy) return legacy.importAsset(actor, input, signal);
+        try {
+          return await ctx.workdshAssets.service.uploadFile(actor, 'my', {
+            name: input.name,
+            bytes: input.bytes,
+            ...(input.sourceTaskId ? { description: `协同空间任务交付（会话 ${input.sourceTaskId}）` } : {}),
+          }) as LibraryTreeEntry;
+        } catch (cause) {
+          const msg = cause instanceof Error ? cause.message : String(cause);
+          if (msg.startsWith('ASSET_NAME_CONFLICT')) throw new Error('library/name-conflict');
+          if (msg.startsWith('ASSET_')) throw new Error(`library/${msg.split(':')[0]!.toLowerCase()}`);
+          throw cause;
+        }
+      },
+    },
     readBytes: async (path, cwd, signal) => ctx.fs.readBytes(await ctx.fs.resolve(path, { cwd, signal }), signal, MAX_DELIVERABLE_BYTES),
     warn: message => { logger.warn(message); },
   };

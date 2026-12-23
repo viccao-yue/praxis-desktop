@@ -33,6 +33,7 @@ import { join, resolve } from 'node:path';
 import {
   deriveAndCacheAsset,
   normalizeSha256,
+  readDerivedMarkdownFull,
   readDerivedMarkdownSlice,
   readDerivedMeta,
   type DerivedAssetMeta,
@@ -47,6 +48,21 @@ import {
 } from 'workdsh-asset-core/formats';
 import { Bm25Index, chunkDocumentText } from './bm25.js';
 import type { ResolvedAssetLocation } from './registry.js';
+import {
+  EmbeddingClient,
+  RerankClient,
+  dotProduct,
+  embeddingModelFingerprint,
+  l2Norm,
+  l2Normalize,
+  resolveEmbeddingConfig,
+  resolveRerankConfig,
+  rrfFuse,
+  type CredentialResolver,
+  type ResolvedEmbeddingConfig,
+  type ResolvedRerankConfig,
+  type RetrievalEngineSettings,
+} from './retrieval.js';
 
 export type AssetSpace = 'my' | 'team';
 
@@ -108,21 +124,44 @@ export interface AssetChunkRecord {
   readonly ordinal: number;
   readonly location?: string;
   readonly content: string;
+  readonly charOffset?: number;
+  readonly charLength?: number;
+  readonly totalChars?: number;
   readonly metadata?: Readonly<Record<string, string>>;
   readonly tableOnlyMetadata: boolean;
+}
+
+export interface AssetVectorRecord {
+  readonly chunkId: string;
+  readonly nodeId: string;
+  readonly dims: number;
+  readonly modelFingerprint: string;
+  readonly vector: readonly number[];
+  readonly createdAt: string;
 }
 
 export interface AssetSearchHit {
   readonly space: AssetSpace;
   readonly nodeId: string;
+  readonly handle: string;
   readonly folderId?: string;
   readonly chunkId: string;
   readonly documentName: string;
   readonly location?: string;
   readonly excerpt: string;
+  readonly charOffset?: number;
+  readonly charLength?: number;
+  readonly totalChars?: number;
   readonly score: number;
   readonly tableOnlyMetadata: boolean;
   readonly sha256?: string;
+  readonly retrievalMode?: 'bm25' | 'hybrid' | 'hybrid+rerank';
+}
+
+export interface AssetSearchResult {
+  readonly hits: readonly AssetSearchHit[];
+  readonly retrievalMode: 'bm25' | 'hybrid' | 'hybrid+rerank';
+  readonly warnings: readonly string[];
 }
 
 export interface AssetActor {
@@ -290,6 +329,8 @@ export interface UnifiedAssetServiceOptions {
   readonly myRoot: string;
   readonly teamRoot: string;
   readonly cacheRoot: string;
+  readonly retrieval?: RetrievalEngineSettings;
+  readonly resolveCredential?: CredentialResolver;
 }
 
 /**
@@ -299,11 +340,17 @@ export class UnifiedAssetService {
   readonly myRoot: string;
   readonly teamRoot: string;
   readonly cacheRoot: string;
+  private readonly defaultRetrieval?: RetrievalEngineSettings;
+  private readonly embeddingClient: EmbeddingClient;
+  private readonly rerankClient: RerankClient;
 
   constructor(options: UnifiedAssetServiceOptions) {
     this.myRoot = resolve(options.myRoot);
     this.teamRoot = resolve(options.teamRoot);
     this.cacheRoot = resolve(options.cacheRoot);
+    this.defaultRetrieval = options.retrieval;
+    this.embeddingClient = new EmbeddingClient(options.resolveCredential);
+    this.rerankClient = new RerankClient(options.resolveCredential);
   }
 
   spaceRoot(space: AssetSpace): string {
@@ -322,6 +369,10 @@ export class UnifiedAssetService {
     return join(this.spaceRoot(space), 'index', 'selections.json');
   }
 
+  private retrievalConfigFile(): string {
+    return join(this.teamRoot, 'index', 'retrieval-config.json');
+  }
+
   private lockFile(space: AssetSpace, name = 'structure'): string {
     return join(this.spaceRoot(space), 'locks', `${name}.lock`);
   }
@@ -332,6 +383,46 @@ export class UnifiedAssetService {
 
   private chunksFile(space: AssetSpace, nodeId: string): string {
     return join(this.spaceRoot(space), 'chunks', `${nodeId}.json`);
+  }
+
+  private vectorsFile(space: AssetSpace, nodeId: string): string {
+    return join(this.spaceRoot(space), 'vectors', `${nodeId}.json`);
+  }
+
+  getRetrievalConfig(): RetrievalEngineSettings {
+    const persisted = readJsonSafe<RetrievalEngineSettings | undefined>(this.retrievalConfigFile(), undefined);
+    return persisted ?? this.defaultRetrieval ?? {};
+  }
+
+  async setRetrievalConfig(settings: RetrievalEngineSettings): Promise<RetrievalEngineSettings> {
+    const normalized: RetrievalEngineSettings = {
+      ...(settings.embedding ? { embedding: resolveEmbeddingConfig(settings.embedding) } : {}),
+      ...(settings.rerank ? { rerank: resolveRerankConfig(settings.rerank) } : {}),
+      ...(typeof settings.rrfK === 'number' && Number.isInteger(settings.rrfK) && settings.rrfK > 0
+        ? { rrfK: settings.rrfK }
+        : {}),
+    };
+    await withFileLock(this.lockFile('team', 'retrieval-config'), () => {
+      writeAtomicSync(this.retrievalConfigFile(), JSON.stringify(normalized, null, 2));
+    });
+    return normalized;
+  }
+
+  private resolvedRetrievalConfigs(): {
+    embedding?: ResolvedEmbeddingConfig;
+    rerank?: ResolvedRerankConfig;
+    rrfK: number;
+  } {
+    const cfg = this.getRetrievalConfig();
+    let embedding: ResolvedEmbeddingConfig | undefined;
+    let rerank: ResolvedRerankConfig | undefined;
+    if (cfg.embedding?.endpoint) {
+      try { embedding = resolveEmbeddingConfig(cfg.embedding); } catch { /* ignore invalid persisted config */ }
+    }
+    if (cfg.rerank?.endpoint) {
+      try { rerank = resolveRerankConfig(cfg.rerank); } catch { /* ignore invalid persisted config */ }
+    }
+    return { embedding, rerank, rrfK: cfg.rrfK ?? 60 };
   }
 
   private readAllNodes(space: AssetSpace): Map<string, AssetNodeRecord> {
@@ -520,9 +611,11 @@ export class UnifiedAssetService {
       this.writeAllNodes(space, nodes);
       return { updated, nodes };
     });
-    // Re-index existing files inside the folder subtree when newly enabled.
+    // Sync subtree index state immediately on toggle / archive.
     if (result.updated.knowledgeIndex?.enabled && !result.updated.knowledgeIndex.archived) {
       await this.reindexFolderSubtree(space, folderId);
+    } else {
+      await this.clearUnindexedSubtree(space, folderId);
     }
     return this.toTreeEntry(result.updated, result.nodes);
   }
@@ -536,6 +629,33 @@ export class UnifiedAssetService {
       cursor = nodes.get(cursor)?.parentId;
     }
     return false;
+  }
+
+  private async clearFileIndex(space: AssetSpace, nodeId: string): Promise<void> {
+    const cf = this.chunksFile(space, nodeId);
+    if (existsSync(cf)) {
+      try { unlinkSync(cf); } catch { /* ignore */ }
+    }
+    const vf = this.vectorsFile(space, nodeId);
+    if (existsSync(vf)) {
+      try { unlinkSync(vf); } catch { /* ignore */ }
+    }
+    await this.patchNode(space, nodeId, {
+      ingestStatus: 'none',
+      ingestWarning: undefined,
+      vectorGeneration: undefined,
+    });
+  }
+
+  private async clearUnindexedSubtree(space: AssetSpace, folderId: string): Promise<void> {
+    const nodes = this.readAllNodes(space);
+    for (const node of nodes.values()) {
+      if (node.kind !== 'file') continue;
+      if (!this.isDescendantOrSelf(nodes, node.parentId, folderId)) continue;
+      if (!this.resolveEffectiveIndexConfig(nodes, node.parentId)) {
+        await this.clearFileIndex(space, node.id);
+      }
+    }
   }
 
   async reindexFolderSubtree(space: AssetSpace, folderId: string): Promise<void> {
@@ -556,13 +676,14 @@ export class UnifiedAssetService {
 
     const category = node.category ?? assetCategoryOf(node.name) ?? 'document';
     if (category === 'media') {
-      // Media originals are stored/previewed/downloaded only (no ASR/OCR/transcoding).
+      // Media originals are stored/previewed/downloaded only (no ASR/OCR/transcoding/vectors).
       return;
     }
 
     try {
       const objPath = this.objectPath(space, node.sha256);
-      let meta = await readDerivedMeta(this.cacheRoot, node.sha256);
+      const expectedKind = node.assetKind ?? extensionToKind(node.name);
+      let meta = await readDerivedMeta(this.cacheRoot, node.sha256, expectedKind);
       if (!meta && existsSync(objPath)) {
         const bytes = new Uint8Array(await readFile(objPath));
         meta = await deriveAndCacheAsset({
@@ -584,9 +705,15 @@ export class UnifiedAssetService {
         ? Object.entries(node.metadata).map(([k, v]) => `${k}: ${v}`).join('，')
         : '';
       const chunks: AssetChunkRecord[] = [];
+      let vectorGeneration: string | undefined;
+      const extraWarnings: string[] = [...meta.warnings];
 
       if (category === 'table' && meta.gridMeta) {
-        // B5-001 / B5-002: table RAG strictly indexes metadata/sheet names/headers/description/sample ONLY.
+        // B5-001 / B5-002: tables NEVER build vectors — metadata/sheet/headers/description BM25 ONLY.
+        const staleVec = this.vectorsFile(space, nodeId);
+        if (existsSync(staleVec)) {
+          try { unlinkSync(staleVec); } catch { /* ignore */ }
+        }
         const lines = [
           `表格文件：${node.name}`,
           ...(node.description ? [`描述：${node.description}`] : []),
@@ -624,8 +751,9 @@ export class UnifiedAssetService {
           tableOnlyMetadata: true,
         });
       } else if (category === 'document') {
-        const full = await readDerivedMarkdownSlice(this.cacheRoot, node.sha256, 0, Math.max(1000, meta.charCount ?? 1_000_000));
-        const textChunks = chunkDocumentText(full.content, {
+        // P0-5: read full derived Markdown (never truncated at 64k!)
+        const fullText = await readDerivedMarkdownFull(this.cacheRoot, node.sha256, 4_000_000, expectedKind);
+        const textChunks = chunkDocumentText(fullText, {
           chunkSize: idxScope.config.chunkSize,
           chunkOverlap: idxScope.config.chunkOverlap,
           maxChunks: idxScope.config.maxChunks,
@@ -640,16 +768,51 @@ export class UnifiedAssetService {
             ordinal: c.ordinal,
             ...(c.location ? { location: c.location } : {}),
             content: c.content,
+            charOffset: c.charOffset,
+            charLength: c.charLength,
+            totalChars: fullText.length,
             metadata: node.metadata,
             tableOnlyMetadata: false,
           });
+        }
+
+        // Document-only optional Embedding indexing (B5-001)
+        const { embedding } = this.resolvedRetrievalConfigs();
+        if (idxScope.config.vectorEnabled && embedding && chunks.length > 0) {
+          try {
+            const inputs = chunks.map((c) => `${c.documentName}${c.location ? ` · ${c.location}` : ''}\n${c.content}`);
+            const rawVectors = await this.embeddingClient.embed(embedding, inputs);
+            const fingerprint = embeddingModelFingerprint(embedding);
+            const now = new Date().toISOString();
+            const vecRecords: AssetVectorRecord[] = chunks.map((c, idx) => {
+              const norm = l2Normalize(rawVectors[idx]!);
+              return {
+                chunkId: c.id,
+                nodeId,
+                dims: norm.length,
+                modelFingerprint: fingerprint,
+                vector: norm,
+                createdAt: now,
+              };
+            });
+            writeAtomicSync(this.vectorsFile(space, nodeId), JSON.stringify(vecRecords));
+            vectorGeneration = fingerprint;
+          } catch (vecErr) {
+            extraWarnings.push(`向量索引生成失败（已保留 BM25 索引）：${vecErr instanceof Error ? vecErr.message : String(vecErr)}`);
+          }
+        } else if (!idxScope.config.vectorEnabled) {
+          const staleVec = this.vectorsFile(space, nodeId);
+          if (existsSync(staleVec)) {
+            try { unlinkSync(staleVec); } catch { /* ignore */ }
+          }
         }
       }
 
       writeAtomicSync(this.chunksFile(space, nodeId), JSON.stringify(chunks, null, 2));
       await this.patchNode(space, nodeId, {
         ingestStatus: 'ready',
-        ingestWarning: meta.warnings.length ? meta.warnings.join('；') : undefined,
+        ingestWarning: extraWarnings.length ? extraWarnings.join('；') : undefined,
+        vectorGeneration,
       });
     } catch (error) {
       await this.patchNode(space, nodeId, {
@@ -700,9 +863,9 @@ export class UnifiedAssetService {
     const dest = this.objectPath(space, sha256);
     if (!existsSync(dest)) writeAtomicSync(dest, input.bytes);
 
-    // Derive once into shared sha256 cache (reused across spaces & session attachments).
+    // Derive once into shared sha256+kind cache (reused across spaces & session attachments).
     let derived: DerivedAssetMeta | undefined = input.skipDeriveIfCached
-      ? await readDerivedMeta(this.cacheRoot, sha256)
+      ? await readDerivedMeta(this.cacheRoot, sha256, assetKind)
       : undefined;
     if (!derived) {
       derived = await deriveAndCacheAsset({
@@ -837,7 +1000,7 @@ export class UnifiedAssetService {
   }
 
   async move(space: AssetSpace, nodeId: string, parentId?: string) {
-    return withFileLock(this.lockFile(space), () => {
+    const moved = await withFileLock(this.lockFile(space), () => {
       const nodes = this.readAllNodes(space);
       const node = nodes.get(nodeId);
       if (!node) throw new Error('ASSET_NOT_FOUND: 节点不存在。');
@@ -855,8 +1018,23 @@ export class UnifiedAssetService {
       const updated = { ...node, parentId: parentId || undefined, updatedAt: new Date().toISOString() };
       nodes.set(nodeId, updated);
       this.writeAllNodes(space, nodes);
-      return this.toTreeEntry(updated, nodes);
+      return { updated, nodes };
     });
+
+    // Synchronize knowledge index membership for moved file or subtree.
+    const latestNodes = this.readAllNodes(space);
+    const affectedFiles = moved.updated.kind === 'file'
+      ? [moved.updated]
+      : [...latestNodes.values()].filter((n) => n.kind === 'file' && this.isDescendantOrSelf(latestNodes, n.parentId, moved.updated.id));
+    for (const file of affectedFiles) {
+      if (this.resolveEffectiveIndexConfig(latestNodes, file.parentId)) {
+        await this.indexFileNode(space, file.id);
+      } else {
+        await this.clearFileIndex(space, file.id);
+      }
+    }
+    const refreshed = this.readAllNodes(space);
+    return this.toTreeEntry(refreshed.get(nodeId) ?? moved.updated, refreshed);
   }
 
   async remove(space: AssetSpace, nodeId: string): Promise<void> {
@@ -879,9 +1057,10 @@ export class UnifiedAssetService {
       }
       for (const id of toDelete) {
         nodes.delete(id);
-        const cf = this.chunksFile(space, id);
-        if (existsSync(cf)) {
-          try { unlinkSync(cf); } catch { /* ignore */ }
+        for (const sidecar of [this.chunksFile(space, id), this.vectorsFile(space, id)]) {
+          if (existsSync(sidecar)) {
+            try { unlinkSync(sidecar); } catch { /* ignore */ }
+          }
         }
       }
       this.writeAllNodes(space, nodes);
@@ -919,7 +1098,7 @@ export class UnifiedAssetService {
   async readDerivedText(space: AssetSpace, nodeIdOrAssetId: string, offset = 0, limit = 64_000) {
     const node = this.getNode(space, nodeIdOrAssetId) ?? this.findNodeByAssetId(space, nodeIdOrAssetId);
     if (!node || node.kind !== 'file' || !node.sha256) throw new Error('ASSET_NOT_FOUND: 资产不存在。');
-    const slice = await readDerivedMarkdownSlice(this.cacheRoot, node.sha256, offset, limit);
+    const slice = await readDerivedMarkdownSlice(this.cacheRoot, node.sha256, offset, limit, node.assetKind);
     return { node, ...slice };
   }
 
@@ -961,7 +1140,9 @@ export class UnifiedAssetService {
   async createDraft(space: AssetSpace, assetId: string, baseRevisionId?: string): Promise<AssetDraftRecord> {
     const node = this.getNode(space, assetId) ?? this.findNodeByAssetId(space, assetId);
     if (!node || node.kind !== 'file') throw new Error('ASSET_NOT_FOUND: 资产不存在。');
-    const text = node.sha256 ? (await readDerivedMarkdownSlice(this.cacheRoot, node.sha256, 0, 200_000)).content : '';
+    const text = node.sha256
+      ? await readDerivedMarkdownFull(this.cacheRoot, node.sha256, 2_000_000, node.assetKind).catch(() => '')
+      : '';
     return withFileLock(this.lockFile(space, 'drafts'), () => {
       const drafts = readJsonSafe<Record<string, AssetDraftRecord>>(this.draftsFile(space), {});
       const now = new Date().toISOString();
@@ -1013,55 +1194,85 @@ export class UnifiedAssetService {
   }
 
   taskSelection(sessionId: string): Array<{ space: AssetSpace; nodeId: string }> {
-    const mySel = readJsonSafe<Record<string, string[]>>(this.selectionsFile('my'), {})[sessionId] ?? [];
-    const teamSel = readJsonSafe<Record<string, string[]>>(this.selectionsFile('team'), {})[sessionId] ?? [];
-    return [
-      ...mySel.map((nodeId) => ({ space: 'my' as const, nodeId })),
-      ...teamSel.map((nodeId) => ({ space: 'team' as const, nodeId })),
-    ];
+    const raw = readJsonSafe<Record<string, Array<{ space: AssetSpace; nodeId: string } | string>>>(
+      this.selectionsFile('my'),
+      {},
+    )[sessionId] ?? [];
+    const seen = new Set<string>();
+    const out: Array<{ space: AssetSpace; nodeId: string }> = [];
+    for (const item of raw) {
+      const entry = typeof item === 'string'
+        ? { space: 'my' as const, nodeId: item }
+        : item && (item.space === 'my' || item.space === 'team') && typeof item.nodeId === 'string'
+          ? { space: item.space, nodeId: item.nodeId }
+          : undefined;
+      if (!entry) continue;
+      const key = `${entry.space}:${entry.nodeId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(entry);
+    }
+    return out;
   }
 
   async setTaskSelection(sessionId: string, nodeIds: readonly string[], space?: AssetSpace): Promise<void> {
-    if (space) {
-      await withFileLock(this.lockFile(space, 'selections'), () => {
-        const all = readJsonSafe<Record<string, string[]>>(this.selectionsFile(space), {});
-        all[sessionId] = [...new Set(nodeIds)];
-        writeAtomicSync(this.selectionsFile(space), JSON.stringify(all, null, 2));
-      });
-      return;
-    }
-    // Split automatically across `my` / `team` by node membership.
-    const myNodes = this.readAllNodes('my');
-    const teamNodes = this.readAllNodes('team');
-    const myIds = nodeIds.filter((id) => myNodes.has(id));
-    const teamIds = nodeIds.filter((id) => teamNodes.has(id));
-    await Promise.all([
-      this.setTaskSelection(sessionId, myIds, 'my'),
-      this.setTaskSelection(sessionId, teamIds, 'team'),
-    ]);
+    // Session selections are strictly member-private: persist exclusively under `myRoot`.
+    await withFileLock(this.lockFile('my', 'selections'), () => {
+      const all = readJsonSafe<Record<string, Array<{ space: AssetSpace; nodeId: string } | string>>>(
+        this.selectionsFile('my'),
+        {},
+      );
+      if (space) {
+        const preserved = this.taskSelection(sessionId).filter((entry) => entry.space !== space);
+        const nextForSpace = [...new Set(nodeIds)].map((nodeId) => ({ space, nodeId }));
+        all[sessionId] = [...preserved, ...nextForSpace];
+      } else {
+        const myNodes = this.readAllNodes('my');
+        const teamNodes = this.readAllNodes('team');
+        const entries: Array<{ space: AssetSpace; nodeId: string }> = [];
+        const seen = new Set<string>();
+        for (const rawId of nodeIds) {
+          let sp: AssetSpace | undefined;
+          let nodeId = rawId;
+          if (rawId.startsWith('asset:my:')) {
+            sp = 'my';
+            nodeId = rawId.slice('asset:my:'.length);
+          } else if (rawId.startsWith('asset:team:')) {
+            sp = 'team';
+            nodeId = rawId.slice('asset:team:'.length);
+          } else if (myNodes.has(rawId)) {
+            sp = 'my';
+          } else if (teamNodes.has(rawId)) {
+            sp = 'team';
+          } else {
+            sp = 'my';
+          }
+          const key = `${sp}:${nodeId}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          entries.push({ space: sp, nodeId });
+        }
+        all[sessionId] = entries;
+      }
+      writeAtomicSync(this.selectionsFile('my'), JSON.stringify(all, null, 2));
+    });
   }
 
-  /**
-   * Search indexed chunks across `my` and/or `team` using deterministic Okapi BM25.
-   * Table chunks contain metadata/sheet/headers/description/sample ONLY.
-   */
-  search(input: {
-    readonly query: string;
+  private collectIndexedCandidates(input: {
     readonly space?: AssetSpace;
     readonly folderId?: string;
-    readonly topK?: number;
     readonly metadata?: Readonly<Record<string, string>>;
-  }): AssetSearchHit[] {
-    const query = input.query.trim();
-    if (!query) return [];
+  }): Array<AssetChunkRecord & { node: AssetNodeRecord; indexConfig: KnowledgeIndexConfig }> {
     const spaces: AssetSpace[] = input.space ? [input.space] : ['team', 'my'];
-    const limit = Math.max(1, Math.min(50, Math.floor(input.topK ?? 8)));
-    const allChunks: Array<AssetChunkRecord & { node?: AssetNodeRecord }> = [];
+    const allChunks: Array<AssetChunkRecord & { node: AssetNodeRecord; indexConfig: KnowledgeIndexConfig }> = [];
 
     for (const sp of spaces) {
       const nodes = this.readAllNodes(sp);
       for (const node of nodes.values()) {
         if (node.kind !== 'file' || node.status !== 'active') continue;
+        // Real-time check: disabled/archived folders or files moved out of indexed folders are excluded immediately.
+        const idxScope = this.resolveEffectiveIndexConfig(nodes, node.parentId);
+        if (!idxScope) continue;
         if (input.folderId && !this.isDescendantOrSelf(nodes, node.parentId, input.folderId)) continue;
         if (input.metadata) {
           let match = true;
@@ -1074,12 +1285,30 @@ export class UnifiedAssetService {
         if (!existsSync(cf)) continue;
         const rows = readJsonSafe<AssetChunkRecord[]>(cf, []);
         for (const row of rows) {
-          allChunks.push({ ...row, space: sp, node });
+          allChunks.push({ ...row, space: sp, node, indexConfig: idxScope.config });
         }
       }
     }
+    return allChunks;
+  }
 
+  /**
+   * Synchronous Okapi BM25 search across currently-enabled `knowledgeIndex` folders.
+   * Table chunks contain metadata/sheet/headers/description/sample ONLY.
+   */
+  search(input: {
+    readonly query: string;
+    readonly space?: AssetSpace;
+    readonly folderId?: string;
+    readonly topK?: number;
+    readonly metadata?: Readonly<Record<string, string>>;
+  }): AssetSearchHit[] {
+    const query = input.query.trim();
+    if (!query) return [];
+    const limit = Math.max(1, Math.min(50, Math.floor(input.topK ?? 8)));
+    const allChunks = this.collectIndexedCandidates(input);
     if (allChunks.length === 0) return [];
+
     const byId = new Map(allChunks.map((c) => [`${c.space}:${c.id}`, c]));
     const idx = Bm25Index.build(
       allChunks.map((c) => ({
@@ -1094,20 +1323,176 @@ export class UnifiedAssetService {
       return {
         space: row.space,
         nodeId: row.nodeId,
+        handle: `asset:${row.space}:${row.nodeId}`,
         ...(row.folderId ? { folderId: row.folderId } : {}),
         chunkId: row.id,
         documentName: row.documentName,
         ...(row.location ? { location: row.location } : {}),
         excerpt: row.content.slice(0, 1200),
+        ...(typeof row.charOffset === 'number' ? { charOffset: row.charOffset } : {}),
+        ...(typeof row.charLength === 'number' ? { charLength: row.charLength } : {}),
+        ...(typeof row.totalChars === 'number' ? { totalChars: row.totalChars } : {}),
         score: Number((h.score / maxScore).toFixed(4)),
         tableOnlyMetadata: row.tableOnlyMetadata === true,
-        ...(row.node?.sha256 ? { sha256: row.node.sha256 } : {}),
+        ...(row.node.sha256 ? { sha256: row.node.sha256 } : {}),
+        retrievalMode: 'bm25',
       };
     });
   }
 
   /**
-   * Resolve persistent handle (`asset:<space>:<nodeId>` or bare `<nodeId>`) for `table_inspect` / `table_exec`.
+   * Hybrid retrieval (B5-001):
+   * - BM25 across all eligible chunks (documents + table metadata)
+   * - Optional Embedding vector recall strictly for `category === 'document'` chunks (RRF fusion)
+   * - Optional Rerank over fused candidates
+   * - Never embeds tables/media; surfaces explicit generation mismatch warnings without mixing vectors.
+   */
+  async searchHybrid(
+    input: {
+      readonly query: string;
+      readonly space?: AssetSpace;
+      readonly folderId?: string;
+      readonly topK?: number;
+      readonly metadata?: Readonly<Record<string, string>>;
+    },
+    signal?: AbortSignal,
+  ): Promise<AssetSearchResult> {
+    const query = input.query.trim();
+    if (!query) return { hits: [], retrievalMode: 'bm25', warnings: [] };
+    const limit = Math.max(1, Math.min(50, Math.floor(input.topK ?? 8)));
+    const allChunks = this.collectIndexedCandidates(input);
+    if (allChunks.length === 0) return { hits: [], retrievalMode: 'bm25', warnings: [] };
+
+    const warnings: string[] = [];
+    const byId = new Map(allChunks.map((c) => [`${c.space}:${c.id}`, c]));
+    const idx = Bm25Index.build(
+      allChunks.map((c) => ({
+        chunkId: `${c.space}:${c.id}`,
+        indexText: `${c.documentName} ${c.location ?? ''} ${Object.values(c.metadata ?? {}).join(' ')} ${c.content}`,
+      })),
+    );
+    const poolSize = Math.min(allChunks.length, Math.max(limit * 4, 32));
+    const bm25Hits = idx.search(query, poolSize);
+    const bm25Order = bm25Hits.map((h) => h.chunkId);
+    const bm25ScoreMap = new Map(bm25Hits.map((h) => [h.chunkId, h.score]));
+
+    const { embedding, rerank, rrfK } = this.resolvedRetrievalConfigs();
+    let retrievalMode: 'bm25' | 'hybrid' | 'hybrid+rerank' = 'bm25';
+    let vectorOrder: string[] = [];
+
+    // Document-only vector recall (tables and media NEVER participate in vector scoring).
+    if (embedding) {
+      const docNodeKeys = new Set<string>();
+      const docVectors = new Map<string, AssetVectorRecord>();
+      const expectedFp = embeddingModelFingerprint(embedding);
+      let mismatchedNodeCount = 0;
+
+      for (const chunk of allChunks) {
+        if (chunk.tableOnlyMetadata || chunk.node.category !== 'document') continue;
+        const nodeKey = `${chunk.space}:${chunk.nodeId}`;
+        if (docNodeKeys.has(nodeKey)) continue;
+        docNodeKeys.add(nodeKey);
+        const vf = this.vectorsFile(chunk.space, chunk.nodeId);
+        if (!existsSync(vf)) continue;
+        const records = readJsonSafe<AssetVectorRecord[]>(vf, []);
+        let nodeMismatch = false;
+        for (const rec of records) {
+          if (!rec || !Array.isArray(rec.vector) || rec.vector.length === 0) continue;
+          if (rec.modelFingerprint !== expectedFp) {
+            nodeMismatch = true;
+            continue;
+          }
+          const cid = `${chunk.space}:${rec.chunkId}`;
+          if (byId.has(cid)) docVectors.set(cid, rec);
+        }
+        if (nodeMismatch) mismatchedNodeCount += 1;
+      }
+
+      if (mismatchedNodeCount > 0) {
+        warnings.push(`有 ${mismatchedNodeCount} 篇文档的向量代际与当前 Embedding 模型不匹配，已跳过其旧向量（请重建目录索引）。`);
+      }
+
+      if (docVectors.size > 0) {
+        try {
+          const [rawQueryVec] = await this.embeddingClient.embed(embedding, [query], signal);
+          if (rawQueryVec && l2Norm(rawQueryVec) > 0) {
+            const qNorm = l2Normalize(rawQueryVec);
+            const scored: Array<{ chunkId: string; score: number }> = [];
+            for (const [cid, rec] of docVectors.entries()) {
+              if (rec.dims !== qNorm.length) continue;
+              const sim = dotProduct(qNorm, rec.vector);
+              if (Number.isFinite(sim)) scored.push({ chunkId: cid, score: sim });
+            }
+            scored.sort((a, b) => b.score - a.score || (a.chunkId < b.chunkId ? -1 : 1));
+            vectorOrder = scored.slice(0, poolSize).map((s) => s.chunkId);
+            if (vectorOrder.length > 0) retrievalMode = 'hybrid';
+          }
+        } catch (err) {
+          if (err instanceof Error && err.name === 'AbortError') throw err;
+          warnings.push(`向量检索暂不可用，已回退纯 BM25：${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    }
+
+    let rankedIds: Array<{ chunkId: string; score: number }>;
+    if (vectorOrder.length > 0) {
+      const fused = rrfFuse([bm25Order, vectorOrder], rrfK);
+      rankedIds = [...fused.entries()]
+        .map(([chunkId, score]) => ({ chunkId, score }))
+        .sort((a, b) => b.score - a.score || (a.chunkId < b.chunkId ? -1 : 1));
+    } else {
+      rankedIds = bm25Hits;
+    }
+
+    // Optional Rerank over fused top candidates
+    if (rerank && rankedIds.length > 1) {
+      const rerankPool = rankedIds.slice(0, Math.min(rankedIds.length, Math.max(limit * 3, 24)));
+      const docs = rerankPool.map((item) => {
+        const row = byId.get(item.chunkId)!;
+        return `${row.documentName}${row.location ? ` · ${row.location}` : ''}\n${row.content}`;
+      });
+      try {
+        const scores = await this.rerankClient.rerank(rerank, query, docs, limit, signal);
+        rankedIds = rerankPool
+          .map((item, i) => ({ chunkId: item.chunkId, score: scores[i] ?? 0 }))
+          .sort((a, b) => b.score - a.score || (a.chunkId < b.chunkId ? -1 : 1));
+        retrievalMode = retrievalMode === 'hybrid' ? 'hybrid+rerank' : 'hybrid+rerank';
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') throw err;
+        warnings.push(`Rerank 暂不可用，已保留原排序：${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    const top = rankedIds.slice(0, limit);
+    const maxScore = top.reduce((m, item) => Math.max(m, Math.abs(item.score)), 0) || 1;
+    const hits: AssetSearchHit[] = top.map((h) => {
+      const row = byId.get(h.chunkId)!;
+      const normalizedScore = retrievalMode === 'bm25'
+        ? (bm25ScoreMap.get(h.chunkId) ?? h.score) / maxScore
+        : h.score / maxScore;
+      return {
+        space: row.space,
+        nodeId: row.nodeId,
+        handle: `asset:${row.space}:${row.nodeId}`,
+        ...(row.folderId ? { folderId: row.folderId } : {}),
+        chunkId: row.id,
+        documentName: row.documentName,
+        ...(row.location ? { location: row.location } : {}),
+        excerpt: row.content.slice(0, 1200),
+        ...(typeof row.charOffset === 'number' ? { charOffset: row.charOffset } : {}),
+        ...(typeof row.charLength === 'number' ? { charLength: row.charLength } : {}),
+        ...(typeof row.totalChars === 'number' ? { totalChars: row.totalChars } : {}),
+        score: Number(normalizedScore.toFixed(4)),
+        tableOnlyMetadata: row.tableOnlyMetadata === true,
+        ...(row.node.sha256 ? { sha256: row.node.sha256 } : {}),
+        retrievalMode,
+      };
+    });
+    return { hits, retrievalMode, warnings };
+  }
+
+  /**
+   * Resolve persistent handle (`asset:<space>:<nodeId>` or bare `<nodeId>`) for `table_inspect` / `table_exec` / `asset_read`.
    */
   async resolvePersistentHandle(handle: string): Promise<ResolvedAssetLocation | undefined> {
     let space: AssetSpace | undefined;
@@ -1126,7 +1511,8 @@ export class UnifiedAssetService {
     for (const sp of candidates) {
       const node = this.getNode(sp, id) ?? this.findNodeByAssetId(sp, id);
       if (!node || node.kind !== 'file' || !node.sha256) continue;
-      let meta = await readDerivedMeta(this.cacheRoot, node.sha256);
+      const expectedKind = node.assetKind ?? extensionToKind(node.name);
+      let meta = await readDerivedMeta(this.cacheRoot, node.sha256, expectedKind);
       const origPath = this.objectPath(sp, node.sha256);
       if (!meta && existsSync(origPath)) {
         meta = await deriveAndCacheAsset({

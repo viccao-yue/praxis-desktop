@@ -13,7 +13,7 @@
  */
 import ExcelJS from 'exceljs';
 import Papa from 'papaparse';
-import { createWriteStream } from 'node:fs';
+import { createWriteStream, existsSync } from 'node:fs';
 import { mkdir, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -413,12 +413,11 @@ async function atomicRename(tmp: string, target: string): Promise<void> {
     await rename(tmp, target);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
-    if (code === 'EEXIST' || code === 'EPERM' || code === 'EACCES') {
+    await rm(tmp, { force: true }).catch(() => {});
+    if ((code === 'EEXIST' || code === 'EPERM' || code === 'EACCES') && existsSync(target)) {
       // Immutable content-addressed cache: another process already published it.
-      await rm(tmp, { force: true }).catch(() => {});
       return;
     }
-    await rm(tmp, { force: true }).catch(() => {});
     throw err;
   }
 }

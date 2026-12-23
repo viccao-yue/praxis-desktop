@@ -4,11 +4,13 @@
  *
  * Strictly READ-ONLY against `--source`:
  *   - `<source>/shared/knowledge/`  (bases, rules, folders, documents, chunks, vectors, objects)
- *   - `<source>/members/<id>/home/library/`  (library nodes, assets, revisions, originals)
+ *   - `<source>/members/<id>/home/storages/workdsh_library/` (+ legacy `library/*.json` & `library/objects/`)
+ *   - Instance core files (`instance.json`, `models.yml`, `credentials.yaml`, `audit.jsonl`, `profile/`,
+ *     member `sessions`, `documents`, `agents`, `official-docs`, other `storages`, etc.)
  *
- * Writes into `--target`:
- *   - `<target>/shared/assets/`              (M7 unified `team` space)
- *   - `<target>/members/<id>/home/assets/`   (M7 unified `my` space)
+ * Writes into `--target` (producing a directly bootable M7 instance):
+ *   - `<target>/shared/assets/`              (M7 unified `team` space + preserved `chunks/` & `vectors/`)
+ *   - `<target>/members/<id>/home/assets/`   (M7 unified `my` space + `drafts.json`)
  *   - `<target>/.m6-to-m7-manifest.json`     (idempotency marker & checksum ledger)
  *   - `<target>/migration-report.json`       (explicit reconciliation report)
  *
@@ -21,6 +23,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -28,18 +31,20 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, extname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { extensionToSpec } from '../packages/asset-core/dist/formats.js';
 
 const MANIFEST_FILE = '.m6-to-m7-manifest.json';
 const REPORT_FILE = 'migration-report.json';
+const REMOVED_M6_BUNDLES = new Set(['workdsh-plugin-knowledge', 'workdsh-plugin-library']);
 
 function sha256Buffer(buf) {
   return createHash('sha256').update(buf).digest('hex');
 }
 
 function writeAtomic(filePath, content) {
-  mkdirSync(join(filePath, '..'), { recursive: true });
+  mkdirSync(dirname(filePath), { recursive: true });
   const tmp = `${filePath}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
   writeFileSync(tmp, content, 'utf8');
   renameSync(tmp, filePath);
@@ -85,32 +90,11 @@ function readJsonTable(tableFileOrDir) {
   return records;
 }
 
+/** Single-source format inference delegated to `workdsh-asset-core/formats` (B5-001). */
 function inferCategoryAndKind(fileName) {
-  const ext = extname(fileName).toLowerCase();
-  const map = {
-    '.md': ['document', 'markdown', 'text/markdown; charset=utf-8'],
-    '.markdown': ['document', 'markdown', 'text/markdown; charset=utf-8'],
-    '.txt': ['document', 'text', 'text/plain; charset=utf-8'],
-    '.html': ['document', 'html', 'text/html; charset=utf-8'],
-    '.htm': ['document', 'html', 'text/html; charset=utf-8'],
-    '.pdf': ['document', 'pdf', 'application/pdf'],
-    '.docx': ['document', 'docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
-    '.pptx': ['document', 'pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
-    '.csv': ['table', 'csv', 'text/csv; charset=utf-8'],
-    '.xlsx': ['table', 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
-    '.png': ['media', 'image', 'image/png'],
-    '.jpg': ['media', 'image', 'image/jpeg'],
-    '.jpeg': ['media', 'image', 'image/jpeg'],
-    '.webp': ['media', 'image', 'image/webp'],
-    '.gif': ['media', 'image', 'image/gif'],
-    '.mp3': ['media', 'audio', 'audio/mpeg'],
-    '.wav': ['media', 'audio', 'audio/wav'],
-    '.mp4': ['media', 'video', 'video/mp4'],
-    '.webm': ['media', 'video', 'video/webm'],
-  };
-  const hit = map[ext];
-  if (!hit) return { category: 'document', assetKind: 'text', mediaType: 'application/octet-stream' };
-  return { category: hit[0], assetKind: hit[1], mediaType: hit[2] };
+  const spec = extensionToSpec(fileName);
+  if (!spec) return { category: 'document', assetKind: 'text', mediaType: 'application/octet-stream' };
+  return { category: spec.category, assetKind: spec.kind, mediaType: spec.mediaType };
 }
 
 function storeObject(spaceRoot, srcPath, dryRun) {
@@ -147,11 +131,22 @@ function resolveKnowledgeOriginal(kbRoot, doc) {
   return undefined;
 }
 
-function findLibraryOriginal(libRoot, assetId, revisionId) {
+function findLibraryOriginal(libRoot, assetId, revision) {
+  if (revision?.originalRelativePath && typeof revision.originalRelativePath === 'string') {
+    const rel = join(libRoot, revision.originalRelativePath);
+    if (existsSync(rel) && statSync(rel).isFile()) return rel;
+  }
+  if (revision?.originalPath && typeof revision.originalPath === 'string') {
+    const abs = revision.originalPath.startsWith('/') || /^[a-z]:/i.test(revision.originalPath)
+      ? revision.originalPath
+      : join(libRoot, revision.originalPath);
+    if (existsSync(abs) && statSync(abs).isFile()) return abs;
+  }
+  if (!assetId || !revision?.id) return undefined;
   const candidates = [
-    join(libRoot, 'originals', assetId, revisionId),
-    join(libRoot, 'objects', assetId, revisionId),
-    join(libRoot, 'assets', assetId, revisionId),
+    join(libRoot, 'objects', assetId, revision.id),
+    join(libRoot, 'originals', assetId, revision.id),
+    join(libRoot, 'assets', assetId, revision.id),
   ];
   for (const dir of candidates) {
     if (!existsSync(dir)) continue;
@@ -163,6 +158,126 @@ function findLibraryOriginal(libRoot, assetId, revisionId) {
     }
   }
   return undefined;
+}
+
+/**
+ * Load real M6 `LibraryState` records from DSH `storage-json`:
+ *   1. `<memberHome>/storages/workdsh_library/states/*.json` (`per-record` layout: `{ version, value }`)
+ *   2. `<memberHome>/storages/workdsh_library.json` (legacy whole-unit layout)
+ *   3. Fallback flat fixture `<memberHome>/library/{nodes,assets,revisions}.json`
+ */
+function loadMemberLibraryStates(memberHome) {
+  const states = [];
+  const perRecordDir = join(memberHome, 'storages', 'workdsh_library', 'states');
+  if (existsSync(perRecordDir) && statSync(perRecordDir).isDirectory()) {
+    for (const file of readdirSync(perRecordDir)) {
+      if (!file.endsWith('.json')) continue;
+      const parsed = readJsonSafe(join(perRecordDir, file));
+      if (!parsed || typeof parsed !== 'object') continue;
+      const value = 'value' in parsed && parsed.value && typeof parsed.value === 'object' ? parsed.value : parsed;
+      if (value && typeof value === 'object' && value.nodes && typeof value.nodes === 'object') {
+        states.push(value);
+      }
+    }
+  }
+
+  const wholeUnitPath = join(memberHome, 'storages', 'workdsh_library.json');
+  if (states.length === 0 && existsSync(wholeUnitPath)) {
+    const doc = readJsonSafe(wholeUnitPath);
+    const table = doc?.tables?.states;
+    if (table && typeof table === 'object') {
+      for (const state of Object.values(table)) {
+        if (state && typeof state === 'object' && state.nodes) states.push(state);
+      }
+    }
+  }
+
+  // Fallback for legacy flat JSON fixtures under `<memberHome>/library/`
+  const libRoot = join(memberHome, 'library');
+  if (states.length === 0 && existsSync(libRoot) && statSync(libRoot).isDirectory()) {
+    const nodesRaw =
+      readJsonSafe(join(libRoot, 'nodes.json')) ??
+      readJsonSafe(join(libRoot, 'index.json')) ??
+      readJsonSafe(join(libRoot, 'storage', 'workdsh-library-nodes.json'));
+    const assetsRaw =
+      readJsonSafe(join(libRoot, 'assets.json')) ??
+      readJsonSafe(join(libRoot, 'storage', 'workdsh-library-assets.json'));
+    const revisionsRaw =
+      readJsonSafe(join(libRoot, 'revisions.json')) ??
+      readJsonSafe(join(libRoot, 'storage', 'workdsh-library-revisions.json'));
+    if (nodesRaw) {
+      const toMap = (raw) => {
+        if (!raw || typeof raw !== 'object') return {};
+        if (Array.isArray(raw)) return Object.fromEntries(raw.filter((x) => x?.id).map((x) => [x.id, x]));
+        return raw;
+      };
+      states.push({
+        nodes: toMap(nodesRaw),
+        assets: toMap(assetsRaw),
+        revisions: toMap(revisionsRaw),
+        drafts: {},
+      });
+    }
+  }
+
+  return states;
+}
+
+/**
+ * Determine whether a source-relative POSIX path belongs to legacy M6 knowledge/library
+ * stores that are replaced by M7 unified asset migration (so we don't duplicate them).
+ */
+function isReplacedLegacyPath(relPosix) {
+  if (relPosix === 'shared/knowledge' || relPosix.startsWith('shared/knowledge/')) return true;
+  if (relPosix === 'shared/assets' || relPosix.startsWith('shared/assets/')) return true;
+  if (relPosix === MANIFEST_FILE || relPosix === REPORT_FILE) return true;
+  if (/^members\/[^/]+\/home\/library(?:\/|$)/.test(relPosix)) return true;
+  if (/^members\/[^/]+\/home\/storages\/workdsh_library(?:\.json|\/|$)/.test(relPosix)) return true;
+  return false;
+}
+
+/**
+ * Copy all remaining M6 instance files (`instance.json`, `models.yml`, `credentials.yaml`,
+ * `audit.jsonl`, `profile/`, member sessions/documents/agents/official-docs/other storages)
+ * into `--target` so the output directory is directly bootable as an M7 instance.
+ */
+function copyInstanceCoreFiles(srcRoot, dstRoot, dryRun) {
+  let copied = 0;
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir)) {
+      const srcPath = join(dir, entry);
+      const relPosix = relative(srcRoot, srcPath).replace(/\\/g, '/');
+      if (isReplacedLegacyPath(relPosix)) continue;
+      const st = lstatSync(srcPath);
+      if (st.isSymbolicLink()) continue;
+      const dstPath = join(dstRoot, relative(srcRoot, srcPath));
+      if (st.isDirectory()) {
+        if (!dryRun) mkdirSync(dstPath, { recursive: true });
+        walk(srcPath);
+        continue;
+      }
+      if (!st.isFile()) continue;
+      if (existsSync(dstPath)) continue; // idempotent rerun preserves existing target files
+      if (!dryRun) {
+        mkdirSync(dirname(dstPath), { recursive: true });
+        if (relPosix === 'profile/package.json') {
+          const pkg = readJsonSafe(srcPath);
+          if (pkg?.dsh?.profile && Array.isArray(pkg.dsh.profile.bundles)) {
+            const filtered = pkg.dsh.profile.bundles.filter((b) => !REMOVED_M6_BUNDLES.has(b));
+            if (!filtered.includes('workdsh-plugin-assets')) filtered.push('workdsh-plugin-assets');
+            pkg.dsh.profile.bundles = filtered;
+            writeAtomic(dstPath, JSON.stringify(pkg, null, 2) + '\n');
+            copied += 1;
+            continue;
+          }
+        }
+        copyFileSync(srcPath, dstPath);
+      }
+      copied += 1;
+    }
+  };
+  walk(srcRoot);
+  return copied;
 }
 
 function parseCliArgs(argv) {
@@ -207,20 +322,26 @@ export function migrateM6ToM7({ source, target, dryRun = false }) {
 
   const migratedIds = new Set(previousManifest?.migratedNodeIds ?? []);
   const report = {
-    version: 1,
+    version: 2,
     dryRun,
     source: srcRoot,
     target: dstRoot,
     startedAt: new Date().toISOString(),
+    instanceFilesCopied: 0,
     teamAssets: 0,
     myAssets: 0,
     foldersMigrated: 0,
+    draftsMigrated: 0,
     originalBytes: 0,
     indexedDocuments: 0,
+    vectorsMigrated: 0,
     vectorGenerations: [],
     missingOriginals: [],
     skippedExisting: 0,
   };
+
+  // ── 0. Copy remaining M6 instance files so `--target` is directly bootable ─
+  report.instanceFilesCopied = copyInstanceCoreFiles(srcRoot, dstRoot, dryRun);
 
   const vectorGenSet = new Set();
   const teamRoot = join(dstRoot, 'shared', 'assets');
@@ -232,7 +353,7 @@ export function migrateM6ToM7({ source, target, dryRun = false }) {
     }
   }
 
-  // ── 1. Migrate M6 shared/knowledge -> M7 team space ──────────────────────
+  // ── 1. Migrate M6 shared/knowledge -> M7 team space (with intact vectors!) ─
   const kbRoot = join(srcRoot, 'shared', 'knowledge');
   const kbIndexRoot = join(kbRoot, 'index');
   if (existsSync(kbIndexRoot)) {
@@ -243,12 +364,28 @@ export function migrateM6ToM7({ source, target, dryRun = false }) {
     const chunks = readJsonTable(join(kbIndexRoot, 'chunks'));
     const vectors = readJsonTable(join(kbIndexRoot, 'vectors'));
 
-    // Map vector generations per document
+    // Group vectors per document preserving real M6 `modelFingerprint` + `dims` + `vector` array
     const vectorGenByDoc = new Map();
+    const vectorsByDoc = new Map();
     for (const { value } of vectors) {
-      const gen = value?.generation ?? value?.model ?? value?.embeddingModel;
-      if (gen) vectorGenSet.add(String(gen));
-      if (value?.documentId && gen) vectorGenByDoc.set(value.documentId, String(gen));
+      if (!value || typeof value !== 'object') continue;
+      const fp = value.modelFingerprint ?? value.generation ?? value.model ?? value.embeddingModel;
+      if (fp) vectorGenSet.add(String(fp));
+      if (value.documentId && fp) vectorGenByDoc.set(value.documentId, String(fp));
+      if (value.documentId && Array.isArray(value.vector) && value.vector.length > 0) {
+        let list = vectorsByDoc.get(value.documentId);
+        if (!list) {
+          list = [];
+          vectorsByDoc.set(value.documentId, list);
+        }
+        list.push({
+          chunkId: String(value.chunkId ?? value.id ?? ''),
+          dims: typeof value.dims === 'number' ? value.dims : value.vector.length,
+          modelFingerprint: String(fp ?? ''),
+          vector: value.vector,
+          createdAt: value.createdAt ?? new Date().toISOString(),
+        });
+      }
     }
 
     // Group chunks per document
@@ -280,6 +417,7 @@ export function migrateM6ToM7({ source, target, dryRun = false }) {
         name: base.title ?? base.id,
         ownerPrincipalId: base.owner?.ownerPrincipalId ?? 'owner',
         organizationId: base.owner?.organizationId ?? 'default',
+        grants: [],
         knowledgeIndex: {
           enabled: true,
           metadataRequired: Array.isArray(rule.metadataRequired) ? rule.metadataRequired : [],
@@ -317,6 +455,7 @@ export function migrateM6ToM7({ source, target, dryRun = false }) {
         parentId,
         ownerPrincipalId: 'owner',
         organizationId: 'default',
+        grants: [],
         status: 'active',
         createdAt: folder.createdAt ?? now,
         updatedAt: folder.updatedAt ?? now,
@@ -325,7 +464,7 @@ export function migrateM6ToM7({ source, target, dryRun = false }) {
       report.foldersMigrated += 1;
     }
 
-    // KB documents -> team asset nodes + content-addressed originals + chunks
+    // KB documents -> team asset nodes + content-addressed originals + chunks + vectors
     for (const { value: doc } of docs) {
       if (!doc?.id) continue;
       const nodeId = `kb-doc-${doc.id}`;
@@ -363,6 +502,7 @@ export function migrateM6ToM7({ source, target, dryRun = false }) {
           .map((c, idx) => ({
             id: c.id ?? `${nodeId}:${idx}`,
             nodeId,
+            space: 'team',
             folderId: parentId,
             documentName: doc.name ?? doc.id,
             ordinal: c.ordinal ?? idx,
@@ -374,7 +514,24 @@ export function migrateM6ToM7({ source, target, dryRun = false }) {
         writeAtomic(join(teamRoot, 'chunks', `${nodeId}.json`), JSON.stringify(chunkPayload, null, 2));
       }
 
-      const vectorGen = vectorGenByDoc.get(doc.id);
+      // Preserve document vectors intact for zero-recompute upgrades (tables NEVER carry vectors).
+      const docVectors = category === 'document' ? (vectorsByDoc.get(doc.id) ?? []) : [];
+      if (docVectors.length > 0) {
+        if (!dryRun) {
+          const vecPayload = docVectors.map((v) => ({
+            chunkId: v.chunkId,
+            nodeId,
+            dims: v.dims,
+            modelFingerprint: v.modelFingerprint,
+            vector: v.vector,
+            createdAt: v.createdAt,
+          }));
+          writeAtomic(join(teamRoot, 'vectors', `${nodeId}.json`), JSON.stringify(vecPayload));
+        }
+        report.vectorsMigrated += docVectors.length;
+      }
+
+      const vectorGen = category === 'document' ? vectorGenByDoc.get(doc.id) : undefined;
       const now = new Date().toISOString();
       teamNodes.set(nodeId, {
         id: nodeId,
@@ -384,6 +541,7 @@ export function migrateM6ToM7({ source, target, dryRun = false }) {
         parentId,
         ownerPrincipalId: 'owner',
         organizationId: 'default',
+        grants: [],
         metadata: doc.metadata ?? undefined,
         ...(sha256 ? { sha256 } : {}),
         assetId: doc.id,
@@ -416,13 +574,16 @@ export function migrateM6ToM7({ source, target, dryRun = false }) {
     );
   }
 
-  // ── 2. Migrate M6 members/<id>/home/library -> M7 my space ───────────────
+  // ── 2. Migrate M6 members/<id>/home/storages/workdsh_library + library/ -> my ─
   const membersDir = join(srcRoot, 'members');
   if (existsSync(membersDir) && statSync(membersDir).isDirectory()) {
     for (const memberId of readdirSync(membersDir)) {
-      const libRoot = join(membersDir, memberId, 'home', 'library');
-      if (!existsSync(libRoot) || !statSync(libRoot).isDirectory()) continue;
+      const memberHome = join(membersDir, memberId, 'home');
+      if (!existsSync(memberHome) || !statSync(memberHome).isDirectory()) continue;
+      const libStates = loadMemberLibraryStates(memberHome);
+      if (libStates.length === 0) continue;
 
+      const libRoot = join(memberHome, 'library');
       const myRoot = join(dstRoot, 'members', memberId, 'home', 'assets');
       const myNodes = new Map();
       if (existsSync(join(myRoot, 'index', 'nodes.json'))) {
@@ -431,112 +592,119 @@ export function migrateM6ToM7({ source, target, dryRun = false }) {
           for (const [k, v] of Object.entries(existing)) myNodes.set(k, v);
         }
       }
+      const myDrafts = readJsonSafe(join(myRoot, 'index', 'drafts.json')) ?? {};
 
-      const nodesRaw =
-        readJsonSafe(join(libRoot, 'nodes.json')) ??
-        readJsonSafe(join(libRoot, 'index.json')) ??
-        readJsonSafe(join(libRoot, 'storage', 'workdsh-library-nodes.json'));
-      const assetsRaw =
-        readJsonSafe(join(libRoot, 'assets.json')) ??
-        readJsonSafe(join(libRoot, 'storage', 'workdsh-library-assets.json'));
-      const revisionsRaw =
-        readJsonSafe(join(libRoot, 'revisions.json')) ??
-        readJsonSafe(join(libRoot, 'storage', 'workdsh-library-revisions.json'));
-
-      const nodeList = Array.isArray(nodesRaw) ? nodesRaw : nodesRaw && typeof nodesRaw === 'object' ? Object.values(nodesRaw) : [];
-      const assetById = new Map();
-      if (assetsRaw && typeof assetsRaw === 'object') {
-        const arr = Array.isArray(assetsRaw) ? assetsRaw : Object.values(assetsRaw);
-        for (const a of arr) if (a?.id) assetById.set(a.id, a);
-      }
-      const latestRevByAsset = new Map();
-      if (revisionsRaw && typeof revisionsRaw === 'object') {
-        const arr = Array.isArray(revisionsRaw) ? revisionsRaw : Object.values(revisionsRaw);
-        for (const r of arr) {
-          if (!r?.assetId) continue;
-          const prev = latestRevByAsset.get(r.assetId);
-          if (!prev || (r.number ?? 0) >= (prev.number ?? 0)) latestRevByAsset.set(r.assetId, r);
+      for (const state of libStates) {
+        const nodeList = Object.values(state.nodes ?? {});
+        const assetById = new Map(Object.values(state.assets ?? {}).filter((a) => a?.id).map((a) => [a.id, a]));
+        const revById = new Map(Object.values(state.revisions ?? {}).filter((r) => r?.id).map((r) => [r.id, r]));
+        const latestRevByAsset = new Map();
+        for (const rev of revById.values()) {
+          if (!rev?.assetId) continue;
+          const prev = latestRevByAsset.get(rev.assetId);
+          if (!prev || (rev.number ?? 0) >= (prev.number ?? 0)) latestRevByAsset.set(rev.assetId, rev);
         }
-      }
 
-      for (const node of nodeList) {
-        if (!node?.id) continue;
-        const m7Id = `lib-${memberId}-${node.id}`;
-        if (migratedIds.has(m7Id)) {
-          report.skippedExisting += 1;
-          continue;
-        }
-        const now = new Date().toISOString();
-        if (node.kind === 'folder') {
+        for (const node of nodeList) {
+          if (!node?.id) continue;
+          const m7Id = `lib-${memberId}-${node.id}`;
+          if (migratedIds.has(m7Id)) {
+            report.skippedExisting += 1;
+            continue;
+          }
+          const now = new Date().toISOString();
+          if (node.kind === 'folder') {
+            myNodes.set(m7Id, {
+              id: m7Id,
+              space: 'my',
+              kind: 'folder',
+              name: node.name ?? node.id,
+              ...(node.parentId ? { parentId: `lib-${memberId}-${node.parentId}` } : {}),
+              ownerPrincipalId: memberId,
+              organizationId: state.space?.owner?.organizationId ?? 'default',
+              grants: [],
+              status: 'active',
+              createdAt: node.createdAt ?? now,
+              updatedAt: node.updatedAt ?? now,
+            });
+            report.foldersMigrated += 1;
+            migratedIds.add(m7Id);
+            continue;
+          }
+
+          const asset = node.assetId ? assetById.get(node.assetId) : undefined;
+          const rev = (asset?.currentRevisionId ? revById.get(asset.currentRevisionId) : undefined)
+            ?? (node.assetId ? latestRevByAsset.get(node.assetId) : undefined);
+          const name = node.name ?? asset?.name ?? node.id;
+          const { category, assetKind, mediaType } = inferCategoryAndKind(name);
+          const origPath = findLibraryOriginal(libRoot, node.assetId ?? node.id, rev);
+
+          let sha256;
+          let byteLength = asset?.byteLength ?? rev?.originalByteLength ?? 0;
+          let missingOriginal = false;
+          if (origPath) {
+            const stored = storeObject(myRoot, origPath, dryRun);
+            sha256 = stored.sha256;
+            byteLength = stored.bytes;
+            report.originalBytes += byteLength;
+          } else {
+            missingOriginal = true;
+            report.missingOriginals.push({
+              space: 'my',
+              memberId,
+              nodeId: m7Id,
+              legacyId: node.id,
+              name,
+              reason: 'M6 成员资料库原件缺失',
+            });
+          }
+
           myNodes.set(m7Id, {
             id: m7Id,
             space: 'my',
-            kind: 'folder',
-            name: node.name ?? node.id,
+            kind: 'file',
+            name,
             ...(node.parentId ? { parentId: `lib-${memberId}-${node.parentId}` } : {}),
-            ownerPrincipalId: memberId,
-            organizationId: 'default',
-            status: 'active',
+            ownerPrincipalId: asset?.owner?.ownerPrincipalId ?? memberId,
+            organizationId: asset?.owner?.organizationId ?? state.space?.owner?.organizationId ?? 'default',
+            grants: [],
+            ...(sha256 ? { sha256 } : {}),
+            assetId: node.assetId ?? node.id,
+            revisionId: rev?.id ?? 'm6-r1',
+            revisionNumber: rev?.number ?? 1,
+            mediaType: asset?.mediaType ?? mediaType,
+            assetKind,
+            category,
+            byteLength,
+            status: asset?.status === 'disabled' ? 'disabled' : 'active',
+            ingestStatus: 'none',
+            ...(missingOriginal ? { missingOriginal: true } : {}),
             createdAt: node.createdAt ?? now,
             updatedAt: node.updatedAt ?? now,
           });
-          report.foldersMigrated += 1;
           migratedIds.add(m7Id);
-          continue;
+          report.myAssets += 1;
         }
 
-        const asset = node.assetId ? assetById.get(node.assetId) : undefined;
-        const rev = node.assetId ? latestRevByAsset.get(node.assetId) : undefined;
-        const name = node.name ?? asset?.name ?? node.id;
-        const { category, assetKind, mediaType } = inferCategoryAndKind(name);
-        const origPath =
-          (rev?.originalPath && existsSync(rev.originalPath) ? rev.originalPath : undefined) ??
-          (node.assetId && rev?.id ? findLibraryOriginal(libRoot, node.assetId, rev.id) : undefined);
-
-        let sha256;
-        let byteLength = asset?.byteLength ?? 0;
-        let missingOriginal = false;
-        if (origPath) {
-          const stored = storeObject(myRoot, origPath, dryRun);
-          sha256 = stored.sha256;
-          byteLength = stored.bytes;
-          report.originalBytes += byteLength;
-        } else {
-          missingOriginal = true;
-          report.missingOriginals.push({
+        // Preserve member text drafts when present
+        for (const draft of Object.values(state.drafts ?? {})) {
+          if (!draft?.id || !draft.assetId) continue;
+          const draftKey = `lib-draft-${memberId}-${draft.id}`;
+          if (migratedIds.has(draftKey)) continue;
+          myDrafts[draft.id] = {
+            id: draft.id,
             space: 'my',
-            memberId,
-            nodeId: m7Id,
-            legacyId: node.id,
-            name,
-            reason: 'M6 成员资料库原件缺失',
-          });
+            nodeId: `lib-${memberId}-${assetById.get(draft.assetId)?.nodeId ?? draft.assetId}`,
+            assetId: draft.assetId,
+            baseRevisionId: draft.baseRevisionId ?? 'm6-r1',
+            revision: draft.revision ?? 'm6-dr1',
+            content: String(draft.content ?? ''),
+            createdAt: draft.createdAt ?? new Date().toISOString(),
+            updatedAt: draft.updatedAt ?? new Date().toISOString(),
+          };
+          migratedIds.add(draftKey);
+          report.draftsMigrated += 1;
         }
-
-        myNodes.set(m7Id, {
-          id: m7Id,
-          space: 'my',
-          kind: 'file',
-          name,
-          ...(node.parentId ? { parentId: `lib-${memberId}-${node.parentId}` } : {}),
-          ownerPrincipalId: memberId,
-          organizationId: 'default',
-          ...(sha256 ? { sha256 } : {}),
-          assetId: node.assetId ?? node.id,
-          revisionId: rev?.id ?? 'm6-r1',
-          revisionNumber: rev?.number ?? 1,
-          mediaType: asset?.mediaType ?? mediaType,
-          assetKind,
-          category,
-          byteLength,
-          status: asset?.status === 'disabled' ? 'disabled' : 'active',
-          ingestStatus: 'none',
-          ...(missingOriginal ? { missingOriginal: true } : {}),
-          createdAt: node.createdAt ?? now,
-          updatedAt: node.updatedAt ?? now,
-        });
-        migratedIds.add(m7Id);
-        report.myAssets += 1;
       }
 
       if (!dryRun && myNodes.size > 0) {
@@ -544,6 +712,9 @@ export function migrateM6ToM7({ source, target, dryRun = false }) {
           join(myRoot, 'index', 'nodes.json'),
           JSON.stringify(Object.fromEntries(myNodes.entries()), null, 2),
         );
+      }
+      if (!dryRun && Object.keys(myDrafts).length > 0) {
+        writeAtomic(join(myRoot, 'index', 'drafts.json'), JSON.stringify(myDrafts, null, 2));
       }
     }
   }

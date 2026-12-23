@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -319,7 +321,7 @@ test('Wave 3 unified A-tier: my/team spaces, concurrent writes, knowledgeIndex, 
     });
     assert.equal(promoted.category, 'table');
 
-    // 9. Remote HTTP file streaming route returns media bytes cleanly
+    // 9. Remote HTTP file streaming route returns media bytes cleanly + XSS sandbox on SVG/HTML (P0-1)
     const routes = new Map();
     const mockCtx = new Context();
     mockCtx.provide('connection', { fetch: { register(r) { routes.set(r.path, r); return () => routes.delete(r.path); } } });
@@ -327,8 +329,291 @@ test('Wave 3 unified A-tier: my/team spaces, concurrent writes, knowledgeIndex, 
     const fileRes = await routes.get('/api/workdsh-assets-file').fetch(new Request(`http://127.0.0.1/api/workdsh-assets-file?space=my&nodeId=${mediaEntry.id}`));
     assert.equal(fileRes.status, 200);
     assert.equal(fileRes.headers.get('content-type'), 'image/png');
+    assert.match(fileRes.headers.get('content-disposition') ?? '', /^inline;/);
     assert.deepEqual(new Uint8Array(await fileRes.arrayBuffer()), pngBytes);
+
+    const svgEntry = await service.uploadFile(actorA, 'team', {
+      name: 'evil.svg',
+      bytes: new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
+    });
+    const svgRes = await routes.get('/api/workdsh-assets-file').fetch(new Request(`http://127.0.0.1/api/workdsh-assets-file?space=team&nodeId=${svgEntry.id}`));
+    assert.equal(svgRes.status, 200);
+    assert.equal(svgRes.headers.get('content-security-policy'), "sandbox; default-src 'none'");
+    assert.match(svgRes.headers.get('content-disposition') ?? '', /^attachment;/);
+
+    const htmlEntry = await service.uploadFile(actorA, 'team', {
+      name: 'page.html',
+      bytes: new TextEncoder().encode('<html><body><script>fetch("/admin")</script></body></html>'),
+    });
+    const htmlRes = await routes.get('/api/workdsh-assets-file').fetch(new Request(`http://127.0.0.1/api/workdsh-assets-file?space=team&nodeId=${htmlEntry.id}`));
+    assert.equal(htmlRes.status, 200);
+    assert.equal(htmlRes.headers.get('content-security-policy'), "sandbox; default-src 'none'");
+    assert.match(htmlRes.headers.get('content-disposition') ?? '', /^attachment;/);
+
+    // 10. Session selections stay strictly in myRoot (never leaked to shared teamRoot, P0-3)
+    await service.setTaskSelection('sess-private', [mediaEntry.id, histEntry.id]);
+    const sel = service.taskSelection('sess-private');
+    assert.equal(sel.length, 2);
+    assert.equal(existsSync(join(teamRoot, 'index', 'selections.json')), false);
+    assert.equal(existsSync(join(myRoot, 'index', 'selections.json')), true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('M7-4 P0-2 / P0-3 / P0-5 / P1-8 / P1-9: sandbox escape blocked, emitTable cap, >64k index, index sync, document-only Embedding+Rerank article recall, and taskSelection pre-step', async () => {
+  const { UnifiedAssetService } = await import('../dist/index.js');
+  const root = await mkdtemp(join(tmpdir(), 'kaiwu-m74-'));
+  const myRoot = join(root, 'my');
+  const teamRoot = join(root, 'team');
+  const cacheRoot = join(root, 'cache');
+
+  // Local mock Embedding + Rerank server (zero external network dependency).
+  const embeddedInputs = [];
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    if (req.url === '/v1/embeddings') {
+      const inputs = Array.isArray(body.input) ? body.input : [body.input];
+      for (const text of inputs) embeddedInputs.push(String(text));
+      const data = inputs.map((text, index) => {
+        const s = String(text);
+        // Semantic mapping: "毒性气体" / "中毒防护" map near [1, 0]; "财务预算" maps near [0, 1]
+        const vec = /毒性|气体|防护|中毒|呼吸/.test(s) ? [0.98, 0.2] : /财务|预算/.test(s) ? [0.1, 0.99] : [0.5, 0.5];
+        return { index, embedding: vec };
+      });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data }));
+      return;
+    }
+    if (req.url === '/v1/rerank') {
+      const docs = Array.isArray(body.documents) ? body.documents : [];
+      const results = docs.map((d, index) => ({
+        index,
+        relevance_score: /有毒气体|呼吸器/.test(String(d)) ? 0.99 : 0.12,
+      }));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ results }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+
+  try {
+    // 1. P0-2: host-realm Function escape & emitTable >5 cap MUST fail
+    const csvMeta = await deriveAndCacheAsset({
+      cacheRoot,
+      name: 'small.csv',
+      bytes: new TextEncoder().encode('a,b\n1,2\n3,4\n'),
+    });
+    const reg = createHandleRegistry(cacheRoot);
+    const loc = await reg.resolve(`sha256:${csvMeta.sha256}`);
+    const escape1 = await runTableExec({
+      locations: [loc],
+      cacheRoot,
+      code: `return sheet.constructor.constructor('return process')();`,
+    });
+    assert.equal(escape1.ok, false);
+    assert.match(escape1.error ?? '', /EvalError|Code generation/i);
+
+    const escape2 = await runTableExec({
+      locations: [loc],
+      cacheRoot,
+      code: `return sql.constructor.constructor('return import("node:http")')();`,
+    });
+    assert.equal(escape2.ok, false);
+
+    const spamEmit = await runTableExec({
+      locations: [loc],
+      cacheRoot,
+      code: `
+        for (let i = 0; i < 6; i++) {
+          await emitTable([{ name: 'S' + i, headers: ['k'], rows: [[i]] }]);
+        }
+        return 'ok';
+      `,
+    });
+    assert.equal(spamEmit.ok, false);
+    assert.match(spamEmit.error ?? '', /EMIT_TABLE_LIMIT_EXCEEDED/);
+
+    // 2. P0-5 + P1-8: >64k document indexed completely + document-only Embedding+Rerank + tables NOT embedded
+    const service = new UnifiedAssetService({
+      myRoot,
+      teamRoot,
+      cacheRoot,
+      retrieval: {
+        embedding: { protocol: 'openai-compatible', endpoint: `http://127.0.0.1:${port}/v1`, model: 'bge-m3' },
+        rerank: { protocol: 'cohere-compatible', endpoint: `http://127.0.0.1:${port}/v1`, model: 'bge-reranker' },
+      },
+    });
+    const actor = { principalId: 'alice', organizationId: 'org-1' };
+    const kbFolder = await service.createFolder(actor, 'team', '规程库', undefined, { enabled: true, vectorEnabled: true });
+    const otherFolder = await service.createFolder(actor, 'team', '普通归档', undefined, { enabled: false });
+
+    const longDocBody = `# 第一章 总则\n\n${'日常管理制度条文。'.repeat(8500)}\n\n# 第二章 实验室防护\n\n进入有毒气体区域必须佩戴正压呼吸器并保持通风。TAIL_90K_TOKEN\n`;
+    assert.ok(longDocBody.length > 75_000);
+    const docEntry = await service.uploadFile(actor, 'team', {
+      name: '安全规程.md',
+      parentId: kbFolder.id,
+      bytes: new TextEncoder().encode(longDocBody),
+    });
+    const otherDoc = await service.uploadFile(actor, 'team', {
+      name: '财务办法.md',
+      parentId: kbFolder.id,
+      bytes: new TextEncoder().encode('# 财务预算\n\n年度财务预算审批流程。'),
+    });
+    const tableEntry = await service.uploadFile(actor, 'team', {
+      name: '有毒气体台账.csv',
+      parentId: kbFolder.id,
+      bytes: new TextEncoder().encode('month,count\n2025-01,10\n2025-02,12\n'),
+      description: '气体监测数量表',
+    });
+
+    // Verify table was NEVER sent to embedding endpoint & has no vectors file
+    assert.equal(existsSync(join(teamRoot, 'vectors', `${docEntry.id}.json`)), true);
+    assert.equal(existsSync(join(teamRoot, 'vectors', `${tableEntry.id}.json`)), false);
+    assert.ok(!embeddedInputs.some((t) => /有毒气体台账\.csv/.test(t)));
+
+    // P0-5: tail keyword beyond 64k chars MUST be searchable!
+    const tailHits = service.search({ query: 'TAIL_90K_TOKEN', space: 'team' });
+    assert.equal(tailHits.length, 1);
+    assert.equal(tailHits[0].nodeId, docEntry.id);
+    assert.ok(typeof tailHits[0].charOffset === 'number' && tailHits[0].charOffset > 64_000);
+
+    // P1-8: semantic query with ZERO keyword overlap ("人员中毒怎么防") still recalls 安全规程.md via vector + rerank!
+    const semRes = await service.searchHybrid({ query: '人员中毒防护', space: 'team', topK: 5 });
+    assert.equal(semRes.retrievalMode, 'hybrid+rerank');
+    assert.ok(semRes.hits.length >= 1);
+    assert.equal(semRes.hits[0].nodeId, docEntry.id);
+    assert.equal(semRes.hits[0].handle, `asset:team:${docEntry.id}`);
+
+    // P1-8: moving a file out of indexed folder clears index immediately; moving back re-indexes
+    await service.move('team', otherDoc.id, otherFolder.id);
+    assert.equal(service.search({ query: '财务预算审批', space: 'team' }).length, 0);
+    await service.move('team', otherDoc.id, kbFolder.id);
+    assert.equal(service.search({ query: '财务预算审批', space: 'team' }).length, 1);
+
+    // P1-8: disabling folder index immediately excludes files from search and clears sidecars
+    await service.updateFolderIndex('team', kbFolder.id, { enabled: false });
+    assert.equal(service.search({ query: 'TAIL_90K_TOKEN', space: 'team' }).length, 0);
+    assert.equal(existsSync(join(teamRoot, 'vectors', `${docEntry.id}.json`)), false);
+
+    // Re-enable for pre-step + citationStore check
+    await service.updateFolderIndex('team', kbFolder.id, { enabled: true, vectorEnabled: false });
+
+    // 3. P0-3 + P1-9: TurnCitationStore lives in myRoot (not teamRoot) and taskSelection injects into agent/pre-step
+    const ctx = new Context();
+    const registered = new Map();
+    let preStepHandler;
+    ctx.provide('tools', {
+      register(tool) {
+        registered.set(tool.name, tool);
+        return () => registered.delete(tool.name);
+      },
+    });
+    const origOn = ctx.on.bind(ctx);
+    ctx.on = (event, listener, ...rest) => {
+      if (event === 'agent/pre-step') preStepHandler = listener;
+      return origOn(event, listener, ...rest);
+    };
+    try {
+      applyAssets(ctx, { assetsCacheRoot: cacheRoot, myAssetsRoot: myRoot, teamAssetsRoot: teamRoot });
+      ctx.workdshAssets.citationStore.commitTurn('sess-1', 1, {
+        text: '结论 [1]',
+        sources: [],
+        unusedCandidates: [],
+        invalidHandles: ['r99'],
+      });
+      assert.equal(existsSync(join(teamRoot, 'compiled-citations')), false);
+      assert.equal(existsSync(join(myRoot, 'compiled-citations')), true);
+
+      // P1-9: project/task selection injected automatically on pre-step
+      await ctx.workdshAssets.service.setTaskSelection('sess-proj', [tableEntry.id], 'team');
+      const dProj = await preStepHandler(
+        { agent: { id: 'sess-proj', session: { deriveMessages: () => [] } }, messages: [{ role: 'user', content: [{ type: 'text', text: '算一下台账' }] }], signal: new AbortController().signal },
+        async () => ({ kind: 'enter', messages: [{ role: 'user', content: [{ type: 'text', text: '算一下台账' }] }] }),
+      );
+      assert.equal(dProj.messages.length, 2);
+      assert.match(dProj.messages[1].content[0].text, new RegExp(`asset:team:${tableEntry.id}`));
+    } finally {
+      await ctx.fiber.dispose();
+    }
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('P1-7: AssetsTurnSources resolves v2 compiled turns, legacy pre-M7 replay, turnForMessageId, and copy/export markdown', async () => {
+  const {
+    composeAnswerWithSources,
+    resolveTurnSourceView,
+    turnForMessageId,
+  } = await import('../dist/client/AssetsTurnSources.js');
+
+  const makeSnap = (nodesMap, turnKeys) => ({
+    sessionId: 'sess-1',
+    locations: { getTurn: (t) => turnKeys[t] ?? [] },
+    nodes: {
+      get: (k) => nodesMap.get(k),
+      values: () => nodesMap.values(),
+    },
+  });
+
+  // 1. V2 compiled turn
+  const v2Nodes = new Map([
+    ['t1-tool', { kind: 'tool-call', data: { root: { kind: 'tool-result', call: { name: 'asset_search' }, presentationMeta: { version: 2, sources: [] } } } }],
+    ['t1-ans', { kind: 'assistant', messageId: 'msg-1', data: { turn: 1, blocks: [{ kind: 'text', text: '结论见 [1]。' }] } }],
+    ['t1-tail', { kind: 'turn-tail', data: { turn: 1, closing: { finalNode: { messageId: 'msg-1', turn: 1 } } } }],
+  ]);
+  const v2Snap = makeSnap(v2Nodes, { 1: ['t1-tool', 't1-ans', 't1-tail'] });
+  assert.equal(turnForMessageId(v2Snap, 'msg-1'), 1);
+
+  const v2View = resolveTurnSourceView(v2Snap, 1, {
+    version: 2,
+    sessionId: 'sess-1',
+    turn: 1,
+    compiledAt: '2026-12-24T00:00:00.000Z',
+    sources: [{ index: 1, handle: 'r1', space: 'team', node_id: 'n1', kb_id: 'f1', document_id: 'n1', document_name: '规程.md', chunk_id: 'n1:0', location: '第二章' }],
+    unusedCandidates: [{ handle: 'r2', kb_id: 'f1', document_id: 'n2', document_name: '附表.md', chunk_id: 'n2:0' }],
+    invalidHandles: ['r99'],
+  });
+  assert.ok(v2View);
+  assert.equal(v2View.cited.length, 1);
+  assert.equal(v2View.other.length, 1);
+  assert.deepEqual(v2View.invalidHandles, ['r99']);
+  const exported = composeAnswerWithSources(v2View);
+  assert.match(exported, /结论见 \[1\]。/);
+  assert.match(exported, /\[1\] 规程\.md，第二章/);
+  assert.match(exported, /\[\^r99\]/);
+
+  // 2. Legacy pre-M7 session (no version:2, no compiled sidecar) MUST still render read-only sources!
+  const legacyNodes = new Map([
+    ['t1-tool', {
+      kind: 'tool-call',
+      data: {
+        root: {
+          kind: 'tool-result',
+          call: { name: 'kb_search' },
+          presentationMeta: {
+            sources: [
+              { index: 2, document_name: '老文档B.pdf', chunk_id: 'old-2', location: '第 2 页' },
+              { index: 1, document_name: '老文档A.pdf', chunk_id: 'old-1', location: '第 1 页' },
+            ],
+          },
+        },
+      },
+    }],
+    ['t1-ans', { kind: 'assistant', messageId: 'legacy-msg-1', data: { turn: 1, blocks: [{ kind: 'text', text: '旧回答 [1][2]' }] } }],
+  ]);
+  const legacySnap = makeSnap(legacyNodes, { 1: ['t1-tool', 't1-ans'] });
+  const legacyView = resolveTurnSourceView(legacySnap, 1, undefined);
+  assert.ok(legacyView);
+  assert.equal(legacyView.cited.length, 2);
+  assert.equal(legacyView.cited[0].document_name, '老文档A.pdf');
+  assert.equal(legacyView.cited[1].document_name, '老文档B.pdf');
 });
