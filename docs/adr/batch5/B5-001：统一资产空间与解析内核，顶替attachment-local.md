@@ -17,7 +17,7 @@
 1. **单一解析与格式内核 `workdsh-asset-core`（收编 `workdsh-converters` 与 `workdsh-tabular` 入口）**：
    - 全仓**唯一**格式白名单与能力分类真源：文档类（`.md` / `.markdown` / `.txt` / `.html` / `.htm` / `.pdf` / `.docx` / `.pptx`）、表格类（`.csv` / `.xlsx`；`.xls` / `.doc` 视 Linux 转换能力单独拍板，不在无验证前提下宣称支持）、基础多媒体原件类（图片 / 音频 / 视频：首期只做原件存储、元信息与预览/下载，不做转码与转写）。
    - 统一安全边界（zip 炸弹、路径穿越、压缩比上限）与文本解码（`.md` / `.txt` / `.csv` 均支持 UTF-8 BOM → UTF-8 严格 → `gb18030` 回退）。
-   - 派生结果一律按原件 `sha256` 内容寻址缓存，写入走「同目录临时文件 + 原子 `rename`」，落盘后不可变、跨进程安全只读。
+   - 派生结果一律按 `sha256 + kind` 内容寻址缓存（`derived/<sha256[0..2]>/<sha256>-<kind>`，兼容回退读旧 `<sha256>` 目录），写入走「同目录临时文件 + 原子 `rename`」，落盘后不可变、跨进程安全只读，且同字节不同扩展名或失败态互不污染。
    - **严禁**任何业务插件再各自维护 `extensionKinds`、`DEFAULT_FORMATS` 或前端硬编码 `accept` 列表；前端上传控件与服务端准入读取同一份导出清单。
 2. **用自有 Cordis 插件顶替 `id: attachment-local`**：
    - 在共享组合补丁中按 `id: attachment-local` 覆盖官方实现，继续实现 `@deepseek-ai/dsh-attachment` 服务契约，保留原件 byte-for-byte 持久化（预览、下载、导出与历史引用零破坏）。
@@ -28,10 +28,11 @@
 3. **统一资产空间（A 档：资产空间与知识索引正交）**：
    - 不再并行维护「资料库」「知识库」两套网盘实现，收敛为统一资产模型，由两个正交维度组成：
      - **空间归属**：`my`（成员私有，落 `<member home>`，承载个人工作文件、基础多媒体、草稿/修订与 AI 交付物回存）与 `team`（组织全员共享，落 `<instance>/shared/assets/`，延续 [B2-001](../batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md) 文件锁 + 原子替换与 [B2-004](../batch2/B2-004：文件夹是一等对象，路径是投影.md) 文件夹一等对象）。后续资源级 `grant` 直接挂在同一资产节点上扩展。
-     - **知识索引能力（`knowledgeIndex`）**：任意集合/目录可按需开启索引配置（元数据必填/选填键、去重策略、切分参数、BM25 + 可选向量、归档态），用于 RAG 检索与 [B5-003](B5-003：稳定引用句柄与落定端确定性重编号，不动ui-chat.md) 溯源问答。未开启索引的文件照常存放、预览、全文精读或参与表格计算，不产生额外切片与向量成本。
-   - 所有下游业务（`projects` 关联资产、`quality-analysis` 选表、公文参考资料、会话附件「一键沉淀保存」）统一消费新资产契约与 API，移除对 `/api/workdsh-library` 的硬编码依赖与双份字节复制。
+     - **知识索引能力（`knowledgeIndex`）**：任意集合/目录可按需开启索引配置（元数据必填/选填键、去重策略、切分参数、BM25 + 可选文档向量与 Rerank、归档态），用于混合检索与 [B5-003](B5-003：稳定引用句柄与落定端确定性重编号，不动ui-chat.md) 溯源问答。**仅对文档类（`category === 'document'`）启用可选 Embedding 向量索引与 Rerank**（支持 `openai-compatible` 与 `custom` 协议，凭据走引用不存明文，按 `modelFingerprint + dims` 守代际不混算，未配置时故障开放退回纯 BM25）；表格类（`.csv`/`.xlsx`）与多媒体**绝不建向量**，表格仍仅做表元信息 BM25 找表、数值计算走 `table_inspect`/`table_exec`。检索结果以 **「分片打分 → 原文章篇目聚合（附 `asset:<space>:<nodeId>` 句柄、章节/页码、`charOffset`、总字数与 `[^r1]` 短句柄）」** 交付，模型既可直接凭摘要带 `[1]..[m]` 作答，也可按需调 `asset_read({ handle, offset })` 精读整章或全文，避免退化回只喂孤立碎片。目录关闭索引、归档或文件移出索引域时实时同步清理分片与向量；未开启索引的文件照常存放、预览、全文精读或参与表格计算，不产生额外切片与向量成本。
+     - **会话级状态与安全响应边界**：成员的会话引用侧车（`compiled-citations`）与任务关联选择（`selections.json`）一律落在成员私有 `my` 空间，绝不写入全员共享 `team` 目录；`/api/workdsh-assets-file` 对 `text/html`、`image/svg+xml` 强制 `Content-Security-Policy: sandbox; default-src 'none'` 与 `Content-Disposition: attachment`，阻断同源存储型 XSS。
+   - 所有下游业务（`projects` 关联资产与交付归属、`quality-analysis` 选表、公文参考资料、会话附件「一键沉淀保存」）统一消费 `workdshAssets` 契约与 `/api/workdsh-assets`，移除对 `workdshLibrary` 与 `/api/workdsh-library` 的遗留硬依赖与双份字节复制。
 4. **M6 存量数据零污染衔接**：
-   - M7 主运行时**不背**双库历史兼容分支。单独提供一个一次性、幂等、只读源目录的离线迁移工具 `migrate-m6-to-m7`，将 M6 产出的 `<instance>/shared/knowledge/` 与 `<member home>/library/` 无损迁入新统一资产空间（原件、目录树、元数据、知识索引开关与向量代际完整保留，缺失原件沿用显性告警清单）。
+   - M7 主运行时**不背**双库历史兼容分支。单独提供一个一次性、幂等、只读源目录的离线迁移工具 `migrate-m6-to-m7`，将 M6 产出的 `<instance>/shared/knowledge/`（含既有 `chunks` 与 `vectors/*.json` 完整向量数组及 `modelFingerprint`，升级后免重算）与真实 DSH 存储域 `<member home>/storages/workdsh_library/` + `<member home>/library/objects/` 无损迁入新统一资产空间，同时只读拷贝实例其余文件（`instance.json`、`models.yml`、`credentials.yaml`、`profile/`、成员会话与公文等）至空目标目录，使迁移结果可直接作为完整 M7 实例启动；缺失原件沿用显性告警清单。
 
 ## 为什么不选别的
 
