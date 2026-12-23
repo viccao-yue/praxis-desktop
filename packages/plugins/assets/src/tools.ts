@@ -1,9 +1,10 @@
 /**
- * Global model tools for `workdsh-plugin-assets` (Wave 1 + Wave 3):
- *   - `asset_read`: paginated read of derived Markdown documents
+ * Global model tools for `workdsh-plugin-assets` (M7-6 strict session scope + unified citations):
+ *   - `asset_read`: paginated read of derived Markdown documents (registers B5-003 handle for persistent assets)
+ *   - `asset_list`: browse files inside a selected folder (for unindexed or large selected directories)
  *   - `table_inspect`: inspect lossless sheet metadata, merged ranges, formula warnings, coordinates
  *   - `table_exec`: hardened JS/TS + read-only SQLite execution (supports temp × team mixed joins!)
- *   - `asset_search`: search `knowledgeIndex`-enabled folders in `my`/`team`, returning short B5-003 handles
+ *   - `asset_search`: strict session-scoped search (`knowledgeIndex` dirs inside current selection; 0 selection -> refuse & guide user to select!)
  *   - `asset_promote`: one-click promote session attachment into `my`/`team` (zero re-upload/re-parse)
  */
 import type { Context } from '@deepseek-ai/cordis';
@@ -16,11 +17,21 @@ import { inspectResolvedTables, runTableExec } from './table-runtime.js';
 
 export const ASSET_TOOL_NAMES = [
   'asset_read',
+  'asset_list',
   'table_inspect',
   'table_exec',
   'asset_search',
   'asset_promote',
 ] as const;
+
+const NO_SELECTION_GUIDANCE =
+  '当前对话未勾选任何资产空间的文件夹或文件。严禁猜测或越权检索未勾选的资产；你必须明确告知用户：当前会话尚未启用资产空间，请先点击输入框左下角的「资产」按钮，勾选需要使用的文件夹或文件（也可点亮右侧星标设为新会话默认），然后再继续提问。';
+
+function parsePersistentHandle(handle: string): { space: AssetSpace; nodeId: string } | undefined {
+  if (handle.startsWith('asset:team:')) return { space: 'team', nodeId: handle.slice('asset:team:'.length) };
+  if (handle.startsWith('asset:my:')) return { space: 'my', nodeId: handle.slice('asset:my:'.length) };
+  return undefined;
+}
 
 export function registerAssetTools(
   ctx: Context,
@@ -42,7 +53,7 @@ export function registerAssetTools(
   ctx.tools.register(
     defineTool({
       name: 'asset_read',
-      description: '分页读取已解析文档的 Markdown 正文（不会静默截断）。大文档请按 nextOffset 继续翻页读取。支持 sha256:... 会话附件句柄及 asset:my:... / asset:team:... 持久资产句柄。',
+      description: '分页读取已解析文档的 Markdown 正文（不会静默截断）。大文档请按 nextOffset 继续翻页读取。支持 sha256:... 会话附件句柄及 asset:team:... / asset:my:... 持久资产句柄；读取持久文档时自动分配短引用句柄（[^rN]）。',
       parameters: {
         handle: { type: 'string', required: true, description: '文档句柄（如 sha256:...、asset:team:<id> 或资产 ID）' },
         offset: { type: 'integer', description: '起始字符偏移，默认 0' },
@@ -51,6 +62,11 @@ export function registerAssetTools(
       output: {
         schema: { type: 'object', additionalProperties: true },
         render: (_args, value) => [{ type: 'text' as const, text: JSON.stringify(value) }],
+        presentationMeta: (_args, value) => {
+          const v = value as { citation?: unknown } | undefined;
+          if (!v?.citation) return undefined as any;
+          return { version: 2, count: 1, truncated: false, candidates: [v.citation], sources: [v.citation] } as any;
+        },
       },
       async execute(args, execCtx): Promise<Record<string, never> | any> {
         const handle = String(args.handle);
@@ -79,12 +95,44 @@ export function registerAssetTools(
           };
         }
         const slice = await readDerivedMarkdownSlice(loc.cacheRoot, loc.sha256, offset, limit, loc.meta.kind);
+        const persistent = parsePersistentHandle(loc.handle);
+        const sessionId = execCtx.agent ? String(execCtx.agent.id) : undefined;
+        const toolCallId = (execCtx as { callId?: string }).callId;
+        let citation: Record<string, unknown> | undefined;
+        let citationHandle: string | undefined;
+        if (persistent && sessionId && citationStore) {
+          const end = slice.offset + slice.content.length;
+          const [reg] = citationStore.registerToolCandidates(
+            sessionId,
+            toolCallId,
+            [{
+              space: persistent.space,
+              node_id: persistent.nodeId,
+              asset_handle: loc.handle,
+              kb_id: persistent.space,
+              document_id: persistent.nodeId,
+              document_name: loc.name,
+              chunk_id: `read:${persistent.space}:${persistent.nodeId}:${slice.offset}`,
+              location: `正文第 ${slice.offset + 1}–${Math.max(slice.offset + 1, end)} 字`,
+              char_offset: slice.offset,
+              total_chars: slice.totalChars,
+              excerpt: slice.content.slice(0, 320),
+              score: 1,
+            }],
+            (item) => item.chunk_id,
+          );
+          if (reg) {
+            citation = reg as unknown as Record<string, unknown>;
+            citationHandle = `[^${reg.handle}]`;
+          }
+        }
         return {
           ok: true,
           handle: loc.handle,
           name: loc.name,
           kind: loc.meta.kind,
           ...(loc.meta.encoding ? { encoding: loc.meta.encoding } : {}),
+          ...(citationHandle ? { citationHandle, citation } : {}),
           warnings: [...loc.meta.warnings],
           ...slice,
         };
@@ -107,6 +155,11 @@ export function registerAssetTools(
       output: {
         schema: { type: 'object', additionalProperties: true },
         render: (_args, value) => [{ type: 'text' as const, text: JSON.stringify(value) }],
+        presentationMeta: (_args, value) => {
+          const v = value as { citations?: unknown[] } | undefined;
+          if (!v?.citations?.length) return undefined as any;
+          return { version: 2, count: v.citations.length, truncated: false, candidates: v.citations, sources: v.citations } as any;
+        },
       },
       async execute(args, execCtx): Promise<Record<string, never> | any> {
         const handles = Array.isArray(args.handles) ? args.handles.map(String) : [];
@@ -114,7 +167,39 @@ export function registerAssetTools(
           return { ok: false, error: 'handles 数量需在 1..16 之间。' };
         }
         const locations = await resolveMany(handles, execCtx.signal);
-        return { ok: true, tables: inspectResolvedTables(locations) };
+        const inspected = inspectResolvedTables(locations);
+        const sessionId = execCtx.agent ? String(execCtx.agent.id) : undefined;
+        const toolCallId = (execCtx as { callId?: string }).callId;
+        const rawCitations = [];
+        for (const entry of inspected) {
+          const persistent = parsePersistentHandle(entry.handle);
+          if (!persistent) continue;
+          rawCitations.push({
+            space: persistent.space,
+            node_id: persistent.nodeId,
+            asset_handle: entry.handle,
+            kb_id: persistent.space,
+            document_id: persistent.nodeId,
+            document_name: entry.name,
+            chunk_id: `table:${persistent.space}:${persistent.nodeId}`,
+            location: entry.sheets.length ? `工作表：${entry.sheets.map((s) => s.name).join('、')}` : '表格原件',
+            excerpt: entry.sheets.map((s) => `${s.name}(${s.rowCount}行×${s.colCount}列)`).join('；'),
+            score: 1,
+            table_only_metadata: true,
+          });
+        }
+        const registered = sessionId && citationStore && rawCitations.length > 0
+          ? citationStore.registerToolCandidates(sessionId, toolCallId, rawCitations, (item) => item.chunk_id)
+          : [];
+        const handleByAsset = new Map(registered.map((c) => [c.asset_handle, `[^${c.handle}]`]));
+        return {
+          ok: true,
+          tables: inspected.map((t) => ({
+            ...t,
+            ...(handleByAsset.has(t.handle) ? { citationHandle: handleByAsset.get(t.handle) } : {}),
+          })),
+          ...(registered.length > 0 ? { citations: registered } : {}),
+        };
       },
     }),
   );
@@ -169,12 +254,73 @@ export function registerAssetTools(
   if (service) {
     ctx.tools.register(
       defineTool({
+        name: 'asset_list',
+        description: '列出当前会话已勾选的某个文件夹下的子目录与文件清单（含文件类型与句柄 asset:<space>:<id>），用于浏览未开启知识索引或文件数较多的已选目录。严禁浏览未勾选目录。',
+        parameters: {
+          folder_id: { type: 'string', required: true, description: '目标文件夹 ID（必须在当前会话已勾选范围内）' },
+          space: { type: 'string', enum: ['team', 'my'], description: '可选：空间 team 或 my，省略时自动定位' },
+          recursive: { type: 'boolean', description: '是否递归列出子目录文件，默认 true' },
+        },
+        output: {
+          schema: { type: 'object', additionalProperties: true },
+          render: (_args, value) => [{ type: 'text' as const, text: JSON.stringify(value) }],
+        },
+        async execute(args, execCtx): Promise<Record<string, never> | any> {
+          const folderId = String(args.folder_id ?? '').trim();
+          if (!folderId) return { ok: false, error: 'folder_id 不能为空。' };
+          const sessionId = execCtx.agent ? String(execCtx.agent.id) : undefined;
+          let targetSpace: AssetSpace | undefined = args.space === 'my' || args.space === 'team' ? args.space : undefined;
+          if (!targetSpace) {
+            if (service.getNode('team', folderId)) targetSpace = 'team';
+            else if (service.getNode('my', folderId)) targetSpace = 'my';
+          }
+          if (!targetSpace) return { ok: false, error: `未找到文件夹：${folderId}` };
+
+          if (sessionId) {
+            const selection = service.taskSelection(sessionId);
+            if (selection.length === 0) {
+              return { ok: false, noSelection: true, error: NO_SELECTION_GUIDANCE };
+            }
+            const scope = service.resolveSelectionScope(selection);
+            if (!scope.allowedFolderKeys.has(`${targetSpace}:${folderId}`)) {
+              return {
+                ok: false,
+                outOfScope: true,
+                error: '该文件夹不在当前会话已勾选的资产范围内。请告知用户在输入框左下角「资产」弹窗中先勾选该文件夹。',
+              };
+            }
+          }
+
+          const recursive = args.recursive !== false;
+          const { folder, items } = service.listFolderChildren(targetSpace, folderId, recursive);
+          return {
+            ok: true,
+            space: targetSpace,
+            folder: { id: folder.id, name: folder.name, folderPath: folder.folderPath },
+            total: items.length,
+            items: items.slice(0, 200).map((it) => ({
+              id: it.id,
+              handle: `asset:${it.space}:${it.id}`,
+              kind: it.kind,
+              name: it.name,
+              folderPath: it.folderPath,
+              ...(it.category ? { category: it.category } : {}),
+              ...('asset' in it && it.asset?.byteLength !== undefined ? { byteLength: it.asset.byteLength } : {}),
+            })),
+            truncated: items.length > 200,
+          };
+        },
+      }),
+    );
+
+    ctx.tools.register(
+      defineTool({
         name: 'asset_search',
-        description: '在已开启「知识索引」的资产目录（my / team）内检索（文档类支持 BM25 + 可选向量与 Rerank 混合召回），按原文章篇目聚合返回文档句柄（asset:<space>:<id>）、章节偏移（charOffset）与带短句柄（[^r1]）的定位片段。简单事实可直接引用 [^r1] 作答（落定时自动编译为严格 [1]..[m]）；需要完整条款或前后文请立即调用 asset_read({ handle, offset }) 精读原文。表格条目仅含元信息/表头/样本，精确计算请调 table_inspect / table_exec。',
+        description: '严格在当前会话已勾选的资产范围内检索（文档类支持 BM25 + 可选向量与 Rerank 混合召回），按原文章篇目聚合返回文档句柄（asset:<space>:<id>）、章节偏移（charOffset）与带短句柄（[^r1]）的定位片段。若当前会话未勾选任何资产，工具会拒绝检索并要求你告知用户先点击输入框左下角「资产」按钮勾选。简单事实可直接引用 [^r1] 作答（落定时自动编译为严格 [1]..[m]）；需要完整条款请调 asset_read({ handle, offset })；表格精确计算请调 table_inspect / table_exec。',
         parameters: {
           text: { type: 'string', required: true, description: '检索词' },
-          space: { type: 'string', enum: ['my', 'team'], description: '可选：限定空间 my 或 team' },
-          folder_id: { type: 'string', description: '可选：限定目录 ID' },
+          space: { type: 'string', enum: ['team', 'my'], description: '可选：限定空间 team 或 my' },
+          folder_id: { type: 'string', description: '可选：限定目录 ID（须在当前已勾选范围内）' },
           top_k: { type: 'integer', description: '返回条数，1..50，默认 8' },
           metadata: { type: 'object', additionalProperties: true, description: '可选元数据过滤' },
         },
@@ -182,6 +328,10 @@ export function registerAssetTools(
           schema: { type: 'object', additionalProperties: true },
           render: (_args, value) => {
             const v = value as unknown as {
+              ok?: boolean;
+              noSelection?: boolean;
+              outOfScope?: boolean;
+              error?: string;
               query: string;
               count: number;
               retrievalMode?: string;
@@ -198,6 +348,9 @@ export function registerAssetTools(
                 table_only_metadata?: boolean;
               }>;
             };
+            if (v.ok === false && v.error) {
+              return [{ type: 'text' as const, text: v.error }];
+            }
             // Group chunk hits by article (篇目) so the model sees document-level structure and can drill down via `asset_read`.
             const groups = new Map<string, typeof v.citations>();
             for (const c of v.citations) {
@@ -225,13 +378,20 @@ export function registerAssetTools(
             }
             const warnBanner = v.warnings?.length ? `\n注意：${v.warnings.join('；')}` : '';
             const modeTag = v.retrievalMode ? `（模式：${v.retrievalMode}）` : '';
+            if (v.count === 0) {
+              return [{
+                type: 'text' as const,
+                text: `在当前会话已勾选的资产范围内检索「${v.query}」${modeTag}：未命中任何索引片段${warnBanner}。若目标目录未开启知识索引，请使用 asset_list / asset_read 查看目录文件，或明确告知用户未在已勾选资产中找到相关依据。`,
+              }];
+            }
             return [{
               type: 'text' as const,
-              text: `检索「${v.query}」${modeTag}：命中 ${groups.size} 篇资产 / ${v.count} 条定位片段${warnBanner}\n\n${articleBlocks.join('\n\n---\n\n')}`,
+              text: `在当前已勾选范围内检索「${v.query}」${modeTag}：命中 ${groups.size} 篇资产 / ${v.count} 条定位片段${warnBanner}\n\n${articleBlocks.join('\n\n---\n\n')}`,
             }];
           },
           presentationMeta: (_args, value) => {
-            const v = value as { query: string; count: number; citations: unknown[] };
+            const v = value as { ok?: boolean; query: string; count: number; citations: unknown[] };
+            if (v.ok === false) return undefined as any;
             return {
               version: 2,
               count: v.count,
@@ -243,19 +403,59 @@ export function registerAssetTools(
           },
         },
         async execute(args, execCtx): Promise<Record<string, never> | any> {
+          const query = String(args.text);
+          const sessionId = execCtx.agent ? String(execCtx.agent.id) : undefined;
+          const folderId = typeof args.folder_id === 'string' && args.folder_id ? args.folder_id : undefined;
+          const requestedSpace = args.space === 'my' || args.space === 'team' ? (args.space as AssetSpace) : undefined;
+
+          let allowedNodeKeys: ReadonlySet<string> | undefined;
+          if (sessionId) {
+            // Strict session isolation (Option A): 0 selection refuses search and guides user to check assets!
+            const selection = service.taskSelection(sessionId);
+            if (selection.length === 0) {
+              return {
+                ok: false,
+                noSelection: true,
+                query,
+                count: 0,
+                truncated: false,
+                citations: [],
+                error: NO_SELECTION_GUIDANCE,
+              };
+            }
+            const scope = service.resolveSelectionScope(selection);
+            if (folderId) {
+              const folderInScope = requestedSpace
+                ? scope.allowedFolderKeys.has(`${requestedSpace}:${folderId}`)
+                : scope.allowedFolderKeys.has(`team:${folderId}`) || scope.allowedFolderKeys.has(`my:${folderId}`);
+              if (!folderInScope) {
+                return {
+                  ok: false,
+                  outOfScope: true,
+                  query,
+                  count: 0,
+                  truncated: false,
+                  citations: [],
+                  error: '指定目录不在当前会话已勾选的资产范围内。请告知用户在输入框左下角「资产」弹窗中勾选该目录后再检索。',
+                };
+              }
+            }
+            allowedNodeKeys = scope.allowedKeys;
+          }
+
           const searchResult = await service.searchHybrid(
             {
-              query: String(args.text),
-              space: args.space === 'my' || args.space === 'team' ? (args.space as AssetSpace) : undefined,
-              folderId: typeof args.folder_id === 'string' && args.folder_id ? args.folder_id : undefined,
+              query,
+              space: requestedSpace,
+              folderId,
               topK: typeof args.top_k === 'number' ? args.top_k : undefined,
               metadata: args.metadata && typeof args.metadata === 'object'
                 ? Object.fromEntries(Object.entries(args.metadata as Record<string, unknown>).map(([k, v]) => [k, String(v ?? '')]))
                 : undefined,
+              allowedNodeKeys,
             },
             execCtx.signal,
           );
-          const sessionId = execCtx.agent ? String(execCtx.agent.id) : undefined;
           const toolCallId = (execCtx as { callId?: string }).callId;
           const rawItems = searchResult.hits.map((hit) => ({
             space: hit.space,
@@ -277,7 +477,8 @@ export function registerAssetTools(
             ? citationStore.registerToolCandidates(sessionId, toolCallId, rawItems, (item) => item.chunk_id)
             : rawItems.map((item, idx) => ({ ...item, handle: `r${idx + 1}` }));
           return {
-            query: String(args.text),
+            ok: true,
+            query,
             count: registered.length,
             retrievalMode: searchResult.retrievalMode,
             warnings: searchResult.warnings,
@@ -291,10 +492,10 @@ export function registerAssetTools(
     ctx.tools.register(
       defineTool({
         name: 'asset_promote',
-        description: '将会话临时附件（sha256:...）一键沉淀保存到我的资产（my）或团队共享（team），复用已有 sha256 派生缓存，零重传零重算。',
+        description: '将会话临时附件（sha256:...）一键沉淀保存到团队共享（team）或我的资产（my），复用已有 sha256 派生缓存，零重传零重算。',
         parameters: {
           handle: { type: 'string', required: true, description: '会话附件句柄（sha256:...）' },
-          space: { type: 'string', required: true, enum: ['my', 'team'], description: '目标空间' },
+          space: { type: 'string', required: true, enum: ['team', 'my'], description: '目标空间' },
           parent_id: { type: 'string', description: '可选目标文件夹 ID' },
           name: { type: 'string', description: '可选保存名称（默认沿用原文件名）' },
           description: { type: 'string', description: '可选描述（表格推荐填写）' },

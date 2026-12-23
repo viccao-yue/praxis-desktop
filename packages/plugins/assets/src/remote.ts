@@ -95,6 +95,10 @@ export function registerAssetsRemote(
           return Response.json(ok(service.list(space, parentId)));
         }
 
+        if (endpoint === 'list-all') {
+          return Response.json(ok(service.listAllEntries(space)));
+        }
+
         if (endpoint === 'get-node' && typeof payload.nodeId === 'string') {
           return Response.json(ok(service.getTreeEntry(space, payload.nodeId)));
         }
@@ -263,11 +267,36 @@ export function registerAssetsRemote(
           return Response.json(ok(service.taskSelection(payload.sessionId)));
         }
 
-        if (endpoint === 'set-task-selection' && typeof payload.sessionId === 'string' && Array.isArray(payload.nodeIds)) {
-          const nodeIds = payload.nodeIds.map(String);
-          const filterSpace = payload.space === 'my' || payload.space === 'team' ? payload.space : undefined;
-          await service.setTaskSelection(payload.sessionId, nodeIds, filterSpace);
-          return Response.json(ok(service.taskSelection(payload.sessionId)));
+        if (endpoint === 'task-selection-detail' && typeof payload.sessionId === 'string') {
+          return Response.json(ok({
+            explicit: service.hasExplicitTaskSelection(payload.sessionId),
+            items: service.taskSelectionDetails(payload.sessionId),
+          }));
+        }
+
+        if (endpoint === 'set-task-selection' && typeof payload.sessionId === 'string') {
+          if (Array.isArray(payload.refs)) {
+            const items = await service.setTaskSelectionRefs(payload.sessionId, payload.refs as any);
+            return Response.json(ok(items));
+          }
+          if (Array.isArray(payload.nodeIds)) {
+            const nodeIds = payload.nodeIds.map(String);
+            const filterSpace = payload.space === 'my' || payload.space === 'team' ? payload.space : undefined;
+            await service.setTaskSelection(payload.sessionId, nodeIds, filterSpace);
+            return Response.json(ok(service.taskSelectionDetails(payload.sessionId)));
+          }
+        }
+
+        if (endpoint === 'default-selection') {
+          return Response.json(ok(service.getDefaultSelectionDetails()));
+        }
+
+        if (endpoint === 'set-default-selection' && Array.isArray(payload.refs)) {
+          return Response.json(ok(await service.setDefaultSelection(payload.refs as any)));
+        }
+
+        if (endpoint === 'apply-defaults-if-unset' && typeof payload.sessionId === 'string') {
+          return Response.json(ok(await service.applyDefaultSelectionIfUnset(payload.sessionId)));
         }
 
         if (endpoint === 'citations.listSession' && typeof payload.session_id === 'string' && payload.session_id.trim()) {

@@ -201,7 +201,7 @@ test('assets plugin registers asset_read, table_inspect, table_exec and deduplic
   try {
     await ctx.plugin(KaiwuAttachmentStore, { dshHome: join(root, 'home'), assetsCacheRoot: join(root, 'cache') });
     applyAssets(ctx, { assetsCacheRoot: join(root, 'cache') });
-    assert.deepEqual([...registered.keys()].sort(), ['asset_promote', 'asset_read', 'asset_search', 'table_exec', 'table_inspect']);
+    assert.deepEqual([...registered.keys()].sort(), ['asset_list', 'asset_promote', 'asset_read', 'asset_search', 'table_exec', 'table_inspect']);
 
     const doc = '第一段。'.repeat(200);
     const ref = await ctx.attachments.saveFile({ name: 'doc.md', data: new TextEncoder().encode(doc) });
@@ -212,7 +212,7 @@ test('assets plugin registers asset_read, table_inspect, table_exec and deduplic
     };
     const d1 = await preStepHandler(payload, async () => ({ kind: 'enter', messages: payload.messages }));
     assert.equal(d1.messages.length, 2);
-    assert.match(d1.messages[1].content[0].text, /文档附件已解析/);
+    assert.match(d1.messages[1].content[0].text, /文档已解析/);
 
     // Second turn with same attachment ref MUST NOT re-inject.
     const d2 = await preStepHandler(payload, async () => ({ kind: 'enter', messages: payload.messages }));
@@ -686,6 +686,164 @@ test('M7-5 UX: non-blocking upload on legacy metadataRequired folder, get-node w
     assert.equal(rSearch.value.hits.length, 1);
     assert.deepEqual(rSearch.value.warnings, []);
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('M7-6 strict session scope (Option A), starred defaults, folder vs direct-file routing, and unified citations', async () => {
+  const { buildAssetSelectionPrompt } = await import('../dist/index.js');
+  const root = await mkdtemp(join(tmpdir(), 'kaiwu-m76-'));
+  const myRoot = join(root, 'my');
+  const teamRoot = join(root, 'team');
+  const cacheRoot = join(root, 'cache');
+
+  const ctx = new Context();
+  const registered = new Map();
+  let preStepHandler;
+  let promptHandler;
+  let streamHandler;
+  ctx.provide('tools', {
+    register(tool) {
+      registered.set(tool.name, tool);
+      return () => registered.delete(tool.name);
+    },
+  });
+  const origOn = ctx.on.bind(ctx);
+  ctx.on = (event, listener, ...rest) => {
+    if (event === 'agent/pre-step') preStepHandler = listener;
+    if (event === 'system-prompt/assemble') promptHandler = listener;
+    if (event === 'llm/stream') streamHandler = listener;
+    return origOn(event, listener, ...rest);
+  };
+
+  try {
+    applyAssets(ctx, { assetsCacheRoot: cacheRoot, myAssetsRoot: myRoot, teamAssetsRoot: teamRoot });
+    const svc = ctx.workdshAssets.service;
+    const actor = { principalId: 'alice', organizationId: 'org-1' };
+
+    const folderA = await svc.createFolder(actor, 'team', '制度库A', undefined, { enabled: true });
+    const folderB = await svc.createFolder(actor, 'team', '制度库B', undefined, { enabled: true });
+    const plainDir = await svc.createFolder(actor, 'team', '普通目录', undefined, { enabled: false });
+    const docA = await svc.uploadFile(actor, 'team', {
+      name: '规范A.md',
+      parentId: folderA.id,
+      bytes: new TextEncoder().encode('# 规范A\n\n补贴标准为每亩500元。'),
+    });
+    const docB = await svc.uploadFile(actor, 'team', {
+      name: '规范B.md',
+      parentId: folderB.id,
+      bytes: new TextEncoder().encode('# 规范B\n\n保密条款B999。'),
+    });
+    const plainDoc = await svc.uploadFile(actor, 'team', {
+      name: '备忘.md',
+      parentId: plainDir.id,
+      bytes: new TextEncoder().encode('# 备忘\n\n周三上午九点开会。'),
+    });
+
+    // 1. Strict Option A: 0 selection -> asset_search & asset_list refuse & prompt tells model to ask user to select
+    const emptyPrompt = await promptHandler({}, { agent: { id: 'sess-empty' } }, async () => ({ contexts: [] }));
+    const policyCtx = emptyPrompt.contexts.find((c) => c.name === 'kaiwu:assets-policy');
+    assert.ok(policyCtx);
+    assert.match(policyCtx.text, /左下角.*资产/);
+
+    const emptySearch = await registered.get('asset_search').execute(
+      { text: '补贴标准' },
+      { agent: { id: 'sess-empty' }, signal: new AbortController().signal },
+    );
+    assert.equal(emptySearch.ok, false);
+    assert.equal(emptySearch.noSelection, true);
+    assert.match(emptySearch.error, /左下角/);
+
+    const emptyList = await registered.get('asset_list').execute(
+      { folder_id: plainDir.id },
+      { agent: { id: 'sess-empty' }, signal: new AbortController().signal },
+    );
+    assert.equal(emptyList.ok, false);
+    assert.equal(emptyList.noSelection, true);
+
+    // 2. Starred defaults auto-apply on brand-new untouched session, NEVER override explicitly cleared session
+    await svc.setDefaultSelection([{ space: 'team', nodeId: folderA.id }]);
+    const appliedNew = await svc.applyDefaultSelectionIfUnset('sess-fresh');
+    assert.equal(appliedNew.applied, true);
+    assert.equal(appliedNew.items.length, 1);
+    assert.equal(appliedNew.items[0].nodeId, folderA.id);
+
+    await svc.setTaskSelectionRefs('sess-cleared', []);
+    const skippedCleared = await svc.applyDefaultSelectionIfUnset('sess-cleared');
+    assert.equal(skippedCleared.applied, false);
+    assert.equal(skippedCleared.items.length, 0);
+
+    // 3. Hard-locked scope: folderA selected -> finds docA, CANNOT leak docB or list unselected plainDir
+    const scopedHitA = await registered.get('asset_search').execute(
+      { text: '补贴标准' },
+      { agent: { id: 'sess-fresh' }, signal: new AbortController().signal },
+    );
+    assert.equal(scopedHitA.ok, true);
+    assert.equal(scopedHitA.count, 1);
+    assert.equal(scopedHitA.citations[0].node_id, docA.id);
+
+    const scopedBlockedB = await registered.get('asset_search').execute(
+      { text: '保密条款B999' },
+      { agent: { id: 'sess-fresh' }, signal: new AbortController().signal },
+    );
+    assert.equal(scopedBlockedB.ok, true);
+    assert.equal(scopedBlockedB.count, 0);
+
+    const outOfScopeList = await registered.get('asset_list').execute(
+      { folder_id: plainDir.id },
+      { agent: { id: 'sess-fresh' }, signal: new AbortController().signal },
+    );
+    assert.equal(outOfScopeList.ok, false);
+    assert.equal(outOfScopeList.outOfScope, true);
+
+    // Folder selection NEVER bulk-inlines folder contents in pre-step
+    const folderPre = await preStepHandler(
+      { agent: { id: 'sess-fresh', session: { deriveMessages: () => [] } }, messages: [{ role: 'user', content: [{ type: 'text', text: '查补贴' }] }], signal: new AbortController().signal },
+      async () => ({ kind: 'enter', messages: [{ role: 'user', content: [{ type: 'text', text: '查补贴' }] }] }),
+    );
+    assert.equal(folderPre.messages.length, 1);
+
+    // 4. Directly selected small file -> inlined in pre-step + registered in TurnCitationStore -> compiled [1] with ZERO tool calls!
+    await svc.setTaskSelectionRefs('sess-direct', [{ space: 'team', nodeId: plainDoc.id }, { space: 'team', nodeId: plainDir.id }]);
+    const directPrompt = buildAssetSelectionPrompt(svc.resolveSelectionScope(svc.taskSelection('sess-direct')));
+    assert.match(directPrompt.text, /备忘\.md/);
+    assert.match(directPrompt.text, /普通目录/);
+
+    const directPre = await preStepHandler(
+      { turn: 1, agent: { id: 'sess-direct', session: { deriveMessages: () => [] } }, messages: [{ role: 'user', content: [{ type: 'text', text: '几点开会' }] }], signal: new AbortController().signal },
+      async () => ({ kind: 'enter', messages: [{ role: 'user', content: [{ type: 'text', text: '几点开会' }] }] }),
+    );
+    assert.equal(directPre.messages.length, 2);
+    assert.match(directPre.messages[1].content[0].text, /周三上午九点开会/);
+    assert.match(directPre.messages[1].content[0].text, /\[\^r1\]/);
+
+    // Simulate LLM stream citing [^r1] without calling asset_search
+    const outChunks = [];
+    const stream = streamHandler(
+      { sessionId: 'sess-direct', messages: [{ role: 'user', content: [{ type: 'text', text: '几点开会' }] }] },
+      async function* () {
+        yield { type: 'text-delta', index: 0, text: '周三上午九点开会 [^r1]。' };
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: '周三上午九点开会 [^r1]。' } };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      },
+    );
+    for await (const chunk of stream) outChunks.push(chunk);
+    const finalBlock = outChunks.find((c) => c.type === 'block-end');
+    assert.equal(finalBlock.block.text, '周三上午九点开会 [1]。');
+    const committed = ctx.workdshAssets.citationStore.getTurn('sess-direct', 1);
+    assert.ok(committed);
+    assert.equal(committed.sources.length, 1);
+    assert.equal(committed.sources[0].document_name, '备忘.md');
+
+    // 5. asset_read on persistent doc also registers a citation handle
+    const readRes = await registered.get('asset_read').execute(
+      { handle: `asset:team:${docB.id}` },
+      { agent: { id: 'sess-read' }, callId: 'call-read-1', signal: new AbortController().signal },
+    );
+    assert.equal(readRes.ok, true);
+    assert.match(readRes.citationHandle ?? '', /^\[\^r\d+\]$/);
+  } finally {
+    await ctx.fiber.dispose();
     await rm(root, { recursive: true, force: true });
   }
 });

@@ -102,7 +102,7 @@ export interface AssetsPanelProps {
 }
 
 export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElement {
-  const [space, setSpace] = useState<AssetSpace>('my');
+  const [space, setSpace] = useState<AssetSpace>('team');
   const [path, setPath] = useState<AssetTreeEntryDto[]>([]);
   const [rows, setRows] = useState<AssetTreeEntryDto[]>([]);
   const [selected, setSelected] = useState<AssetTreeEntryDto | null>(null);
@@ -494,23 +494,23 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
             type="button"
             role="tab"
             className="wd-assets-tab"
-            data-space="my"
-            data-active={space === 'my' ? 'true' : 'false'}
-            aria-selected={space === 'my'}
-            onClick={() => switchSpace('my')}
-          >
-            我的资产
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="wd-assets-tab"
             data-space="team"
             data-active={space === 'team' ? 'true' : 'false'}
             aria-selected={space === 'team'}
             onClick={() => switchSpace('team')}
           >
             团队共享
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="wd-assets-tab"
+            data-space="my"
+            data-active={space === 'my' ? 'true' : 'false'}
+            aria-selected={space === 'my'}
+            onClick={() => switchSpace('my')}
+          >
+            我的资产
           </button>
         </div>
 

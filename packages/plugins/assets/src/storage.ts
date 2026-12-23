@@ -167,6 +167,35 @@ export interface AssetSearchResult {
   readonly warnings: readonly string[];
 }
 
+export interface AssetSelectionRef {
+  readonly space: AssetSpace;
+  readonly nodeId: string;
+}
+
+export interface AssetSelectionDetail extends AssetSelectionRef {
+  readonly kind: 'folder' | 'asset';
+  readonly name: string;
+  readonly folderPath: string;
+  readonly category?: AssetCategory;
+  readonly knowledgeIndexEnabled?: boolean;
+  readonly fileCount?: number;
+  readonly tableCount?: number;
+}
+
+export interface ResolvedSelectionScope {
+  readonly refs: readonly AssetSelectionRef[];
+  readonly allowedKeys: ReadonlySet<string>;
+  readonly allowedFolderKeys: ReadonlySet<string>;
+  readonly directFiles: readonly { readonly space: AssetSpace; readonly node: AssetNodeRecord; readonly folderPath: string }[];
+  readonly folders: readonly {
+    readonly space: AssetSpace;
+    readonly node: AssetNodeRecord;
+    readonly folderPath: string;
+    readonly indexed: boolean;
+    readonly descendantFiles: readonly { readonly node: AssetNodeRecord; readonly relativePath: string }[];
+  }[];
+}
+
 export interface AssetActor {
   readonly principalId: string;
   readonly organizationId: string;
@@ -372,6 +401,10 @@ export class UnifiedAssetService {
     return join(this.spaceRoot(space), 'index', 'selections.json');
   }
 
+  private defaultSelectionsFile(): string {
+    return join(this.myRoot, 'index', 'default-selections.json');
+  }
+
   private retrievalConfigFile(): string {
     return join(this.teamRoot, 'index', 'retrieval-config.json');
   }
@@ -542,6 +575,39 @@ export class UnifiedAssetService {
         return a.name.localeCompare(b.name, 'zh-CN');
       });
     return rows.map((row) => this.toTreeEntry(row, nodes));
+  }
+
+  listAllEntries(space: AssetSpace) {
+    const nodes = this.readAllNodes(space);
+    const rows = [...nodes.values()]
+      .filter((n) => n.status !== 'archived')
+      .sort((a, b) => {
+        if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
+        return a.name.localeCompare(b.name, 'zh-CN');
+      });
+    return rows.map((row) => this.toTreeEntry(row, nodes));
+  }
+
+  listFolderChildren(space: AssetSpace, folderId: string, recursive = false) {
+    const nodes = this.readAllNodes(space);
+    const folder = nodes.get(folderId);
+    if (!folder || folder.kind !== 'folder' || folder.status === 'archived') {
+      throw new Error('ASSET_NOT_FOUND: 文件夹不存在。');
+    }
+    const items = [...nodes.values()]
+      .filter((n) => {
+        if (n.id === folderId || n.status === 'archived') return false;
+        if (!recursive) return n.parentId === folderId;
+        return this.isDescendantOrSelf(nodes, n.parentId, folderId);
+      })
+      .sort((a, b) => {
+        if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
+        return a.name.localeCompare(b.name, 'zh-CN');
+      });
+    return {
+      folder: this.toTreeEntry(folder, nodes),
+      items: items.map((row) => this.toTreeEntry(row, nodes)),
+    };
   }
 
   getNode(space: AssetSpace, nodeId: string): AssetNodeRecord | undefined {
@@ -1279,13 +1345,108 @@ export class UnifiedAssetService {
     });
   }
 
-  taskSelection(sessionId: string): Array<{ space: AssetSpace; nodeId: string }> {
-    const raw = readJsonSafe<Record<string, Array<{ space: AssetSpace; nodeId: string } | string>>>(
+  private normalizeSelectionEntries(
+    rawItems: readonly (AssetSelectionRef | string)[],
+  ): AssetSelectionRef[] {
+    const myNodes = this.readAllNodes('my');
+    const teamNodes = this.readAllNodes('team');
+    const seen = new Set<string>();
+    const out: AssetSelectionRef[] = [];
+    for (const item of rawItems) {
+      let sp: AssetSpace;
+      let nodeId: string;
+      if (typeof item === 'string') {
+        if (item.startsWith('asset:team:')) {
+          sp = 'team';
+          nodeId = item.slice('asset:team:'.length);
+        } else if (item.startsWith('asset:my:')) {
+          sp = 'my';
+          nodeId = item.slice('asset:my:'.length);
+        } else if (teamNodes.has(item)) {
+          sp = 'team';
+          nodeId = item;
+        } else if (myNodes.has(item)) {
+          sp = 'my';
+          nodeId = item;
+        } else {
+          sp = 'my';
+          nodeId = item;
+        }
+      } else if (item && (item.space === 'my' || item.space === 'team') && typeof item.nodeId === 'string' && item.nodeId) {
+        sp = item.space;
+        nodeId = item.nodeId;
+      } else {
+        continue;
+      }
+      const key = `${sp}:${nodeId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ space: sp, nodeId });
+    }
+    return out;
+  }
+
+  private resolveSelectionDetails(refs: readonly AssetSelectionRef[]): AssetSelectionDetail[] {
+    const bySpace: Record<AssetSpace, Map<string, AssetNodeRecord>> = {
+      team: this.readAllNodes('team'),
+      my: this.readAllNodes('my'),
+    };
+    const out: AssetSelectionDetail[] = [];
+    const seen = new Set<string>();
+    for (const ref of refs) {
+      const key = `${ref.space}:${ref.nodeId}`;
+      if (seen.has(key)) continue;
+      const nodes = bySpace[ref.space];
+      const node = nodes.get(ref.nodeId);
+      if (!node || node.status === 'archived') continue;
+      seen.add(key);
+      const folderPath = this.buildFolderPath(nodes, node.parentId);
+      if (node.kind === 'folder') {
+        let fileCount = 0;
+        let tableCount = 0;
+        for (const candidate of nodes.values()) {
+          if (candidate.kind !== 'file' || candidate.status !== 'active') continue;
+          if (!this.isDescendantOrSelf(nodes, candidate.parentId, node.id)) continue;
+          fileCount += 1;
+          if (candidate.category === 'table') tableCount += 1;
+        }
+        const indexed = Boolean(this.resolveEffectiveIndexConfig(nodes, node.id));
+        out.push({
+          space: ref.space,
+          nodeId: node.id,
+          kind: 'folder',
+          name: node.name,
+          folderPath,
+          knowledgeIndexEnabled: indexed,
+          fileCount,
+          tableCount,
+        });
+      } else {
+        out.push({
+          space: ref.space,
+          nodeId: node.id,
+          kind: 'asset',
+          name: node.name,
+          folderPath,
+          category: node.category ?? assetCategoryOf(node.name) ?? 'document',
+        });
+      }
+    }
+    return out;
+  }
+
+  hasExplicitTaskSelection(sessionId: string): boolean {
+    const all = readJsonSafe<Record<string, unknown>>(this.selectionsFile('my'), {});
+    return Object.prototype.hasOwnProperty.call(all, sessionId);
+  }
+
+  taskSelection(sessionId: string): AssetSelectionRef[] {
+    const raw = readJsonSafe<Record<string, Array<AssetSelectionRef | string>>>(
       this.selectionsFile('my'),
       {},
     )[sessionId] ?? [];
     const seen = new Set<string>();
-    const out: Array<{ space: AssetSpace; nodeId: string }> = [];
+    const out: AssetSelectionRef[] = [];
     for (const item of raw) {
       const entry = typeof item === 'string'
         ? { space: 'my' as const, nodeId: item }
@@ -1301,10 +1462,68 @@ export class UnifiedAssetService {
     return out;
   }
 
+  taskSelectionDetails(sessionId: string): AssetSelectionDetail[] {
+    return this.resolveSelectionDetails(this.taskSelection(sessionId));
+  }
+
+  getDefaultSelection(): AssetSelectionRef[] {
+    const raw = readJsonSafe<Array<AssetSelectionRef | string>>(this.defaultSelectionsFile(), []);
+    if (!Array.isArray(raw)) return [];
+    return this.normalizeSelectionEntries(raw);
+  }
+
+  getDefaultSelectionDetails(): AssetSelectionDetail[] {
+    return this.resolveSelectionDetails(this.getDefaultSelection());
+  }
+
+  async setDefaultSelection(refs: readonly (AssetSelectionRef | string)[]): Promise<AssetSelectionDetail[]> {
+    const normalized = this.normalizeSelectionEntries(refs);
+    await withFileLock(this.lockFile('my', 'default-selections'), () => {
+      writeAtomicSync(this.defaultSelectionsFile(), JSON.stringify(normalized, null, 2));
+    });
+    return this.resolveSelectionDetails(normalized);
+  }
+
+  async applyDefaultSelectionIfUnset(sessionId: string): Promise<{ applied: boolean; items: AssetSelectionDetail[] }> {
+    let applied = false;
+    await withFileLock(this.lockFile('my', 'selections'), () => {
+      const all = readJsonSafe<Record<string, Array<AssetSelectionRef | string>>>(
+        this.selectionsFile('my'),
+        {},
+      );
+      if (Object.prototype.hasOwnProperty.call(all, sessionId)) return;
+      const defaults = this.getDefaultSelection();
+      if (defaults.length === 0) return;
+      // Only carry over live (non-deleted/non-archived) default entries.
+      const liveDefaults = this.resolveSelectionDetails(defaults).map(({ space, nodeId }) => ({ space, nodeId }));
+      if (liveDefaults.length === 0) return;
+      all[sessionId] = liveDefaults;
+      writeAtomicSync(this.selectionsFile('my'), JSON.stringify(all, null, 2));
+      applied = true;
+    });
+    return { applied, items: this.taskSelectionDetails(sessionId) };
+  }
+
+  async setTaskSelectionRefs(
+    sessionId: string,
+    refs: readonly (AssetSelectionRef | string)[],
+  ): Promise<AssetSelectionDetail[]> {
+    const normalized = this.normalizeSelectionEntries(refs);
+    await withFileLock(this.lockFile('my', 'selections'), () => {
+      const all = readJsonSafe<Record<string, Array<AssetSelectionRef | string>>>(
+        this.selectionsFile('my'),
+        {},
+      );
+      all[sessionId] = normalized;
+      writeAtomicSync(this.selectionsFile('my'), JSON.stringify(all, null, 2));
+    });
+    return this.resolveSelectionDetails(normalized);
+  }
+
   async setTaskSelection(sessionId: string, nodeIds: readonly string[], space?: AssetSpace): Promise<void> {
     // Session selections are strictly member-private: persist exclusively under `myRoot`.
     await withFileLock(this.lockFile('my', 'selections'), () => {
-      const all = readJsonSafe<Record<string, Array<{ space: AssetSpace; nodeId: string } | string>>>(
+      const all = readJsonSafe<Record<string, Array<AssetSelectionRef | string>>>(
         this.selectionsFile('my'),
         {},
       );
@@ -1313,41 +1532,94 @@ export class UnifiedAssetService {
         const nextForSpace = [...new Set(nodeIds)].map((nodeId) => ({ space, nodeId }));
         all[sessionId] = [...preserved, ...nextForSpace];
       } else {
-        const myNodes = this.readAllNodes('my');
-        const teamNodes = this.readAllNodes('team');
-        const entries: Array<{ space: AssetSpace; nodeId: string }> = [];
-        const seen = new Set<string>();
-        for (const rawId of nodeIds) {
-          let sp: AssetSpace | undefined;
-          let nodeId = rawId;
-          if (rawId.startsWith('asset:my:')) {
-            sp = 'my';
-            nodeId = rawId.slice('asset:my:'.length);
-          } else if (rawId.startsWith('asset:team:')) {
-            sp = 'team';
-            nodeId = rawId.slice('asset:team:'.length);
-          } else if (myNodes.has(rawId)) {
-            sp = 'my';
-          } else if (teamNodes.has(rawId)) {
-            sp = 'team';
-          } else {
-            sp = 'my';
-          }
-          const key = `${sp}:${nodeId}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          entries.push({ space: sp, nodeId });
-        }
-        all[sessionId] = entries;
+        all[sessionId] = this.normalizeSelectionEntries(nodeIds);
       }
       writeAtomicSync(this.selectionsFile('my'), JSON.stringify(all, null, 2));
     });
+  }
+
+  /**
+   * Expand session selection refs into concrete hard-enforced scope sets:
+   * - `allowedKeys`: every selected file + every active file inside any selected folder subtree
+   * - `allowedFolderKeys`: every selected folder + every descendant folder
+   * - `directFiles`: ONLY files explicitly selected (never expanded from folders)
+   * - `folders`: selected folders with their indexing status & descendant file listings
+   */
+  resolveSelectionScope(refs: readonly AssetSelectionRef[]): ResolvedSelectionScope {
+    const bySpace: Record<AssetSpace, Map<string, AssetNodeRecord>> = {
+      team: this.readAllNodes('team'),
+      my: this.readAllNodes('my'),
+    };
+    const allowedKeys = new Set<string>();
+    const allowedFolderKeys = new Set<string>();
+    const directFiles: Array<{ space: AssetSpace; node: AssetNodeRecord; folderPath: string }> = [];
+    const directFileKeys = new Set<string>();
+    const folders: Array<{
+      space: AssetSpace;
+      node: AssetNodeRecord;
+      folderPath: string;
+      indexed: boolean;
+      descendantFiles: Array<{ node: AssetNodeRecord; relativePath: string }>;
+    }> = [];
+    const seenFolders = new Set<string>();
+
+    for (const ref of refs) {
+      const nodes = bySpace[ref.space];
+      const node = nodes.get(ref.nodeId);
+      if (!node || node.status === 'archived') continue;
+      const key = `${ref.space}:${node.id}`;
+      if (node.kind === 'file') {
+        if (node.status !== 'active') continue;
+        allowedKeys.add(key);
+        if (!directFileKeys.has(key)) {
+          directFileKeys.add(key);
+          directFiles.push({
+            space: ref.space,
+            node,
+            folderPath: this.buildFolderPath(nodes, node.parentId),
+          });
+        }
+      } else if (node.kind === 'folder') {
+        if (seenFolders.has(key)) continue;
+        seenFolders.add(key);
+        allowedFolderKeys.add(key);
+        const folderPath = this.buildFolderPath(nodes, node.parentId);
+        const folderFullPath = folderPath ? `${folderPath}/${node.name}` : node.name;
+        const indexed = Boolean(this.resolveEffectiveIndexConfig(nodes, node.id));
+        const descendantFiles: Array<{ node: AssetNodeRecord; relativePath: string }> = [];
+        for (const candidate of nodes.values()) {
+          if (candidate.status === 'archived') continue;
+          if (candidate.kind === 'folder' && this.isDescendantOrSelf(nodes, candidate.id, node.id)) {
+            allowedFolderKeys.add(`${ref.space}:${candidate.id}`);
+          } else if (candidate.kind === 'file' && candidate.status === 'active' && this.isDescendantOrSelf(nodes, candidate.parentId, node.id)) {
+            allowedKeys.add(`${ref.space}:${candidate.id}`);
+            const cPath = this.buildFolderPath(nodes, candidate.parentId);
+            const relDir = cPath.startsWith(folderFullPath) ? cPath.slice(folderFullPath.length).replace(/^\/+/, '') : '';
+            descendantFiles.push({
+              node: candidate,
+              relativePath: relDir ? `${relDir}/${candidate.name}` : candidate.name,
+            });
+          }
+        }
+        descendantFiles.sort((a, b) => a.relativePath.localeCompare(b.relativePath, 'zh-CN'));
+        folders.push({
+          space: ref.space,
+          node,
+          folderPath,
+          indexed,
+          descendantFiles,
+        });
+      }
+    }
+
+    return { refs, allowedKeys, allowedFolderKeys, directFiles, folders };
   }
 
   private collectIndexedCandidates(input: {
     readonly space?: AssetSpace;
     readonly folderId?: string;
     readonly metadata?: Readonly<Record<string, string>>;
+    readonly allowedNodeKeys?: ReadonlySet<string>;
   }): Array<AssetChunkRecord & { node: AssetNodeRecord; indexConfig: KnowledgeIndexConfig }> {
     const spaces: AssetSpace[] = input.space ? [input.space] : ['team', 'my'];
     const allChunks: Array<AssetChunkRecord & { node: AssetNodeRecord; indexConfig: KnowledgeIndexConfig }> = [];
@@ -1356,6 +1628,7 @@ export class UnifiedAssetService {
       const nodes = this.readAllNodes(sp);
       for (const node of nodes.values()) {
         if (node.kind !== 'file' || node.status !== 'active') continue;
+        if (input.allowedNodeKeys && !input.allowedNodeKeys.has(`${sp}:${node.id}`)) continue;
         // Real-time check: disabled/archived folders or files moved out of indexed folders are excluded immediately.
         const idxScope = this.resolveEffectiveIndexConfig(nodes, node.parentId);
         if (!idxScope) continue;
@@ -1388,6 +1661,7 @@ export class UnifiedAssetService {
     readonly folderId?: string;
     readonly topK?: number;
     readonly metadata?: Readonly<Record<string, string>>;
+    readonly allowedNodeKeys?: ReadonlySet<string>;
   }): AssetSearchHit[] {
     const query = input.query.trim();
     if (!query) return [];
@@ -1440,6 +1714,7 @@ export class UnifiedAssetService {
       readonly folderId?: string;
       readonly topK?: number;
       readonly metadata?: Readonly<Record<string, string>>;
+      readonly allowedNodeKeys?: ReadonlySet<string>;
     },
     signal?: AbortSignal,
   ): Promise<AssetSearchResult> {

@@ -292,6 +292,7 @@ interface SessionCandidateState {
   nextSeq: number;
   readonly byChunkKey: Map<string, string>;
   readonly byToolCall: Map<string, CitationCandidate[]>;
+  readonly preStepForTurn: Map<string, CitationCandidate>;
   readonly allForTurn: Map<string, CitationCandidate>;
   readonly committedByTurn: Map<number, CompiledTurnCitations>;
 }
@@ -332,6 +333,7 @@ export class TurnCitationStore {
       nextSeq: 1,
       byChunkKey: new Map(),
       byToolCall: new Map(),
+      preStepForTurn: new Map(),
       allForTurn: new Map(),
       committedByTurn,
     };
@@ -349,7 +351,31 @@ export class TurnCitationStore {
     state.turn = turn;
     state.nextSeq = 1;
     state.byChunkKey.clear();
+    state.preStepForTurn.clear();
     state.allForTurn.clear();
+  }
+
+  /**
+   * Register a direct-fed (`agent/pre-step`) selected asset as a first-class citation candidate
+   * for the active turn so citing it produces deterministic `[1]..[m]` & bottom source cards
+   * even without calling `asset_search`.
+   */
+  registerTurnCandidate(
+    sessionId: string,
+    item: Omit<CitationCandidate, 'handle'>,
+    chunkKey: string,
+  ): CitationCandidate {
+    const state = this.ensureSession(sessionId);
+    let handle = state.byChunkKey.get(chunkKey);
+    if (!handle) {
+      handle = `r${state.nextSeq}`;
+      state.nextSeq += 1;
+      state.byChunkKey.set(chunkKey, handle);
+    }
+    const candidate: CitationCandidate = { ...item, handle };
+    state.preStepForTurn.set(handle, candidate);
+    state.allForTurn.set(handle, candidate);
+    return candidate;
   }
 
   activeTurnOf(sessionId: string): number {
@@ -384,6 +410,11 @@ export class TurnCitationStore {
     const state = this.ensureSession(sessionId);
     const ordered: CitationCandidate[] = [];
     const seen = new Set<string>();
+    for (const item of state.preStepForTurn.values()) {
+      if (seen.has(item.handle)) continue;
+      seen.add(item.handle);
+      ordered.push(item);
+    }
     if (toolCallIds && toolCallIds.length > 0) {
       for (const id of toolCallIds) {
         const list = state.byToolCall.get(id);
@@ -395,7 +426,8 @@ export class TurnCitationStore {
         }
       }
     }
-    return ordered.length > 0 ? ordered : [...state.allForTurn.values()];
+    if (ordered.length > 0) return ordered;
+    return [...state.allForTurn.values()];
   }
 
   commitTurn(sessionId: string, turn: number, result: CompiledCitationResult): CompiledTurnCitations {

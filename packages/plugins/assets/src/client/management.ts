@@ -97,6 +97,21 @@ export interface TablePreviewDto {
   readonly sheets: readonly TablePreviewSheetDto[];
 }
 
+export interface AssetSelectionRefDto {
+  readonly space: AssetSpace;
+  readonly nodeId: string;
+}
+
+export interface AssetSelectionDetailDto extends AssetSelectionRefDto {
+  readonly kind: 'folder' | 'asset';
+  readonly name: string;
+  readonly folderPath: string;
+  readonly category?: 'document' | 'table' | 'media';
+  readonly knowledgeIndexEnabled?: boolean;
+  readonly fileCount?: number;
+  readonly tableCount?: number;
+}
+
 export interface RetrievalConfigDto {
   readonly embedding?: {
     readonly protocol: 'custom' | 'openai-compatible';
@@ -208,8 +223,10 @@ function base64ToBytes(base64: string): Uint8Array {
 export function createAssetsClient(_ctx?: unknown, lifetime?: AbortSignal) {
   return {
     space: () => invoke<{ myRoot: string; teamRoot: string; cacheRoot: string; principalId: string; organizationId: string }>('space', {}, lifetime),
-    list: (parentId?: string, space: AssetSpace = 'my') =>
+    list: (parentId?: string, space: AssetSpace = 'team') =>
       invoke<AssetTreeEntryDto[]>('list', { space, parentId }, lifetime),
+    listAll: (space: AssetSpace = 'team') =>
+      invoke<AssetTreeEntryDto[]>('list-all', { space }, lifetime),
     getNode: (space: AssetSpace, nodeId: string) =>
       invoke<{ entry: AssetTreeEntryDto; ancestors: AssetTreeEntryDto[] }>('get-node', { space, nodeId }, lifetime),
     tablePreview: (space: AssetSpace, nodeId: string) =>
@@ -271,9 +288,19 @@ export function createAssetsClient(_ctx?: unknown, lifetime?: AbortSignal) {
     publishDraft: (space: AssetSpace, draftId: string, expectedRevision: string) =>
       invoke<AssetTreeEntryDto>('publish-draft', { space, draftId, expectedRevision }, lifetime),
     taskSelection: (sessionId: string) =>
-      invoke<Array<{ space: AssetSpace; nodeId: string }>>('task-selection', { sessionId }, lifetime),
+      invoke<AssetSelectionRefDto[]>('task-selection', { sessionId }, lifetime),
+    taskSelectionDetail: (sessionId: string) =>
+      invoke<{ explicit: boolean; items: AssetSelectionDetailDto[] }>('task-selection-detail', { sessionId }, lifetime),
     setTaskSelection: (sessionId: string, nodeIds: readonly string[], space?: AssetSpace) =>
-      invoke<Array<{ space: AssetSpace; nodeId: string }>>('set-task-selection', { sessionId, nodeIds, space }, lifetime),
+      invoke<AssetSelectionDetailDto[]>('set-task-selection', { sessionId, nodeIds, space }, lifetime),
+    setTaskSelectionRefs: (sessionId: string, refs: readonly AssetSelectionRefDto[]) =>
+      invoke<AssetSelectionDetailDto[]>('set-task-selection', { sessionId, refs }, lifetime),
+    defaultSelection: () =>
+      invoke<AssetSelectionDetailDto[]>('default-selection', {}, lifetime),
+    setDefaultSelection: (refs: readonly AssetSelectionRefDto[]) =>
+      invoke<AssetSelectionDetailDto[]>('set-default-selection', { refs }, lifetime),
+    applyDefaultsIfUnset: (sessionId: string) =>
+      invoke<{ applied: boolean; items: AssetSelectionDetailDto[] }>('apply-defaults-if-unset', { sessionId }, lifetime),
     listTurnCitations: (sessionId: string) =>
       invoke<{ turns: readonly CompiledTurnCitationsDto[] }>('citations.listSession', { session_id: sessionId }, lifetime),
     downloadOriginal: (space: AssetSpace, nodeId: string) => {

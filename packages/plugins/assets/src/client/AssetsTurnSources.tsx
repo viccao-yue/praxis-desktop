@@ -112,7 +112,7 @@ function inspectTurnState(snapshot: unknown, turn: number): {
       const root = node.data?.root;
       if (root?.kind !== 'tool-result') continue;
       const name = root.call?.name ?? root.name;
-      if (name === 'asset_search' || name === 'kb_search' || name === 'kb_ask') {
+      if (name === 'asset_search' || name === 'asset_read' || name === 'table_inspect' || name === 'kb_search' || name === 'kb_ask') {
         searched = true;
         const meta = root.presentationMeta;
         if (meta?.version === 2) {
@@ -263,10 +263,12 @@ function useCompiledTurnCitations(
     setCompiled(undefined);
   }, [sid, turn]);
 
-  // Fetch once when settled (or when text finishes) so live streaming never misses `commitTurn`.
+  // Fetch once when settled (or when text finishes on tool-backed turns) so live streaming
+  // and direct-fed selected documents (zero tool calls) never miss `commitTurn`.
   useEffect(() => {
-    if (!searched || !sid || turn === undefined || !loadCompiledTurns) return;
-    if (!settled && !hasText) return;
+    if (!sid || turn === undefined || !loadCompiledTurns) return;
+    if (!settled && !(searched && hasText)) return;
+    if (!hasText && !searched) return;
     if (settled && fetchedSettledRef.current) return;
     let cancelled = false;
     void loadCompiledTurns(sid)
