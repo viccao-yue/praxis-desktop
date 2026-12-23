@@ -163,7 +163,7 @@ function findLibraryOriginal(libRoot, assetId, revision) {
 
 /**
  * Load real M6 `LibraryState` records from DSH `storage-json`:
- *   1. `<memberHome>/storages/workdsh_library/states/*.json` (`per-record` layout: `{ version, value }`)
+ *   1. `<memberHome>/storages/workdsh_library/states/*.json` (`per-record` layout: `{ version, record }` or `{ version, value }`)
  *   2. `<memberHome>/storages/workdsh_library.json` (legacy whole-unit layout)
  *   3. Fallback flat fixture `<memberHome>/library/{nodes,assets,revisions}.json`
  */
@@ -175,7 +175,12 @@ function loadMemberLibraryStates(memberHome) {
       if (!file.endsWith('.json')) continue;
       const parsed = readJsonSafe(join(perRecordDir, file));
       if (!parsed || typeof parsed !== 'object') continue;
-      const value = 'value' in parsed && parsed.value && typeof parsed.value === 'object' ? parsed.value : parsed;
+      const value =
+        'record' in parsed && parsed.record && typeof parsed.record === 'object'
+          ? parsed.record
+          : 'value' in parsed && parsed.value && typeof parsed.value === 'object'
+            ? parsed.value
+            : parsed;
       if (value && typeof value === 'object' && value.nodes && typeof value.nodes === 'object') {
         states.push(value);
       }
