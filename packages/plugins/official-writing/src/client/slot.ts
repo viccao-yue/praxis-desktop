@@ -31,6 +31,7 @@ interface ApplyTemplateDetail {
   readonly sessionId?: string;
   readonly text: string;
   readonly mode: 'append' | 'replace';
+  handled?: boolean;
 }
 
 interface OverlayProps {
@@ -72,6 +73,8 @@ function PendingOfficialDocDraft({ inputActions, useSession, useInput }: Overlay
       const detail = (event as CustomEvent<ApplyTemplateDetail>).detail;
       if (!detail || typeof detail.text !== 'string') return;
       if (detail.sessionId && detail.sessionId !== sessionId) return;
+      detail.handled = true;
+      window.sessionStorage.removeItem(PENDING_DRAFT_KEY);
       const next = applyDraftText(draftRef.current, detail.text, detail.mode);
       inputActions.setDraft?.(next);
       focusActiveComposer();
@@ -155,31 +158,18 @@ export function registerOfficialWritingClientSlots(ctx: Context): void {
     const layout = (ctx as unknown as { layout?: { selectPanel?: (id: string | null) => void } }).layout;
     const targetSessionId = explicitSessionId ?? currentSessionId();
     if (!targetSessionId) return false;
+    layout?.selectPanel?.(null);
+    const detail: ApplyTemplateDetail = { sessionId: targetSessionId, text: draftText, mode };
+    window.dispatchEvent(new CustomEvent<ApplyTemplateDetail>(APPLY_TEMPLATE_EVENT, { detail }));
+    if (detail.handled) {
+      window.sessionStorage.removeItem(PENDING_DRAFT_KEY);
+      return true;
+    }
     window.sessionStorage.setItem(
       PENDING_DRAFT_KEY,
       JSON.stringify({ sessionId: targetSessionId, text: draftText, mode, expiresAt: Date.now() + 60_000 }),
     );
-    layout?.selectPanel?.(null);
-    window.dispatchEvent(
-      new CustomEvent<ApplyTemplateDetail>(APPLY_TEMPLATE_EVENT, {
-        detail: { sessionId: targetSessionId, text: draftText, mode },
-      }),
-    );
     window.dispatchEvent(new Event(PENDING_DRAFT_EVENT));
-    // 如果 overlay 已经同步消费事件，避免重复写入
-    window.setTimeout(() => {
-      const raw = window.sessionStorage.getItem(PENDING_DRAFT_KEY);
-      if (raw) {
-        try {
-          const parsed = JSON.parse(raw) as { sessionId?: string; text?: string };
-          if (parsed.sessionId === targetSessionId && parsed.text === draftText) {
-            window.sessionStorage.removeItem(PENDING_DRAFT_KEY);
-          }
-        } catch {
-          window.sessionStorage.removeItem(PENDING_DRAFT_KEY);
-        }
-      }
-    }, 500);
     return true;
   };
 

@@ -324,7 +324,7 @@ test('Wave 3 unified A-tier: my/team spaces, concurrent writes, knowledgeIndex, 
     const mockCtx = new Context();
     mockCtx.provide('connection', { fetch: { register(r) { routes.set(r.path, r); return () => routes.delete(r.path); } } });
     registerAssetsRemote(mockCtx, service, registry, { listSession: () => [] });
-    const fileRes = await routes.get('/api/workdsh-assets/file').fetch(new Request(`http://127.0.0.1/api/workdsh-assets/file?space=my&nodeId=${mediaEntry.id}`));
+    const fileRes = await routes.get('/api/workdsh-assets-file').fetch(new Request(`http://127.0.0.1/api/workdsh-assets-file?space=my&nodeId=${mediaEntry.id}`));
     assert.equal(fileRes.status, 200);
     assert.equal(fileRes.headers.get('content-type'), 'image/png');
     assert.deepEqual(new Uint8Array(await fileRes.arrayBuffer()), pngBytes);

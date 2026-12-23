@@ -1,9 +1,9 @@
 /**
  * Unified HTTP Bridge for `workdsh-plugin-assets`:
  *   - `POST /api/workdsh-assets`: `{ endpoint, payload }` -> `{ ok, value | error }`
- *   - `GET  /api/workdsh-assets/file?space=<my|team>&nodeId=<id>[&download=1]`:
+ *   - `GET  /api/workdsh-assets-file?space=<my|team>&nodeId=<id>[&download=1]`:
  *       browser-native preview/download stream for documents, tables, images, audio, and video
- *   - `GET  /api/workdsh-assets/export?name=<file>`:
+ *   - `GET  /api/workdsh-assets-export?name=<file>`:
  *       download `.xlsx` artifacts produced by `table_exec`'s `emitTable(...)`
  */
 import { existsSync } from 'node:fs';
@@ -16,8 +16,8 @@ import type { TurnCitationStore } from './citation-compiler.js';
 import type { AssetActor, AssetSpace, UnifiedAssetService } from './storage.js';
 
 export const ASSETS_API_PATH = '/api/workdsh-assets';
-export const ASSETS_FILE_PATH = '/api/workdsh-assets/file';
-export const ASSETS_EXPORT_PATH = '/api/workdsh-assets/export';
+export const ASSETS_FILE_PATH = '/api/workdsh-assets-file';
+export const ASSETS_EXPORT_PATH = '/api/workdsh-assets-export';
 
 interface ConnectionHandleLike {
   fetch: {
@@ -255,7 +255,7 @@ export function registerAssetsRemote(
   const unregisterFile = connection.fetch.register({
     path: ASSETS_FILE_PATH,
     methods: ['GET'],
-    requestBody: 'none',
+    requestBody: 'buffered',
     fetch: async (request) => {
       try {
         const url = new URL(request.url, 'http://127.0.0.1');
@@ -285,7 +285,7 @@ export function registerAssetsRemote(
   const unregisterExport = connection.fetch.register({
     path: ASSETS_EXPORT_PATH,
     methods: ['GET'],
-    requestBody: 'none',
+    requestBody: 'buffered',
     fetch: async (request) => {
       const url = new URL(request.url, 'http://127.0.0.1');
       const rawName = url.searchParams.get('name') ?? '';

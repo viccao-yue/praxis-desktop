@@ -152,7 +152,7 @@
 
 ---
 
-## M7：统一资产空间、附件自动解析、JS/SQLite 表格计算、引用重写与公文配方：已立项（M7-0 完成）
+## M7：统一资产空间、附件自动解析、JS/SQLite 表格计算、引用重写与公文配方：开发与无头门禁已完成（待海光/真实模型/人工 Desktop 验收）
 
 依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-009](../adr/batch1/B1-009：不改官方页面字节，身份走插件槽位.md) · [B1-011](../adr/batch1/B1-011：pnpm单工作区，禁用corepack.md) · [B1-012](../adr/batch1/B1-012：组合单一来源加对账闸门.md) · [B2-001](../adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md) · [B2-004](../adr/batch2/B2-004：文件夹是一等对象，路径是投影.md) · [B4-001](../adr/batch4/B4-001：公文重写为轻RT对象与markdown.fence内联，去工作台双轨.md) · [B5-001](../adr/batch5/B5-001：统一资产空间与解析内核，顶替attachment-local.md) · [B5-002](../adr/batch5/B5-002：保真表格派生与JS+SQLite双模计算运行时.md) · [B5-003](../adr/batch5/B5-003：稳定引用句柄与落定端确定性重编号，不动ui-chat.md) · [B5-004](../adr/batch5/B5-004：公文模板配方单一真源与输入框弹窗直填.md)
 
@@ -160,14 +160,15 @@
 
 范围：
 - **M7-0（已完成）**：同步 M6 为已完成、落盘 [m7.md](m7.md) 与 `batch5/` 四篇 ADR，锁定精确删除清单与契约边界。
-- **M7-1（底座 + 解析 + 表格计算）**：清理重复格式表/窄白名单/未挂载僵尸包 `packages/plugins/office`；建 `workdsh-asset-core` 单源内核（含 GB18030 解码回退与 `sha256` 派生缓存）；按 `id: attachment-local` 顶替官方实现（保留原件 + 文档分页工具 `asset_read` + 表格无损派生）；落地 `table_inspect` + `table_exec` 双模计算（支持会话直传即算与跨表联查），并实测 `libreoffice-kit` Linux/openEuler `wasm` 边界。
-- **M7-2（引用重写 + 公文配方）**：删除 `CitationRegistry` 与正则反推逻辑，改为稳定句柄 + 落定端确定性 `[1]..[m]` 重编号（保持 `ui-chat` 零改动，复用 `turnTail`）；扩展 `DocTemplate` 内建 `draftRecipe`，在 `conversation.input.left` 挂模板按钮与二级弹窗直填当前会话草稿。
-- **M7-3（A 档空间合体 + M6 升级）**：合并 `library` 与 `knowledge` 为统一资产空间（`my` 含基础多媒体原件/草稿版本/交付物 + `team` 共享 + 正交 `knowledgeIndex` 开关，预留 `grant` 扩展位）；迁入 `projects` / `quality-analysis`；提供一次性幂等离线工具 `migrate-m6-to-m7` 无损迁入 M6 实例数据；删除旧双胞胎代码。
+- **M7-1（已完成，提交 `6bfcbae057`）**：清理重复格式表/窄白名单/未挂载僵尸包 `packages/plugins/office`；建 `workdsh-asset-core` 单源内核（含 GB18030 解码回退与 `sha256` 派生缓存）；按 `id: attachment-local` 顶替官方实现（保留原件 + 文档分页工具 `asset_read` + 表格无损派生）；落地 `table_inspect` + `table_exec` 双模计算（支持会话直传即算与跨表联查）。`libreoffice-kit@0.1.4` 确认无 `linux-x64` 原生包且本机 Windows 无 `wasm`，Linux 边界待海光实机确认。
+- **M7-2（已完成，提交 `5bfcfcd349`）**：删除 `CitationRegistry` 与正则反推逻辑，改为稳定句柄 + `'llm/stream'` waterfall 确定性 `[1]..[m]` 重编号（保持 `ui-chat` 零改动，复用 `turnTail`）；扩展 `DocTemplate` 内建 `draftRecipe`，在 `conversation.input.left` 挂模板按钮与二级弹窗直填当前会话草稿。
+- **M7-3（已完成，提交 `9195e78111`）**：合并 `library` 与 `knowledge` 为统一资产空间（`my` 含基础多媒体原件/草稿版本/交付物 + `team` 共享 + 正交 `knowledgeIndex` 开关，预留 `grants` 扩展位）；迁入 `projects` / `quality-analysis`；提供一次性幂等离线工具 `scripts/migrate-m6-to-m7.mjs` 无损迁入 M6 实例数据；删除旧双胞胎代码；主版本升至 Desktop `4.0.0` / Web `1.0.0`。
 
 验收：
-- `pnpm check`、`check:composition`、`check:desktop-dsh-alignment`、`check:web-dsh-alignment` 及新增内核/表计算/引用/迁移单测全绿。
-- 全仓格式白名单与解码仅存 `workdsh-asset-core` 一处；`CitationRegistry` 与硬编码公文单行提示词已清零。
-- **Web 多成员 + Desktop 双壳真浏览器验收** + **M6 副本幂等迁移与海光/openEuler 离线核验**：详见 [m7.md](m7.md) 第 3 节。
+- `pnpm run check`、`check:composition`（4/4）、`check:desktop-dsh-alignment`、`check:web-dsh-alignment`（365）、`build:packages` / `typecheck:packages`（24/27）、`pnpm run runtime`（14 个自有包一致）与新增内核/表计算/引用/迁移单测全绿。
+- 全仓 `extensionKinds` / `DEFAULT_FORMATS` / `CitationRegistry` / 硬编码资产上传 `accept` 全部 0 命中。
+- **已完成实测**：Web 双账号（`alice`/`bob`）真实 Chromium 验收并修复 4 项问题（侧栏残留 `资料库`、`/api/workdsh-assets-file` HTTP 400、暗色模式白底白字、公文模板双倍追加）；Desktop 同安装根无头 Host 冒烟 7/7 产品包与 6/6 服务就绪。
+- **待完成验收（未宣称完成）**：海光 x86_64 / openEuler 22.03 容器实测与 `libreoffice-kit` 边界、配置真实 LLM API 密钥后的对话端到端实测、Electron GUI 人工手点与安装包实机、真实客户 M6 实例副本迁移演练，以及范围外既有 `quality-analysis` 单测漂移。详见 [m7.md](m7.md) 第 2.5 节。
 
 ---
 

@@ -8,11 +8,13 @@ import { PassThrough } from 'node:stream'
 function readJsonTableMap(baseDir, table) {
   const file = join(baseDir, 'index', `${table}.json`)
   const whole = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
+  const unwrap = parsed =>
+    parsed && typeof parsed === 'object' && 'key' in parsed && 'value' in parsed ? parsed.value : parsed
   return {
     get: key => {
-      if (Object.hasOwn(whole, key)) return whole[key]
+      if (Object.hasOwn(whole, key)) return unwrap(whole[key])
       const single = join(baseDir, 'index', table, `${key}.json`)
-      return existsSync(single) ? JSON.parse(readFileSync(single, 'utf8')) : undefined
+      return existsSync(single) ? unwrap(JSON.parse(readFileSync(single, 'utf8'))) : undefined
     },
   }
 }

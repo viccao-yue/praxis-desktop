@@ -76,7 +76,7 @@ export const inject = ['slots', 'layout', 'remote', 'remote.pluginInventory', 's
 
 const productViews: Readonly<Record<string, string>> = {
   experts: 'workdsh-experts', skills: 'workdsh-skills', assistant: 'workdsh-assistant', projects: 'workdsh-projects', 'project-detail': 'workdsh-project-detail',
-  library: 'workdsh-library', automation: 'workdsh-automation', more: 'workdsh-more',
+  assets: 'workdsh-assets', automation: 'workdsh-automation', more: 'workdsh-more',
 };
 
 export function apply(ctx: Context): void {

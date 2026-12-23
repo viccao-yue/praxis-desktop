@@ -54,22 +54,31 @@ function readJsonSafe(filePath) {
   }
 }
 
+function unwrapEnvelope(parsed) {
+  if (parsed && typeof parsed === 'object' && 'key' in parsed && 'value' in parsed) {
+    return { key: String(parsed.key), value: parsed.value };
+  }
+  return undefined;
+}
+
 function readJsonTable(tableFileOrDir) {
   const records = [];
   if (existsSync(`${tableFileOrDir}.json`)) {
     const obj = readJsonSafe(`${tableFileOrDir}.json`);
     if (obj && typeof obj === 'object') {
-      for (const [key, value] of Object.entries(obj)) {
-        records.push({ key, value });
+      for (const [key, raw] of Object.entries(obj)) {
+        const env = unwrapEnvelope(raw);
+        records.push(env ?? { key, value: raw });
       }
     }
   }
   if (existsSync(tableFileOrDir) && statSync(tableFileOrDir).isDirectory()) {
     for (const entry of readdirSync(tableFileOrDir)) {
       if (!entry.endsWith('.json')) continue;
-      const value = readJsonSafe(join(tableFileOrDir, entry));
-      if (value !== undefined) {
-        records.push({ key: entry.slice(0, -5), value });
+      const raw = readJsonSafe(join(tableFileOrDir, entry));
+      if (raw !== undefined) {
+        const env = unwrapEnvelope(raw);
+        records.push(env ?? { key: entry.slice(0, -5), value: raw });
       }
     }
   }

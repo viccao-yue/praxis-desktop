@@ -102,8 +102,8 @@ export interface CompiledTurnCitationsDto {
 }
 
 export const ASSETS_API_PATH = '/api/workdsh-assets';
-export const ASSETS_FILE_PATH = '/api/workdsh-assets/file';
-export const ASSETS_EXPORT_PATH = '/api/workdsh-assets/export';
+export const ASSETS_FILE_PATH = '/api/workdsh-assets-file';
+export const ASSETS_EXPORT_PATH = '/api/workdsh-assets-export';
 
 export function assetFileUrl(space: AssetSpace, nodeId: string, download = false): string {
   const qs = new URLSearchParams({ space, nodeId, ...(download ? { download: '1' } : {}) });

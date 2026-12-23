@@ -5,7 +5,7 @@
  *   - `ctx.workdshAssets`: unified handle registry + `UnifiedAssetService` (`my` + `team` + `knowledgeIndex`)
  *   - `TurnCitationStore` + `'llm/stream'` waterfall compiler (B5-003)
  *   - `asset_read`, `table_inspect`, `table_exec`, `asset_search`, `asset_promote`
- *   - `/api/workdsh-assets` RPC + `/api/workdsh-assets/file` media stream + `/api/workdsh-assets/export`
+ *   - `/api/workdsh-assets` RPC + `/api/workdsh-assets-file` media stream + `/api/workdsh-assets-export`
  *   - `agent/pre-step` automatic attachment derivation injection (idempotent per session+attachmentId)
  */
 import type { Context } from '@deepseek-ai/cordis';
