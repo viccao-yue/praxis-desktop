@@ -17,6 +17,7 @@ import { DiagnosticsPanel, type Inventory } from '../components/DiagnosticsPanel
 import { NavigationLocation } from '../components/NavigationLocation.js';
 import { AgentBrowserPage, agentBrowserKind, readAgentBrowserFrame } from '../components/AgentBrowserPage.js';
 import { installIdentityCard, installOrgAdmin } from './org-admin.js';
+import { installDoorRecovery } from './door-recovery.js';
 import { installSingleWorkspace } from './single-workspace.js';
 import { installDiagramFence } from '../components/DiagramFence.js';
 
@@ -200,6 +201,8 @@ export function apply(ctx: Context): void {
   installIdentityCard(ctx);
   // Web only: one workspace per member, so the workspace grouping is not shown.
   installSingleWorkspace();
+  // Web only: detect front-door restart/session expiry during disconnect and redirect or reconnect cleanly.
+  installDoorRecovery(ctx);
   // Inline Mermaid diagram rendering for ```mermaid-ref and ```mermaid fences.
   installDiagramFence(ctx);
   // Keep wheel scrolling inside the top sidebar nav list when it has its own scrollbar,
