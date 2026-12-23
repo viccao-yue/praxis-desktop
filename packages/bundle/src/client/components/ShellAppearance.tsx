@@ -26,8 +26,8 @@ export function ShellAppearance() {
     [data-turn-tail] [data-clock="end"] button[aria-label="Remove rating"] {
       display: none !important;
     }
-    /* On turns with KB sources, hide the un-sourced built-in copy icon only once KB copy-with-sources is rendered. */
-    [data-turn-tail]:has([data-source="kb-turn-tail"]):has([data-action="copy-answer-with-sources"]) [data-clock="end"] > button:is(
+    /* On turns with asset/KB sources, hide the un-sourced built-in copy icon only once copy-with-sources is rendered. */
+    [data-turn-tail]:has(:is([data-source="assets-turn-tail"], [data-source="kb-turn-tail"])):has([data-action="copy-answer-with-sources"]) [data-clock="end"] > button:not([data-action="copy-answer-with-sources"]):is(
       [aria-label="复制"],
       [aria-label="复制成功"],
       [aria-label="已复制"],
