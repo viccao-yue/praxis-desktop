@@ -102,7 +102,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() =>
     slots.inject('sidebar.panellist', () =>
       slots.register(
-        { name: 'sidebar.panellist', id: 'workdsh-assets', label: '资产', order: 35 },
+        { name: 'sidebar.panellist', id: 'workdsh-assets', label: '资料', order: 35 },
         AssetsNavIcon,
       ),
     ),
@@ -170,7 +170,7 @@ export function apply(ctx: Context): void {
           .filter((row) => !q || row.name.toLowerCase().includes(q) || (row.folderPath ?? '').toLowerCase().includes(q))
           .slice(0, 40)
           .map((row) => {
-            const spaceLabel = row.space === 'team' ? '团队共享' : '我的资产';
+            const spaceLabel = row.space === 'team' ? '团队共享' : '我的资料';
             const desc = row.folderPath ? `${spaceLabel}/${row.folderPath}` : spaceLabel;
             return {
               name: row.name,
@@ -204,7 +204,7 @@ export function apply(ctx: Context): void {
             ref: val,
             label,
             appearance,
-            clipboardText: `@资产/${label}`,
+            clipboardText: `@资料/${label}`,
           },
         };
       },
@@ -213,8 +213,8 @@ export function apply(ctx: Context): void {
         return true;
       },
       codec: {
-        clipboardText: (ref) => `@资产/${ref}`,
-        serialize: async (ref) => `@资产/${ref}`,
+        clipboardText: (ref) => `@资料/${ref}`,
+        serialize: async (ref) => `@资料/${ref}`,
       },
     };
     scope.effect(() => inputTriggers.registerSource!(source));

@@ -25,7 +25,7 @@ export const ASSET_TOOL_NAMES = [
 ] as const;
 
 const NO_SELECTION_GUIDANCE =
-  '当前对话未勾选任何资产空间的文件夹或文件。严禁猜测或越权检索未勾选的资产；你必须明确告知用户：当前会话尚未启用资产空间，请先点击输入框左下角的「资产」按钮，勾选需要使用的文件夹或文件（也可点亮右侧星标设为新会话默认），然后再继续提问。';
+  '当前对话未勾选任何资料空间的文件夹或文件。严禁猜测或越权检索未勾选的资料；你必须明确告知用户：当前会话尚未启用资料范围，请先点击输入框左下角的「资料」按钮，勾选需要使用的文件夹或文件（也可点亮右侧星标设为新会话默认），然后再继续提问。';
 
 function parsePersistentHandle(handle: string): { space: AssetSpace; nodeId: string } | undefined {
   if (handle.startsWith('asset:team:')) return { space: 'team', nodeId: handle.slice('asset:team:'.length) };
@@ -53,9 +53,9 @@ export function registerAssetTools(
   ctx.tools.register(
     defineTool({
       name: 'asset_read',
-      description: '分页读取已解析文档的 Markdown 正文（不会静默截断）。大文档请按 nextOffset 继续翻页读取。支持 sha256:... 会话附件句柄及 asset:team:... / asset:my:... 持久资产句柄；读取持久文档时自动分配短引用句柄（[^rN]）。',
+      description: '分页读取已解析文档的 Markdown 正文（不会静默截断）。大文档请按 nextOffset 继续翻页读取。支持 sha256:... 会话附件句柄及 asset:team:... / asset:my:... 持久资料句柄；读取持久文档时自动分配短引用句柄（[^rN]）。',
       parameters: {
-        handle: { type: 'string', required: true, description: '文档句柄（如 sha256:...、asset:team:<id> 或资产 ID）' },
+        handle: { type: 'string', required: true, description: '文档句柄（如 sha256:...、asset:team:<id> 或资料 ID）' },
         offset: { type: 'integer', description: '起始字符偏移，默认 0' },
         limit: { type: 'integer', description: '本页读取字符数（1..64000），默认 16000' },
       },
@@ -73,7 +73,7 @@ export function registerAssetTools(
         const offset = typeof args.offset === 'number' ? Math.max(0, Math.floor(args.offset)) : 0;
         const limit = typeof args.limit === 'number' ? Math.max(1, Math.min(64_000, Math.floor(args.limit))) : 16_000;
         const loc = await registry.resolve(handle, execCtx.signal);
-        if (!loc) return { ok: false, error: `未找到资产句柄：${handle}` };
+        if (!loc) return { ok: false, error: `未找到资料句柄：${handle}` };
         if (loc.meta.status !== 'ready') {
           return {
             ok: false,
@@ -90,7 +90,7 @@ export function registerAssetTools(
             name: loc.name,
             category: loc.meta.category,
             error: loc.meta.category === 'table'
-              ? '表格类资产请使用 table_inspect 与 table_exec 读取和计算，勿按纯文本分页截取。'
+              ? '表格类资料请使用 table_inspect 与 table_exec 读取和计算，勿按纯文本分页截取。'
               : '基础多媒体原件暂不支持文本提取。',
           };
         }
@@ -286,7 +286,7 @@ export function registerAssetTools(
               return {
                 ok: false,
                 outOfScope: true,
-                error: '该文件夹不在当前会话已勾选的资产范围内。请告知用户在输入框左下角「资产」弹窗中先勾选该文件夹。',
+                error: '该文件夹不在当前会话已勾选的资料范围内。请告知用户在输入框左下角「资料」弹窗中先勾选该文件夹。',
               };
             }
           }
@@ -316,7 +316,7 @@ export function registerAssetTools(
     ctx.tools.register(
       defineTool({
         name: 'asset_search',
-        description: '严格在当前会话已勾选的资产范围内检索（文档类支持 BM25 + 可选向量与 Rerank 混合召回），按原文章篇目聚合返回文档句柄（asset:<space>:<id>）、章节偏移（charOffset）与带短句柄（[^r1]）的定位片段。若当前会话未勾选任何资产，工具会拒绝检索并要求你告知用户先点击输入框左下角「资产」按钮勾选。简单事实可直接引用 [^r1] 作答（落定时自动编译为严格 [1]..[m]）；需要完整条款请调 asset_read({ handle, offset })；表格精确计算请调 table_inspect / table_exec。',
+        description: '严格在当前会话已勾选的资料范围内检索（文档类支持 BM25 + 可选向量与 Rerank 混合召回），按原文章篇目聚合返回文档句柄（asset:<space>:<id>）、章节偏移（charOffset）与带短句柄（[^r1]）的定位片段。若当前会话未勾选任何资料，工具会拒绝检索并要求你告知用户先点击输入框左下角「资料」按钮勾选。简单事实可直接引用 [^r1] 作答（落定时自动编译为严格 [1]..[m]）；需要完整条款请调 asset_read({ handle, offset })；表格精确计算请调 table_inspect / table_exec。',
         parameters: {
           text: { type: 'string', required: true, description: '检索词' },
           space: { type: 'string', enum: ['team', 'my'], description: '可选：限定空间 team 或 my' },
@@ -381,12 +381,12 @@ export function registerAssetTools(
             if (v.count === 0) {
               return [{
                 type: 'text' as const,
-                text: `在当前会话已勾选的资产范围内检索「${v.query}」${modeTag}：未命中任何索引片段${warnBanner}。若目标目录未开启知识索引，请使用 asset_list / asset_read 查看目录文件，或明确告知用户未在已勾选资产中找到相关依据。`,
+                text: `在当前会话已勾选的资料范围内检索「${v.query}」${modeTag}：未命中任何索引片段${warnBanner}。若目标目录未开启知识索引，请使用 asset_list / asset_read 查看目录文件，或明确告知用户未在已勾选资料中找到相关依据。`,
               }];
             }
             return [{
               type: 'text' as const,
-              text: `在当前已勾选范围内检索「${v.query}」${modeTag}：命中 ${groups.size} 篇资产 / ${v.count} 条定位片段${warnBanner}\n\n${articleBlocks.join('\n\n---\n\n')}`,
+              text: `在当前已勾选范围内检索「${v.query}」${modeTag}：命中 ${groups.size} 篇资料 / ${v.count} 条定位片段${warnBanner}\n\n${articleBlocks.join('\n\n---\n\n')}`,
             }];
           },
           presentationMeta: (_args, value) => {
@@ -436,7 +436,7 @@ export function registerAssetTools(
                   count: 0,
                   truncated: false,
                   citations: [],
-                  error: '指定目录不在当前会话已勾选的资产范围内。请告知用户在输入框左下角「资产」弹窗中勾选该目录后再检索。',
+                  error: '指定目录不在当前会话已勾选的资料范围内。请告知用户在输入框左下角「资料」弹窗中勾选该目录后再检索。',
                 };
               }
             }
@@ -492,7 +492,7 @@ export function registerAssetTools(
     ctx.tools.register(
       defineTool({
         name: 'asset_promote',
-        description: '将会话临时附件（sha256:...）一键沉淀保存到团队共享（team）或我的资产（my），复用已有 sha256 派生缓存，零重传零重算。',
+        description: '将会话临时附件（sha256:...）一键沉淀保存到团队共享（team）或我的资料（my），复用已有 sha256 派生缓存，零重传零重算。',
         parameters: {
           handle: { type: 'string', required: true, description: '会话附件句柄（sha256:...）' },
           space: { type: 'string', required: true, enum: ['team', 'my'], description: '目标空间' },

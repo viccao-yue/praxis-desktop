@@ -125,7 +125,7 @@ export async function attributePresentedFiles(
       const outcome = await importDeliveredFile(deps, actor, { sessionId: input.sessionId, digest: digestOf(name, bytes) }, bytes, name, signal);
       if ('gap' in outcome) { await deps.projects.noteDeliveryGap(actor, context.project.id, outcome.gap, signal); continue; }
       const entry = outcome.entry;
-      if (!entry.asset || !entry.revision) { deps.warn(`协同空间交付入库结果缺少资产信息：${file.path}`); continue; }
+      if (!entry.asset || !entry.revision) { deps.warn(`协同空间交付入库结果缺少资料信息：${file.path}`); continue; }
       await deps.projects.addAsset(actor, context.project.id, { nodeId: entry.id, assetId: entry.asset.id, revisionId: entry.revision.id, name: entry.name, kind: entry.asset.kind }, signal);
     } catch (cause) {
       deps.warn(`协同空间交付归属失败：${file.path}（${messageOf(cause)}）`);

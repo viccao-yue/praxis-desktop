@@ -744,7 +744,7 @@ test('M7-6 strict session scope (Option A), starred defaults, folder vs direct-f
     const emptyPrompt = await promptHandler({}, { agent: { id: 'sess-empty' } }, async () => ({ contexts: [] }));
     const policyCtx = emptyPrompt.contexts.find((c) => c.name === 'kaiwu:assets-policy');
     assert.ok(policyCtx);
-    assert.match(policyCtx.text, /左下角.*资产/);
+    assert.match(policyCtx.text, /左下角.*资料/);
 
     const emptySearch = await registered.get('asset_search').execute(
       { text: '补贴标准' },

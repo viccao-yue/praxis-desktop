@@ -69,6 +69,7 @@ export interface AssetsAssetPickerProps {
   readonly sessionId?: unknown;
   readonly management: Pick<
     AssetsClient,
+    | 'list'
     | 'listAll'
     | 'taskSelectionDetail'
     | 'setTaskSelectionRefs'
@@ -78,6 +79,8 @@ export interface AssetsAssetPickerProps {
   >;
   readonly openLibrary: () => void;
   readonly triggerLabel?: string;
+  /** Optional single-pick callback for non-chat callers (e.g. quality-analysis source chooser). */
+  readonly onSelect?: (entry: AssetTreeEntryDto) => boolean | void;
 }
 
 /**
@@ -85,13 +88,14 @@ export interface AssetsAssetPickerProps {
  * - Left checkbox: enable/disable folder or file for the current session (NO text inserted into composer!).
  * - Middle click: browse into folders, or toggle checkbox on files.
  * - Right star `★`: persist as default for every newly opened session (starring also checks for current session).
- * - Defaults to `团队共享` (`team`) first, with `我的资产` (`my`) second.
+ * - Defaults to `团队共享` (`team`) first, with `我的资料` (`my`) second.
  */
 export function AssetsAssetPicker({
   sessionId,
   management,
   openLibrary,
-  triggerLabel = '选择本会话启用的资产（文件夹或文件）',
+  triggerLabel = '选择本会话启用的资料（文件夹或文件）',
+  onSelect,
 }: AssetsAssetPickerProps): React.ReactElement {
   const sid = sessionId ? String(sessionId) : '';
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -155,7 +159,7 @@ export function AssetsAssetPicker({
       setSelected(selRes.items);
       setDefaults(defRes);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '加载资产失败');
+      setError(e instanceof Error ? e.message : '加载资料失败');
     } finally {
       setLoading(false);
     }
@@ -228,7 +232,7 @@ export function AssetsAssetPicker({
         : currentRefs.filter((r) => keyOf(r.space, r.nodeId) !== targetKey);
       await writeSessionRefs(nextRefs);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '更新本会话资产选择失败');
+      setError(e instanceof Error ? e.message : '更新本会话资料选择失败');
     } finally {
       setBusyKey(null);
     }
@@ -282,7 +286,7 @@ export function AssetsAssetPicker({
           aria-label={triggerLabel}
           aria-expanded={open}
           data-has-selection={selected.length > 0 ? 'true' : 'false'}
-          title={selected.length > 0 ? `本会话已启用 ${selected.length} 项资产（点击调整）` : triggerLabel}
+          title={selected.length > 0 ? `本会话已启用 ${selected.length} 项资料（点击调整）` : triggerLabel}
           onClick={() => setOpen((v) => !v)}
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -296,7 +300,7 @@ export function AssetsAssetPicker({
         </button>
 
         {open ? (
-          <div className="wd-assets-pop" role="dialog" aria-label="选择本会话启用的资产">
+          <div className="wd-assets-pop" role="dialog" aria-label="选择本会话启用的资料">
             <div className="wd-assets-pop-head">
               <button
                 type="button"
@@ -314,14 +318,14 @@ export function AssetsAssetPicker({
                 data-active={space === 'my' ? 'true' : 'false'}
                 onClick={() => { setSpace('my'); setPath([]); setQuery(''); }}
               >
-                我的资产
+                我的资料
               </button>
               <span className="wd-assets-pop-stat">本会话已选 {selected.length}</span>
             </div>
 
             <input
               className="wd-assets-pop-search"
-              placeholder={`搜索${space === 'team' ? '团队共享' : '我的资产'}文件夹或文件…`}
+              placeholder={`搜索${space === 'team' ? '团队共享' : '我的资料'}文件夹或文件…`}
               value={query}
               onChange={(e) => setQuery(e.currentTarget.value)}
             />
@@ -329,7 +333,7 @@ export function AssetsAssetPicker({
             {!query.trim() && path.length > 0 ? (
               <div className="wd-assets-pop-crumb">
                 <button type="button" onClick={() => setPath([])}>
-                  {space === 'team' ? '团队共享' : '我的资产'}
+                  {space === 'team' ? '团队共享' : '我的资料'}
                 </button>
                 {path.map((folder, idx) => (
                   <React.Fragment key={folder.id}>
@@ -389,6 +393,10 @@ export function AssetsAssetPicker({
                           setPath((cur) => [...cur, row]);
                           return;
                         }
+                        if (onSelect) {
+                          if (onSelect(row) !== false) setOpen(false);
+                          return;
+                        }
                         if (!inherited && !rowBusy && sid) {
                           void handleToggleCheck(row, !directChecked);
                         }
@@ -443,7 +451,7 @@ export function AssetsAssetPicker({
                 className="wd-assets-pop-foot-btn"
                 onClick={() => { setOpen(false); openLibrary(); }}
               >
-                资产管理 ↗
+                资料管理 ↗
               </button>
               <button type="button" className="wd-assets-pop-done" onClick={() => setOpen(false)}>
                 完成

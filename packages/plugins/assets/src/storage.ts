@@ -618,7 +618,7 @@ export class UnifiedAssetService {
     const nodes = this.readAllNodes(space);
     const node = nodes.get(nodeId);
     if (!node || node.status === 'archived') {
-      throw new Error('ASSET_NOT_FOUND: 资产或文件夹不存在。');
+      throw new Error('ASSET_NOT_FOUND: 资料或文件夹不存在。');
     }
     const ancestors: ReturnType<UnifiedAssetService['toTreeEntry']>[] = [];
     let cursor = node.parentId;
@@ -639,7 +639,7 @@ export class UnifiedAssetService {
   async readTablePreview(space: AssetSpace, nodeIdOrAssetId: string) {
     const node = this.getNode(space, nodeIdOrAssetId) ?? this.findNodeByAssetId(space, nodeIdOrAssetId);
     if (!node || node.kind !== 'file' || !node.sha256) {
-      throw new Error('ASSET_NOT_FOUND: 表格资产不存在。');
+      throw new Error('ASSET_NOT_FOUND: 表格资料不存在。');
     }
     const expectedKind = node.assetKind ?? extensionToKind(node.name);
     let grid = await readTableGridMeta(this.cacheRoot, node.sha256, expectedKind);
@@ -1223,7 +1223,7 @@ export class UnifiedAssetService {
     return withFileLock(this.lockFile(space), () => {
       const nodes = this.readAllNodes(space);
       const node = nodes.get(nodeIdOrAssetId) ?? [...nodes.values()].find((n) => n.assetId === nodeIdOrAssetId);
-      if (!node) throw new Error('ASSET_NOT_FOUND: 资产不存在。');
+      if (!node) throw new Error('ASSET_NOT_FOUND: 资料不存在。');
       const updated = { ...node, status, updatedAt: new Date().toISOString() };
       nodes.set(node.id, updated);
       this.writeAllNodes(space, nodes);
@@ -1233,8 +1233,8 @@ export class UnifiedAssetService {
 
   async readOriginalBytes(space: AssetSpace, nodeIdOrAssetId: string): Promise<{ node: AssetNodeRecord; bytes: Uint8Array }> {
     const node = this.getNode(space, nodeIdOrAssetId) ?? this.findNodeByAssetId(space, nodeIdOrAssetId);
-    if (!node || node.kind !== 'file') throw new Error('ASSET_NOT_FOUND: 资产不存在。');
-    if (node.missingOriginal || !node.sha256) throw new Error('ASSET_ORIGINAL_MISSING: 该资产原件缺失，请重新上传。');
+    if (!node || node.kind !== 'file') throw new Error('ASSET_NOT_FOUND: 资料不存在。');
+    if (node.missingOriginal || !node.sha256) throw new Error('ASSET_ORIGINAL_MISSING: 该资料原件缺失，请重新上传。');
     const path = this.objectPath(space, node.sha256);
     if (!existsSync(path)) throw new Error('ASSET_ORIGINAL_MISSING: 原件文件不在存储目录中。');
     return { node, bytes: new Uint8Array(await readFile(path)) };
@@ -1249,7 +1249,7 @@ export class UnifiedAssetService {
 
   async readDerivedText(space: AssetSpace, nodeIdOrAssetId: string, offset = 0, limit = 64_000) {
     const node = this.getNode(space, nodeIdOrAssetId) ?? this.findNodeByAssetId(space, nodeIdOrAssetId);
-    if (!node || node.kind !== 'file' || !node.sha256) throw new Error('ASSET_NOT_FOUND: 资产不存在。');
+    if (!node || node.kind !== 'file' || !node.sha256) throw new Error('ASSET_NOT_FOUND: 资料不存在。');
     const slice = await readDerivedMarkdownSlice(this.cacheRoot, node.sha256, offset, limit, node.assetKind);
     return { node, ...slice };
   }
@@ -1265,9 +1265,9 @@ export class UnifiedAssetService {
     const { updated, nodes } = await withFileLock(this.lockFile(space), () => {
       const map = this.readAllNodes(space);
       const node = map.get(input.assetId) ?? [...map.values()].find((n) => n.assetId === input.assetId);
-      if (!node || node.kind !== 'file') throw new Error('ASSET_NOT_FOUND: 资产不存在。');
+      if (!node || node.kind !== 'file') throw new Error('ASSET_NOT_FOUND: 资料不存在。');
       if (node.revisionId !== input.expectedRevisionId) {
-        throw new Error('ASSET_BASE_REVISION_CONFLICT: 资产已有新版本，请刷新后重试。');
+        throw new Error('ASSET_BASE_REVISION_CONFLICT: 资料已有新版本，请刷新后重试。');
       }
       const nextRev = {
         ...node,
@@ -1291,7 +1291,7 @@ export class UnifiedAssetService {
 
   async createDraft(space: AssetSpace, assetId: string, baseRevisionId?: string): Promise<AssetDraftRecord> {
     const node = this.getNode(space, assetId) ?? this.findNodeByAssetId(space, assetId);
-    if (!node || node.kind !== 'file') throw new Error('ASSET_NOT_FOUND: 资产不存在。');
+    if (!node || node.kind !== 'file') throw new Error('ASSET_NOT_FOUND: 资料不存在。');
     const text = node.sha256
       ? await readDerivedMarkdownFull(this.cacheRoot, node.sha256, 2_000_000, node.assetKind).catch(() => '')
       : '';

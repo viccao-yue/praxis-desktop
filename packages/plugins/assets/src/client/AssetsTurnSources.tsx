@@ -302,18 +302,102 @@ function useCompiledTurnCitations(
 
 const css = `
 .wd-asrc{margin:10px 0 4px;border:1px solid var(--dsw-alias-border-l2,#e5e7eb);border-radius:10px;background:var(--dsw-alias-bg-layer-1,#fff);overflow:hidden;font:12px/18px "PingFang SC","Microsoft YaHei",sans-serif;color:var(--dsw-alias-label-secondary,#4b5563)}
-.wd-asrc-head{display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--dsw-alias-border-l2,#e5e7eb);font-weight:500;color:var(--dsw-alias-label-primary,#111827)}
-.wd-asrc-head small{margin-left:auto;color:var(--dsw-alias-label-tertiary,#6b7280);font-weight:400}
-.wd-asrc-list{margin:0;padding:0;list-style:none;max-height:300px;overflow:auto}
-.wd-asrc-item{padding:8px 12px;border-top:1px solid var(--dsw-alias-border-l1,#f1f5f9)}
+.wd-asrc-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--dsw-alias-border-l2,#e5e7eb);font-weight:600;font-size:13px;color:var(--dsw-alias-label-primary,#111827)}
+.wd-asrc-head small{margin-left:auto;color:var(--dsw-alias-label-tertiary,#6b7280);font-weight:400;font-size:12px}
+.wd-asrc-list{margin:0;padding:0;list-style:none;max-height:360px;overflow:auto}
+.wd-asrc-item{padding:9px 12px;border-top:1px solid var(--dsw-alias-border-l1,#f1f5f9);cursor:pointer;transition:background .12s ease}
 .wd-asrc-item:first-child{border-top:0}
-.wd-asrc-name{display:flex;align-items:center;gap:6px;font-weight:500;color:var(--dsw-alias-label-primary,#111827)}
+.wd-asrc-item:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.08))}
+.wd-asrc-item[data-expanded="true"]{background:color-mix(in srgb,#3b82f6 5%,var(--dsw-alias-bg-layer-1,transparent))}
+.wd-asrc-name{display:flex;align-items:center;gap:8px;min-width:0}
+.wd-asrc-idx{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:20px;padding:0 6px;border-radius:6px;background:#2563eb;color:#fff;font-size:12px;font-weight:700;line-height:1;letter-spacing:.02em}
+.wd-asrc-title{font-size:14.5px;line-height:20px;font-weight:700;color:color-mix(in srgb,#3b82f6 76%,var(--dsw-alias-label-primary,#1d4ed8));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.wd-asrc-loc{flex:none;font-size:11.5px;color:var(--dsw-alias-label-tertiary,#6b7280);white-space:nowrap}
+.wd-asrc-right{margin-left:auto;display:inline-flex;align-items:center;gap:8px;flex:none}
+.wd-asrc-link{font-size:12px;font-weight:500;color:color-mix(in srgb,#3b82f6 82%,var(--dsw-alias-label-primary,#2563eb));text-decoration:none;padding:1px 6px;border-radius:4px}
+.wd-asrc-link:hover{background:color-mix(in srgb,#3b82f6 14%,transparent);text-decoration:underline}
+.wd-asrc-chev{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;font-size:11px;color:var(--dsw-alias-label-tertiary,#6b7280);transition:transform .14s ease}
+.wd-asrc-item[data-expanded="true"] .wd-asrc-chev{transform:rotate(90deg)}
+.wd-asrc-preview{margin-top:4px;font-size:12.5px;line-height:18px;color:var(--dsw-alias-label-secondary,#9ca3af);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wd-asrc-body{margin-top:6px;padding:8px 10px;border-radius:6px;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.07));font-size:12.5px;line-height:19px;color:var(--dsw-alias-label-primary,#e5e7eb);white-space:pre-wrap;word-break:break-word}
 .wd-asrc-warn{margin:0;padding:7px 12px;color:color-mix(in srgb,#ef4444 85%,var(--dsw-alias-label-primary,#b42318));border-bottom:1px solid var(--dsw-alias-border-l2,#e5e7eb)}
-.wd-asrc-more>summary{padding:7px 12px;cursor:pointer;color:var(--dsw-alias-label-tertiary,#6b7280)}
+.wd-asrc-more>summary{padding:8px 12px;cursor:pointer;color:var(--dsw-alias-label-tertiary,#6b7280);font-size:12px}
 .wd-asrc-act{display:inline-flex;align-items:center;justify-content:center;width:calc(28px + var(--dsh-content-font-delta, 0px));height:calc(28px + var(--dsh-content-font-delta, 0px));padding:6px;border:none;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary,#6b7280);cursor:pointer}
 .wd-asrc-act:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12));color:var(--dsw-alias-label-primary,#111827)}
 .wd-asrc-act svg{width:calc(16px + var(--dsh-content-font-delta, 0px));height:calc(16px + var(--dsh-content-font-delta, 0px))}
 `;
+
+function singleLineExcerpt(raw: string): string {
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^#{1,6}\s+/, '').trim())
+    .filter(Boolean)
+    .join(' · ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function SourceItemRow({
+  item,
+  expanded,
+  onToggle,
+}: {
+  readonly item: AssetsSourceItem;
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+}): React.ReactElement {
+  const hasExcerpt = Boolean(item.excerpt && item.excerpt.trim());
+  const preview = hasExcerpt ? singleLineExcerpt(item.excerpt!) : '';
+  return (
+    <li
+      className="wd-asrc-item"
+      data-expanded={expanded ? 'true' : 'false'}
+      role="button"
+      tabIndex={0}
+      aria-expanded={expanded}
+      onClick={onToggle}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onToggle();
+        }
+      }}
+    >
+      <div className="wd-asrc-name">
+        {typeof item.index === 'number' ? (
+          <span className="wd-asrc-idx">[{item.index}]</span>
+        ) : null}
+        <span className="wd-asrc-title" title={item.document_name}>
+          {item.document_name}
+        </span>
+        {item.location ? <small className="wd-asrc-loc">{item.location}</small> : null}
+        <span className="wd-asrc-right">
+          {item.space && item.node_id ? (
+            <a
+              className="wd-asrc-link"
+              href={assetFileUrl(item.space, item.node_id, true)}
+              onClick={(e) => e.stopPropagation()}
+            >
+              原件
+            </a>
+          ) : null}
+          {hasExcerpt ? (
+            <span className="wd-asrc-chev" aria-hidden="true" title={expanded ? '收起正文' : '展开正文'}>
+              ▸
+            </span>
+          ) : null}
+        </span>
+      </div>
+      {hasExcerpt ? (
+        expanded ? (
+          <div className="wd-asrc-body">{item.excerpt}</div>
+        ) : (
+          <div className="wd-asrc-preview">{preview}</div>
+        )
+      ) : null}
+    </li>
+  );
+}
 
 export function AssetsTurnSources({
   turn,
@@ -326,6 +410,7 @@ export function AssetsTurnSources({
   readonly useChat: <T>(selector: (snapshot: unknown) => T) => T;
   readonly loadCompiledTurns?: (sessionId: string) => Promise<readonly CompiledTurnCitationsDto[]>;
 }): React.ReactElement | null {
+  const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const turnState = useChat((snap) => inspectTurnState(snap, turn.turn));
   const sid = useChat((snap) => {
     if (typeof sessionId === 'string' && sessionId) return sessionId;
@@ -342,7 +427,20 @@ export function AssetsTurnSources({
   );
   const view = useChat((snap) => resolveTurnSourceView(snap, turn.turn, compiled));
 
+  useEffect(() => {
+    setExpandedKeys(new Set());
+  }, [sid, turn.turn]);
+
   if (!view) return null;
+
+  const toggleKey = (key: string) => {
+    setExpandedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
 
   return (
     <>
@@ -362,45 +460,34 @@ export function AssetsTurnSources({
         ) : null}
         {view.cited.length ? (
           <ul className="wd-asrc-list">
-            {view.cited.map((item, idx) => (
-              <li key={`${item.index ?? idx}-${item.chunk_id}`} className="wd-asrc-item">
-                <div className="wd-asrc-name">
-                  <span>{typeof item.index === 'number' ? `【${item.index}】` : ''}{item.document_name}</span>
-                  {item.location ? <small>{item.location}</small> : null}
-                  {item.space && item.node_id ? (
-                    <a
-                      href={assetFileUrl(item.space, item.node_id, true)}
-                      style={{ marginLeft: 'auto', fontSize: 11 }}
-                    >
-                      原件
-                    </a>
-                  ) : null}
-                </div>
-                {item.excerpt ? <div style={{ marginTop: 2, whiteSpace: 'pre-wrap' }}>{item.excerpt.slice(0, 240)}</div> : null}
-              </li>
-            ))}
+            {view.cited.map((item, idx) => {
+              const rowKey = `cited:${item.index ?? idx}:${item.chunk_id}`;
+              return (
+                <SourceItemRow
+                  key={rowKey}
+                  item={item}
+                  expanded={expandedKeys.has(rowKey)}
+                  onToggle={() => toggleKey(rowKey)}
+                />
+              );
+            })}
           </ul>
         ) : null}
         {view.other.length ? (
           <details className="wd-asrc-more">
             <summary>其他参考检索结果（{view.other.length} 条，正文未引用）</summary>
             <ul className="wd-asrc-list">
-              {view.other.map((item, idx) => (
-                <li key={item.handle ?? `${idx}-${item.chunk_id}`} className="wd-asrc-item">
-                  <div className="wd-asrc-name">
-                    <span>{item.document_name}</span>
-                    {item.location ? <small>{item.location}</small> : null}
-                    {item.space && item.node_id ? (
-                      <a
-                        href={assetFileUrl(item.space, item.node_id, true)}
-                        style={{ marginLeft: 'auto', fontSize: 11 }}
-                      >
-                        原件
-                      </a>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
+              {view.other.map((item, idx) => {
+                const rowKey = `other:${item.handle ?? idx}:${item.chunk_id}`;
+                return (
+                  <SourceItemRow
+                    key={rowKey}
+                    item={item}
+                    expanded={expandedKeys.has(rowKey)}
+                    onToggle={() => toggleKey(rowKey)}
+                  />
+                );
+              })}
             </ul>
           </details>
         ) : null}

@@ -160,7 +160,7 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
         return targetId ? list.find((r) => r.id === targetId) ?? null : null;
       });
     } catch (e) {
-      showNotice(cleanErrorMessage(e, '加载资产失败'), 'error');
+      showNotice(cleanErrorMessage(e, '加载资料失败'), 'error');
     } finally {
       setBusy(false);
     }
@@ -250,7 +250,7 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
       await management.createFolder(trimmed, parentId, space);
       setNewFolderName('');
       setShowNewFolder(false);
-      showNotice(`已在「${space === 'team' ? '团队共享' : '我的资产'}」创建文件夹「${trimmed}」`);
+      showNotice(`已在「${space === 'team' ? '团队共享' : '我的资料'}」创建文件夹「${trimmed}」`);
       await refresh();
     } catch (e) {
       showNotice(cleanErrorMessage(e, '创建文件夹失败'), 'error');
@@ -318,7 +318,7 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
       const { entry } = await management.getNode(hit.space, hit.nodeId);
       setSelected(entry);
     } catch (e) {
-      showNotice(cleanErrorMessage(e, '无法加载该资产详情'), 'error');
+      showNotice(cleanErrorMessage(e, '无法加载该资料详情'), 'error');
     }
   };
 
@@ -391,7 +391,7 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
       setHasExistingRetrievalCfg(hasEmb || hasRerank);
       showNotice(
         hasEmb || hasRerank
-          ? '已保存文档向量与重排检索配置（仅作用于文档类资产）'
+          ? '已保存文档向量与重排检索配置（仅作用于文档类资料）'
           : '已停用向量与重排配置，当前使用关键词检索',
       );
       setShowRetrievalCfg(false);
@@ -489,7 +489,7 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
     <div className="wd-assets" data-source="workdsh-assets-panel">
       <style>{css}</style>
       <header className="wd-assets-top">
-        <div className="wd-assets-tabs" role="tablist" aria-label="资产空间">
+        <div className="wd-assets-tabs" role="tablist" aria-label="资料空间">
           <button
             type="button"
             role="tab"
@@ -510,7 +510,7 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
             aria-selected={space === 'my'}
             onClick={() => switchSpace('my')}
           >
-            我的资产
+            我的资料
           </button>
         </div>
 
@@ -649,7 +649,7 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
           ) : (
             <div className="wd-assets-crumb">
               <button type="button" onClick={() => { setPath([]); setSearchHits(null); }}>
-                {space === 'team' ? '团队共享' : '我的资产'}
+                {space === 'team' ? '团队共享' : '我的资料'}
               </button>
               {path.map((folder, idx) => (
                 <React.Fragment key={folder.id}>
@@ -773,7 +773,7 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
             <div style={{ color: 'var(--dsw-alias-label-tertiary,#6b7280)', fontSize: 12 }}>
               选中文件或文件夹以查看预览、原件下载或开关「知识索引」。
               <br />
-              当前空间：{space === 'team' ? '团队共享（组织提供，跨成员共享）' : '我的资产（成员私有）'}
+              当前空间：{space === 'team' ? '团队共享（组织提供，跨成员共享）' : '我的资料（成员私有）'}
             </div>
           ) : selected.kind === 'folder' ? (
             <>
@@ -872,7 +872,7 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
               {selected.category === 'table' ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary,#4b5563)' }}>
-                    在对话中通过输入框「从资产空间选择」引用此表格，即可直接做统计、筛选或同比/环比精确计算。
+                    在对话中点击输入框左下角「资料」按钮勾选此表格，即可直接做统计、筛选或同比/环比精确计算。
                   </div>
                   {tablePreview && tablePreview.sheets.length > 0 ? (
                     <>
@@ -963,7 +963,7 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
           <div className="wd-assets-modal" onClick={(e) => e.stopPropagation()}>
             <h4>{deleteTarget.kind === 'folder' ? '确认删除文件夹' : '确认删除文件'}</h4>
             <p>
-              即将从「{deleteTarget.space === 'team' ? '团队共享' : '我的资产'}」永久删除
+              即将从「{deleteTarget.space === 'team' ? '团队共享' : '我的资料'}」永久删除
               <strong>「{deleteTarget.name}」</strong>，删除后无法恢复。
             </p>
             {deleteTarget.kind === 'folder' ? (

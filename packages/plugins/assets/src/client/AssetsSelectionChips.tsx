@@ -80,19 +80,19 @@ export function AssetsSelectionChips({
   return (
     <>
       <style>{css}</style>
-      <div className="wd-assets-selection-chips" aria-label="本会话已启用的资产" data-source="workdsh-assets-chips">
+      <div className="wd-assets-selection-chips" aria-label="本会话已启用的资料" data-source="workdsh-assets-chips">
         <button
           type="button"
           className="wd-assets-selection-source"
-          title="点击调整本会话启用的资产范围"
+          title="点击调整本会话启用的资料范围"
           onClick={requestAssetsPicker}
         >
-          <span>资产</span>
+          <span>资料</span>
           <small style={{ opacity: 0.75 }}>{items.length}</small>
         </button>
         {items.map((item) => {
           const icon = item.kind === 'folder' ? '📁' : item.category === 'table' ? '📊' : item.category === 'media' ? '🖼️' : '📄';
-          const spaceText = item.space === 'team' ? '团队共享' : '我的资产';
+          const spaceText = item.space === 'team' ? '团队共享' : '我的资料';
           const title = `${spaceText}${item.folderPath ? `/${item.folderPath}` : ''}/${item.name}（本会话生效）`;
           return (
             <span

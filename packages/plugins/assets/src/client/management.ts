@@ -189,7 +189,7 @@ async function invoke<T>(endpoint: string, payload: unknown, signal?: AbortSigna
     error?: { code?: string; message?: string };
   } | undefined;
   if (!res.ok || !json?.ok) {
-    const err = new Error(json?.error?.message ?? `资产请求失败（HTTP ${res.status}）`) as Error & { code?: string };
+    const err = new Error(json?.error?.message ?? `资料请求失败（HTTP ${res.status}）`) as Error & { code?: string };
     err.code = json?.error?.code;
     throw err;
   }

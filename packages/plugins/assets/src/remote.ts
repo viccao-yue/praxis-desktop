@@ -303,7 +303,7 @@ export function registerAssetsRemote(
           return Response.json(ok({ turns: citationStore.listSession(payload.session_id) }));
         }
 
-        return Response.json(fail('ASSET_INVALID_REQUEST', `未知资产接口：${endpoint}`), { status: 400 });
+        return Response.json(fail('ASSET_INVALID_REQUEST', `未知资料接口：${endpoint}`), { status: 400 });
       } catch (error) {
         const code = errorCodeOf(error);
         const status = code === 'ASSET_NOT_FOUND' || code === 'ASSET_ORIGINAL_MISSING'
