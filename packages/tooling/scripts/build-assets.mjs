@@ -1,4 +1,5 @@
 import { build } from 'esbuild';
+import { writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { pdfjsNodeBanner } from './pdfjs-node-banner.mjs';
 
@@ -96,3 +97,22 @@ await build({
   external: ['node:sqlite'],
   legalComments: 'none',
 });
+
+// Web client bundle loaded by DSH ModuleLoader (`workdsh-plugin-assets/client`)
+const clientResult = await build({
+  entryPoints: [fileURLToPath(new URL('src/client.tsx', entry))],
+  bundle: true,
+  write: false,
+  platform: 'browser',
+  format: 'cjs',
+  target: 'es2022',
+  external: ['react', 'react/jsx-runtime'],
+  alias: {
+    'workdsh-asset-core/formats': resolve('workdsh-asset-core/formats'),
+  },
+  legalComments: 'none',
+});
+await writeFile(
+  new URL('dist/client.browser.js', entry),
+  `window.__ModuleLoader__.load({id: "workdsh-plugin-assets", factory: function(require) { const module = {exports:{}};\n${clientResult.outputFiles[0].text}\nreturn module.exports; }});\n`,
+);

@@ -222,8 +222,12 @@ export function instanceLayout(root) {
     memberHome: memberId => join(memberRoot(memberId), 'home'),
     memberLog: memberId => join(instanceRoot, 'logs', `${assertMemberId(memberId)}.log`),
     memberDocuments: memberId => join(memberRoot(memberId), 'home', 'documents'),
-    /** Instance-wide knowledge store; deliberately outside `members/` so every member sees one copy. */
+    /** Instance-wide knowledge store; kept for M6->M7 migrator compatibility. */
     sharedKnowledge: join(instanceRoot, 'shared', 'knowledge'),
+    /** Instance-wide unified M7 `team` asset space root (B5-001). */
+    sharedAssets: join(instanceRoot, 'shared', 'assets'),
+    /** Instance-wide sha256 immutable derived cache root (shared across members, write-once atomic rename). */
+    assetsCache: join(instanceRoot, 'shared', 'assets-cache'),
   }
 }
 
@@ -305,8 +309,8 @@ export function doorPatch(layout, memberId, policy, role = 'member') {
     '# The organization owns the credential store; every member host reads it.',
     credentialsPatchRow(layout.credentialsFile).trimEnd(),
     '',
-    '# Shared knowledge root is passed via WORKDSH_KNOWLEDGE_STORAGE_ROOT in supervisor env',
-    '# (do not set it in door.patch.yml, as applyPatches shallow-replaces plugin config blocks).',
+    '# Shared asset space & derived cache roots are passed via WORKDSH_ASSETS_SHARED_ROOT / WORKDSH_ASSETS_CACHE_ROOT in supervisor env',
+    '# (do not set them in door.patch.yml, as applyPatches shallow-replaces plugin config blocks).',
     '# Keep the first-use Workspace inside this member home.',
     '- id: workspace-controller',
     "  name: '@deepseek-ai/dsh-api-workspace-controller'",
@@ -407,8 +411,10 @@ export function prepareMemberInstance(layout, memberId) {
   mkdirSync(layout.memberDocuments(memberId), { recursive: true })
   // Each member gets an isolated DSH_AGENTS_HOME inside their own home.
   mkdirSync(join(home, 'agents'), { recursive: true })
-  // The shared knowledge store exists before any member host opens it.
+  // The shared asset space & immutable derived cache exist before any member host opens them.
   mkdirSync(layout.sharedKnowledge, { recursive: true })
+  mkdirSync(layout.sharedAssets, { recursive: true })
+  mkdirSync(layout.assetsCache, { recursive: true })
   const profile = ensureSharedProfile(layout)
   const patch = doorComposition(layout, memberId)
   const doorLayer = doorLayerOf(layout, memberId)

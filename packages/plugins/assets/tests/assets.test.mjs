@@ -199,7 +199,7 @@ test('assets plugin registers asset_read, table_inspect, table_exec and deduplic
   try {
     await ctx.plugin(KaiwuAttachmentStore, { dshHome: join(root, 'home'), assetsCacheRoot: join(root, 'cache') });
     applyAssets(ctx, { assetsCacheRoot: join(root, 'cache') });
-    assert.deepEqual([...registered.keys()].sort(), ['asset_read', 'table_exec', 'table_inspect']);
+    assert.deepEqual([...registered.keys()].sort(), ['asset_promote', 'asset_read', 'asset_search', 'table_exec', 'table_inspect']);
 
     const doc = '第一段。'.repeat(200);
     const ref = await ctx.attachments.saveFile({ name: 'doc.md', data: new TextEncoder().encode(doc) });
@@ -226,6 +226,109 @@ test('assets plugin registers asset_read, table_inspect, table_exec and deduplic
     assert.ok(readDerivedMarkdownSlice);
   } finally {
     await ctx.fiber.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('Wave 3 unified A-tier: my/team spaces, concurrent writes, knowledgeIndex, table metadata-only, promote, temp x team join, B5-003 citations', async () => {
+  const { UnifiedAssetService, compileCitationText, registerAssetsRemote } = await import('../dist/index.js');
+  const root = await mkdtemp(join(tmpdir(), 'kaiwu-w3-'));
+  const myRoot = join(root, 'my');
+  const teamRoot = join(root, 'team');
+  const cacheRoot = join(root, 'cache');
+  const service = new UnifiedAssetService({ myRoot, teamRoot, cacheRoot });
+  const actorA = { principalId: 'alice', organizationId: 'org-1' };
+  const actorB = { principalId: 'bob', organizationId: 'org-1' };
+  try {
+    // 1. Concurrent B2-001 writes in team space (no lost records)
+    const folder = await service.createFolder(actorA, 'team', '共享报表', undefined, { enabled: true });
+    await Promise.all([
+      service.uploadFile(actorA, 'team', { name: 'a.md', parentId: folder.id, bytes: new TextEncoder().encode('# 预案甲\n防控措施一二三。') }),
+      service.uploadFile(actorB, 'team', { name: 'b.md', parentId: folder.id, bytes: new TextEncoder().encode('# 预案乙\n应急响应四五六。') }),
+    ]);
+    const teamList = service.list('team', folder.id);
+    assert.equal(teamList.length, 2);
+
+    // 2. Folder cycle guard (B2-004)
+    const sub = await service.createFolder(actorA, 'team', '子目录', folder.id);
+    await assert.rejects(() => service.move('team', folder.id, sub.id), /ASSET_CYCLE/);
+
+    // 3. `my` space is separate from `team`
+    assert.equal(service.list('my').length, 0);
+
+    // 4. Media original stored & retrievable verbatim
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+    const mediaEntry = await service.uploadFile(actorA, 'my', { name: 'demo.png', bytes: pngBytes });
+    assert.equal(mediaEntry.category, 'media');
+    const fetchedMedia = await service.readOriginalBytes('my', mediaEntry.id);
+    assert.deepEqual(fetchedMedia.bytes, pngBytes);
+
+    // 5. Table asset in `team` with knowledgeIndex ON indexes metadata/headers ONLY (never numeric facts)
+    const histCsv = 'month,val\n2024-01,1000\n2024-02,1200\n';
+    const histEntry = await service.uploadFile(actorB, 'team', {
+      name: '2024销售历史.csv',
+      parentId: folder.id,
+      bytes: new TextEncoder().encode(histCsv),
+      description: '2024年月度销售基准表',
+    });
+    const tableHits = service.search({ query: '2024销售基准表', space: 'team' });
+    assert.equal(tableHits.length, 1);
+    assert.equal(tableHits[0].tableOnlyMetadata, true);
+    assert.match(tableHits[0].excerpt, /table_exec/);
+
+    // 6. Document BM25 search + B5-003 handle compilation
+    const docHits = service.search({ query: '应急响应', space: 'team' });
+    assert.ok(docHits.length >= 1);
+    const compiled = compileCitationText('详见 [^r1] 与 [^r99]。', [
+      { handle: 'r1', kb_id: folder.id, document_id: docHits[0].nodeId, document_name: docHits[0].documentName, chunk_id: docHits[0].chunkId, excerpt: docHits[0].excerpt, score: 1 },
+    ]);
+    assert.equal(compiled.text, '详见 [1] 与 。');
+    assert.deepEqual(compiled.invalidHandles, ['r99']);
+
+    // 7. Mixed temp (session sha256) x persistent (asset:team:<id>) table_exec join
+    const curCsv = 'month,val\n2025-01,1500\n2025-02,1800\n';
+    const curMeta = await deriveAndCacheAsset({ cacheRoot, name: '2025本月.csv', bytes: new TextEncoder().encode(curCsv) });
+    const registry = createHandleRegistry(cacheRoot);
+    registry.registerExternalResolver((h) => service.resolvePersistentHandle(h));
+    const locTemp = await registry.resolve(`sha256:${curMeta.sha256}`);
+    const locTeam = await registry.resolve(`asset:team:${histEntry.id}`);
+    assert.ok(locTemp && locTeam);
+    const yoyRes = await runTableExec({
+      locations: [locTemp, locTeam],
+      cacheRoot,
+      code: `
+        const rows = await sql(\`
+          SELECT a.month, a.val AS cur, b.val AS prev, (a.val - b.val) * 1.0 / b.val AS yoy
+          FROM t0.t0 a
+          JOIN t1.t0 b ON substr(a.month, 6, 2) = substr(b.month, 6, 2)
+          ORDER BY a.month
+        \`);
+        return rows;
+      `,
+    });
+    assert.equal(yoyRes.ok, true, yoyRes.error);
+    assert.equal(yoyRes.result.length, 2);
+    assert.equal(yoyRes.result[0].yoy, 0.5);
+
+    // 8. One-click promote reuses existing sha256 derived cache (zero re-parse)
+    const promoted = await service.promoteAttachment(actorA, {
+      sha256: curMeta.sha256,
+      name: '2025沉淀表.csv',
+      originalPath: join(teamRoot, 'objects', histEntry.sha256.slice(0, 2), histEntry.sha256), // dummy readable file
+      space: 'my',
+    });
+    assert.equal(promoted.category, 'table');
+
+    // 9. Remote HTTP file streaming route returns media bytes cleanly
+    const routes = new Map();
+    const mockCtx = new Context();
+    mockCtx.provide('connection', { fetch: { register(r) { routes.set(r.path, r); return () => routes.delete(r.path); } } });
+    registerAssetsRemote(mockCtx, service, registry, { listSession: () => [] });
+    const fileRes = await routes.get('/api/workdsh-assets/file').fetch(new Request(`http://127.0.0.1/api/workdsh-assets/file?space=my&nodeId=${mediaEntry.id}`));
+    assert.equal(fileRes.status, 200);
+    assert.equal(fileRes.headers.get('content-type'), 'image/png');
+    assert.deepEqual(new Uint8Array(await fileRes.arrayBuffer()), pngBytes);
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });

@@ -6,8 +6,6 @@ export const PRODUCT_SERVICES = Object.freeze({
   'workdsh-plugin-assets': 'workdshAssets',
   'workdsh-plugin-connectors': 'workdshConnectors',
   'workdsh-plugin-experts': 'workdshExperts',
-  'workdsh-plugin-library': 'workdshLibrary',
-  'workdsh-plugin-knowledge': 'workdshKnowledge',
   'workdsh-plugin-official-writing': null,
   'workdsh-plugin-projects': 'workdshProjects',
   'workdsh-plugin-skills': 'workdshSkills',

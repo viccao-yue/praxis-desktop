@@ -1,11 +1,12 @@
 /**
- * `workdsh-plugin-assets` server entry (Wave 1).
+ * `workdsh-plugin-assets` server entry (Wave 1 + Wave 3 unified A-tier).
  *
- * Registers:
- *   - `ctx.workdshAssets` handle registry (Wave 3 upgrades it to unified `my`/`team` asset service)
- *   - `asset_read`, `table_inspect`, `table_exec` global tools
- *   - `agent/pre-step` automatic attachment derivation injection (idempotent per session+attachmentId,
- *     never re-parses or bloats context across turns, fails open on corrupt/unsupported files).
+ * Owns:
+ *   - `ctx.workdshAssets`: unified handle registry + `UnifiedAssetService` (`my` + `team` + `knowledgeIndex`)
+ *   - `TurnCitationStore` + `'llm/stream'` waterfall compiler (B5-003)
+ *   - `asset_read`, `table_inspect`, `table_exec`, `asset_search`, `asset_promote`
+ *   - `/api/workdsh-assets` RPC + `/api/workdsh-assets/file` media stream + `/api/workdsh-assets/export`
+ *   - `agent/pre-step` automatic attachment derivation injection (idempotent per session+attachmentId)
  */
 import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-agent';
@@ -16,25 +17,49 @@ import type {} from '@deepseek-ai/dsh-tools';
 import { readDerivedMarkdownSlice, type DerivedAssetMeta } from 'workdsh-asset-core';
 import type { KaiwuAttachmentStore } from './attachment.js';
 import {
+  compileCitationStream,
+  inspectTurnFromMessages,
+  TurnCitationStore,
+  type CitationStreamChunk,
+} from './citation-compiler.js';
+import {
   createHandleRegistry,
   resolveAssetsCacheRoot,
   type HandleRegistry,
 } from './registry.js';
+import { registerAssetsRemote } from './remote.js';
+import {
+  resolveMyAssetsRoot,
+  resolveTeamAssetsRoot,
+  UnifiedAssetService,
+} from './storage.js';
 import { registerAssetTools } from './tools.js';
 
+export * from './bm25.js';
+export * from './citation-compiler.js';
 export * from './registry.js';
+export * from './remote.js';
+export * from './storage.js';
 export * from './table-runtime.js';
+export * from './tools.js';
 
 export const SMALL_DOC_INLINE_CHARS = 24_000;
 export const LARGE_DOC_PREVIEW_CHARS = 4_000;
 
 export interface AssetsPluginConfig {
   assetsCacheRoot?: string;
+  myAssetsRoot?: string;
+  teamAssetsRoot?: string;
+}
+
+export interface AssetsContextService extends HandleRegistry {
+  readonly service: UnifiedAssetService;
+  readonly citationStore: TurnCitationStore;
 }
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    workdshAssets: HandleRegistry;
+    workdshAssets: AssetsContextService;
   }
 }
 
@@ -67,10 +92,9 @@ function formatSummaryForModel(
         return `  - ${s.name}: ${s.rowCount}行×${s.colCount}列 [${flags.join(', ')}]`;
       })
       .join('\n');
-    return `[表格附件已无损派生：${ref.name} | handle=${handle} | SQLite=${meta.gridMeta.sqliteReady ? '就绪' : '按原始网格读取'}]\n工作表：\n${sheetsSummary}${warnText}\n精确统计、筛选、同比/环比请先调用 table_inspect({ handles: ["${handle}"] }) 查看结构与坐标，再用 table_exec 执行计算。严禁凭样本行心算。`;
+    return `[表格附件已无损派生：${ref.name} | handle=${handle} | SQLite=${meta.gridMeta.sqliteReady ? '就绪' : '按原始网格读取'}]\n工作表：\n${sheetsSummary}${warnText}\n精确统计、筛选、同比/环比请先调用 table_inspect({ handles: ["${handle}"] }) 查看结构与坐标，再用 table_exec 执行计算。严禁凭样本行心算。如需长期留存可调用 asset_promote({ handle: "${handle}", space: "my" | "team" })。`;
   }
 
-  // Document
   const totalChars = meta.charCount ?? 0;
   if (totalChars <= SMALL_DOC_INLINE_CHARS && inlineContent !== undefined) {
     return `[文档附件已解析：${ref.name} | handle=${handle} | 共 ${totalChars} 字符]${warnText}\n\n${inlineContent}`;
@@ -92,18 +116,51 @@ function collectAlreadyInjectedIds(session: Session | undefined, memSet: Set<str
       }
     }
   } catch {
-    // ignore if session cannot derive messages yet
+    // ignore
   }
 }
 
 export function apply(ctx: Context, config: AssetsPluginConfig = {}): void {
   const cacheRoot = resolveAssetsCacheRoot(config.assetsCacheRoot);
+  const myRoot = resolveMyAssetsRoot(config.myAssetsRoot);
+  const teamRoot = resolveTeamAssetsRoot(config.teamAssetsRoot);
+
   const registry = createHandleRegistry(cacheRoot);
-  ctx.provide('workdshAssets', registry);
+  const service = new UnifiedAssetService({ myRoot, teamRoot, cacheRoot });
+  const citationStore = new TurnCitationStore(teamRoot);
 
-  registerAssetTools(ctx, registry, cacheRoot);
+  // Seamless temp × persistent (`asset:my:<id>` / `asset:team:<id>`) joins in `table_exec`!
+  ctx.effect(() => registry.registerExternalResolver((handle) => service.resolvePersistentHandle(handle)));
 
-  // Track already-injected attachments per session in memory too.
+  const provided: AssetsContextService = Object.assign(registry, { service, citationStore });
+  ctx.provide('workdshAssets', provided);
+
+  registerAssetTools(ctx, registry, cacheRoot, service, citationStore);
+
+  // Register HTTP bridge once `connection` is present (supports both governed & standalone tests).
+  void ctx.plugin({
+    name: 'workdsh-assets-remote',
+    inject: ['connection'],
+    apply(scope: Context) {
+      registerAssetsRemote(scope, service, registry, citationStore);
+    },
+  });
+
+  // B5-003 deterministic citation compiler waterfall on `'llm/stream'`.
+  ctx.effect(() => ctx.on('llm/stream' as never, ((options: { sessionId?: string; messages?: readonly unknown[] }, next: () => AsyncIterable<CitationStreamChunk>) => {
+    const sessionId = options?.sessionId ? String(options.sessionId) : undefined;
+    if (!sessionId) return next();
+    const { inferredTurn, toolCallIds } = inspectTurnFromMessages(options.messages ?? []);
+    const candidates = citationStore.candidatesForTurn(sessionId, toolCallIds);
+    if (candidates.length === 0) return next();
+    const turn = citationStore.activeTurnOf(sessionId) || inferredTurn;
+    return compileCitationStream(next(), candidates, (compiled) => {
+      if (compiled.sources.length > 0 || compiled.invalidHandles.length > 0 || compiled.unusedCandidates.length > 0) {
+        citationStore.commitTurn(sessionId, turn, compiled);
+      }
+    });
+  }) as never));
+
   const injectedBySession = new Map<string, Set<string>>();
 
   ctx.on('workdsh-assets/derived', ({ ref, meta, hostPath }) => {
@@ -113,8 +170,13 @@ export function apply(ctx: Context, config: AssetsPluginConfig = {}): void {
     });
   });
 
-  // Automatically derive and inject compact context for file attachments on `agent/pre-step`.
   ctx.on('agent/pre-step', async (payload, next) => {
+    const agent = payload.agent as { id?: string; session?: Session };
+    const sessionKey = String(agent?.id ?? 'default');
+    if (typeof (payload as { turn?: number }).turn === 'number') {
+      citationStore.noteTurn(sessionKey, (payload as { turn: number }).turn);
+    }
+
     const decision = await next();
     if (decision.kind !== 'enter') return decision;
 
@@ -130,8 +192,6 @@ export function apply(ctx: Context, config: AssetsPluginConfig = {}): void {
     }
     if (fileRefs.length === 0) return decision;
 
-    const agent = payload.agent as { id?: string; session?: Session };
-    const sessionKey = String(agent?.id ?? 'default');
     let seen = injectedBySession.get(sessionKey);
     if (!seen) {
       seen = new Set<string>();

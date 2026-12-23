@@ -1,0 +1,231 @@
+/**
+ * Unified Assets browser RPC client (`/api/workdsh-assets`).
+ */
+export type AssetSpace = 'my' | 'team';
+
+export interface KnowledgeIndexConfigDto {
+  readonly enabled: boolean;
+  readonly metadataRequired: readonly string[];
+  readonly metadataKeys: readonly string[];
+  readonly dedup: 'sha256' | 'name+size' | 'none';
+  readonly chunkSize: number;
+  readonly chunkOverlap: number;
+  readonly maxChunks: number;
+  readonly vectorEnabled: boolean;
+  readonly archived: boolean;
+}
+
+export interface AssetTreeEntryDto {
+  readonly id: string;
+  readonly space: AssetSpace;
+  readonly spaceId: string;
+  readonly kind: 'folder' | 'asset';
+  readonly assetId?: string;
+  readonly name: string;
+  readonly parentId?: string;
+  readonly folderPath?: string;
+  readonly status: 'active' | 'disabled' | 'archived';
+  readonly knowledgeIndex?: KnowledgeIndexConfigDto;
+  readonly metadata?: Readonly<Record<string, string>>;
+  readonly description?: string;
+  readonly ingestStatus?: 'none' | 'pending' | 'ready' | 'failed';
+  readonly ingestWarning?: string;
+  readonly missingOriginal?: boolean;
+  readonly vectorGeneration?: string;
+  readonly sha256?: string;
+  readonly category?: 'document' | 'table' | 'media';
+  readonly mediaType?: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly asset?: {
+    readonly id: string;
+    readonly name: string;
+    readonly kind: string;
+    readonly category: 'document' | 'table' | 'media';
+    readonly mediaType: string;
+    readonly byteLength: number;
+    readonly status: 'active' | 'disabled';
+    readonly sha256?: string;
+  };
+  readonly revision?: {
+    readonly id: string;
+    readonly assetId: string;
+    readonly number: number;
+    readonly createdAt: string;
+  };
+}
+
+export interface AssetSearchHitDto {
+  readonly space: AssetSpace;
+  readonly nodeId: string;
+  readonly folderId?: string;
+  readonly chunkId: string;
+  readonly documentName: string;
+  readonly location?: string;
+  readonly excerpt: string;
+  readonly score: number;
+  readonly tableOnlyMetadata: boolean;
+  readonly sha256?: string;
+}
+
+export interface CompiledTurnCitationsDto {
+  readonly version: 2;
+  readonly sessionId: string;
+  readonly turn: number;
+  readonly compiledAt: string;
+  readonly sources: readonly {
+    readonly index: number;
+    readonly handle: string;
+    readonly space?: AssetSpace;
+    readonly node_id?: string;
+    readonly kb_id: string;
+    readonly document_id: string;
+    readonly document_name: string;
+    readonly chunk_id: string;
+    readonly location?: string;
+    readonly excerpt?: string;
+    readonly table_only_metadata?: boolean;
+  }[];
+  readonly unusedCandidates: readonly {
+    readonly handle: string;
+    readonly space?: AssetSpace;
+    readonly node_id?: string;
+    readonly kb_id: string;
+    readonly document_id: string;
+    readonly document_name: string;
+    readonly chunk_id: string;
+    readonly location?: string;
+    readonly excerpt?: string;
+    readonly table_only_metadata?: boolean;
+  }[];
+  readonly invalidHandles: readonly string[];
+}
+
+export const ASSETS_API_PATH = '/api/workdsh-assets';
+export const ASSETS_FILE_PATH = '/api/workdsh-assets/file';
+export const ASSETS_EXPORT_PATH = '/api/workdsh-assets/export';
+
+export function assetFileUrl(space: AssetSpace, nodeId: string, download = false): string {
+  const qs = new URLSearchParams({ space, nodeId, ...(download ? { download: '1' } : {}) });
+  return `${ASSETS_FILE_PATH}?${qs.toString()}`;
+}
+
+async function invoke<T>(endpoint: string, payload: unknown, signal?: AbortSignal): Promise<T> {
+  const timeout = AbortSignal.timeout(60_000);
+  const res = await fetch(ASSETS_API_PATH, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ endpoint, payload }),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  });
+  const json = (await res.json().catch(() => undefined)) as {
+    ok?: boolean;
+    value?: T;
+    error?: { code?: string; message?: string };
+  } | undefined;
+  if (!res.ok || !json?.ok) {
+    const err = new Error(json?.error?.message ?? `资产请求失败（HTTP ${res.status}）`) as Error & { code?: string };
+    err.code = json?.error?.code;
+    throw err;
+  }
+  return json.value as T;
+}
+
+async function fileToBase64(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(base64: string): Uint8Array {
+  const bin = atob(base64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+export function createAssetsClient(_ctx?: unknown, lifetime?: AbortSignal) {
+  return {
+    space: () => invoke<{ myRoot: string; teamRoot: string; cacheRoot: string; principalId: string; organizationId: string }>('space', {}, lifetime),
+    list: (parentId?: string, space: AssetSpace = 'my') =>
+      invoke<AssetTreeEntryDto[]>('list', { space, parentId }, lifetime),
+    createFolder: (name: string, parentId?: string, space: AssetSpace = 'my', knowledgeIndex?: Partial<KnowledgeIndexConfigDto>) =>
+      invoke<AssetTreeEntryDto>('create-folder', { space, name, parentId, knowledgeIndex }, lifetime),
+    updateFolderIndex: (space: AssetSpace, folderId: string, knowledgeIndex: Partial<KnowledgeIndexConfigDto>) =>
+      invoke<AssetTreeEntryDto>('update-folder-index', { space, folderId, knowledgeIndex }, lifetime),
+    importFile: async (file: File, parentId?: string, space: AssetSpace = 'my', metadata?: Record<string, string>, description?: string) => {
+      const base64 = await fileToBase64(file);
+      return invoke<AssetTreeEntryDto>('upload', {
+        space,
+        name: file.name,
+        mediaType: file.type || undefined,
+        base64,
+        parentId,
+        metadata,
+        description,
+      }, lifetime);
+    },
+    promoteAttachment: (handle: string, space: AssetSpace, parentId?: string, name?: string, description?: string) =>
+      invoke<AssetTreeEntryDto>('promote-attachment', { handle, space, parentId, name, description }, lifetime),
+    rename: (space: AssetSpace, nodeId: string, name: string) =>
+      invoke<AssetTreeEntryDto>('rename', { space, nodeId, name }, lifetime),
+    move: (space: AssetSpace, nodeId: string, parentId?: string) =>
+      invoke<AssetTreeEntryDto>('move', { space, nodeId, parentId }, lifetime),
+    remove: (space: AssetSpace, nodeId: string) =>
+      invoke<{ removed: true }>('remove', { space, nodeId }, lifetime),
+    setAssetStatus: (space: AssetSpace, assetId: string, status: 'active' | 'disabled') =>
+      invoke<AssetTreeEntryDto>('set-asset-status', { space, assetId, status }, lifetime),
+    search: (query: string, opts?: { space?: AssetSpace; folderId?: string; topK?: number; metadata?: Record<string, string> }) =>
+      invoke<AssetSearchHitDto[]>('search', { query, ...opts }, lifetime),
+    readText: (assetId: string, _revisionId?: string, space: AssetSpace = 'my') =>
+      invoke<{ content: string; totalChars: number; hasMore: boolean; nextOffset: number }>('read-text', { space, assetId }, lifetime),
+    readOriginal: async (assetId: string, _revisionId?: string, signal?: AbortSignal, space?: AssetSpace): Promise<Uint8Array> => {
+      const res = await invoke<{ base64: string }>('read-original', { assetId, ...(space ? { space } : {}) }, signal ?? lifetime);
+      return base64ToBytes(res.base64);
+    },
+    saveOriginalRevision: async (
+      input: { assetId: string; expectedRevisionId: string; operationId?: string; bytes: Uint8Array },
+      signal?: AbortSignal,
+      space: AssetSpace = 'my',
+    ) => invoke<AssetTreeEntryDto>('save-original-revision', {
+      space,
+      assetId: input.assetId,
+      expectedRevisionId: input.expectedRevisionId,
+      base64: bytesToBase64(input.bytes),
+    }, signal ?? lifetime),
+    createDraft: (space: AssetSpace, assetId: string, baseRevisionId?: string) =>
+      invoke<{ id: string; revision: string; content: string }>('create-draft', { space, assetId, baseRevisionId }, lifetime),
+    updateDraft: (space: AssetSpace, draftId: string, content: string, expectedRevision: string) =>
+      invoke<{ id: string; revision: string; content: string }>('update-draft', { space, draftId, content, expectedRevision }, lifetime),
+    publishDraft: (space: AssetSpace, draftId: string, expectedRevision: string) =>
+      invoke<AssetTreeEntryDto>('publish-draft', { space, draftId, expectedRevision }, lifetime),
+    taskSelection: (sessionId: string) =>
+      invoke<Array<{ space: AssetSpace; nodeId: string }>>('task-selection', { sessionId }, lifetime),
+    setTaskSelection: (sessionId: string, nodeIds: readonly string[], space?: AssetSpace) =>
+      invoke<Array<{ space: AssetSpace; nodeId: string }>>('set-task-selection', { sessionId, nodeIds, space }, lifetime),
+    listTurnCitations: (sessionId: string) =>
+      invoke<{ turns: readonly CompiledTurnCitationsDto[] }>('citations.listSession', { session_id: sessionId }, lifetime),
+    downloadOriginal: (space: AssetSpace, nodeId: string) => {
+      const a = document.createElement('a');
+      a.href = assetFileUrl(space, nodeId, true);
+      a.download = '';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    },
+  };
+}
+
+export type AssetsClient = ReturnType<typeof createAssetsClient>;

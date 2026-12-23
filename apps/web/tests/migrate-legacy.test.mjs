@@ -5,7 +5,26 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { openKnowledgeStore } from '../../../packages/plugins/knowledge/dist/index.js'
+function readJsonTableMap(baseDir, table) {
+  const file = join(baseDir, 'index', `${table}.json`)
+  const whole = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
+  return {
+    get: key => {
+      if (Object.hasOwn(whole, key)) return whole[key]
+      const single = join(baseDir, 'index', table, `${key}.json`)
+      return existsSync(single) ? JSON.parse(readFileSync(single, 'utf8')) : undefined
+    },
+  }
+}
+function openKnowledgeStore(root) {
+  return {
+    bases: readJsonTableMap(root, 'bases'),
+    documents: readJsonTableMap(root, 'documents'),
+    chunks: readJsonTableMap(root, 'chunks'),
+    standaloneDocs: readJsonTableMap(root, 'standalone'),
+    objects: { readOriginal: rel => readFileSync(join(root, rel)) },
+  }
+}
 import { OfficialDocStore } from '../../../packages/plugins/official-writing/dist/index.js'
 import { readCredentials, readModelPolicy } from 'workdsh-instance'
 import { authenticate, readRoster } from '../src/roster.mjs'

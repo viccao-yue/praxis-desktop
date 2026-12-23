@@ -57,7 +57,7 @@ export function apply(ctx: Context): void {
       if (!response.ok || !result?.ok) throw new Error(result?.error?.message ?? `任务选择同步失败（${response.status}）`);
     };
     const selectedAssetIds = new Set(validated.filter(row => row.kind === 'asset').map(row => row.id)), assets = snapshot.assets.filter(row => selectedAssetIds.has(row.id));
-    if (assets.length) await invoke('/api/workdsh-library', 'set-task-selection', { sessionId: id, nodeIds: assets.map(row => row.nodeId) });
+    if (assets.length) await invoke('/api/workdsh-assets', 'set-task-selection', { sessionId: id, nodeIds: assets.map(row => row.nodeId) });
     const connectors = snapshot.config.capabilities.filter(row => row.kind === 'connector').map(row => row.id);
     if (connectors.length) await invoke('/api/workdsh-connectors', 'set-selection', { sessionId: id, connectorIds: connectors });
     const visibleReferences = validated.map(row => row.kind==='skill'?`/${row.id}`:`${row.kind === 'asset' ? '@资料库' : '@协同空间'}/${row.label}`).join(' ');
@@ -128,7 +128,7 @@ export function apply(ctx: Context): void {
       const binding=sessions.binding(sessionId);if(!binding)throw new Error('协同空间会话尚未就绪');
       return {management,startExpert,controller:ctx.inputTriggers.sessionOf(binding.ctx),
         mountChrome:(anchor:(element:HTMLDivElement|null)=>void)=>{
-          const disposers=[ctx.slots.register({name:'conversation.input.left',id:'workdsh-connectors-picker',priority:-20},()=>null),ctx.slots.register({name:'conversation.input.left',id:'workdsh-library-picker',priority:-20},()=>null),ctx.slots.register({name:'conversation.input.dock',id:'workdsh-project-selection-chips'},()=> <div style={{width:'100%',maxWidth:'var(--dsh-composer-card-max-width)',margin:'0 auto',boxSizing:'border-box'}} ref={anchor}/>)];
+          const disposers=[ctx.slots.register({name:'conversation.input.left',id:'workdsh-connectors-picker',priority:-20},()=>null),ctx.slots.register({name:'conversation.input.left',id:'workdsh-assets-picker',priority:-20},()=>null),ctx.slots.register({name:'conversation.input.dock',id:'workdsh-project-selection-chips'},()=> <div style={{width:'100%',maxWidth:'var(--dsh-composer-card-max-width)',margin:'0 auto',boxSizing:'border-box'}} ref={anchor}/>)];
           return()=>{for(const dispose of disposers.reverse())dispose()};
         },
         mountMenu:(anchor:(element:HTMLDivElement|null)=>void)=>ctx.slots.register({name:'conversation.input.overlay',id:'slash-menu',priority:-20},()=> <div ref={anchor}/>),
