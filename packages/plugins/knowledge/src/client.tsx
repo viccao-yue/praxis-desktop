@@ -70,11 +70,17 @@ export function apply(ctx: Context): void {
     turnSources: KnowledgeTurnSources,
     mainInject: () => ({ management, focusBase, toggleNavigation: () => ctx.layout.toggleSidebar() }),
     settingsInject: () => ({ form, management }),
-    // 来源框要能直连原件：只注入下载这一个能力，不把整个客户端交出去。
-    turnSourcesInject: () => ({ downloadDocument: management.downloadDocument }),
-    // 底部原生操作行图标：只在当前轮次有知识库来源或孤儿提示时渲染。
+    // 来源框直连原件 + 读取 B5-003 落定编译映射（与正文 [1]..[m] 100% 同源）。
+    turnSourcesInject: () => ({
+      downloadDocument: management.downloadDocument,
+      loadCompiledTurns: async (sessionId: string) => (await management.listTurnCitations(sessionId)).turns,
+    }),
+    // 底部原生操作行图标：只在当前轮次有知识库来源或无效句柄提示时渲染。
     assistantActions: KnowledgeAssistantActions,
-    assistantActionsInject: () => ({ Tooltip }),
+    assistantActionsInject: () => ({
+      Tooltip,
+      loadCompiledTurns: async (sessionId: string) => (await management.listTurnCitations(sessionId)).turns,
+    }),
   });
 
   registerKnowledgeComposer(ctx, { management, focusBase });

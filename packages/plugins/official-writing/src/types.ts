@@ -36,6 +36,20 @@ export interface ElectronicHeaderSpec {
   readonly signerFont: FontSpec;
 }
 
+/** 模板内置起草配方（输入框弹窗与工作台「去对话起草」共用同一真源）。 */
+export interface TemplateDraftRecipe {
+  /** 一句话适用场景。 */
+  readonly scenario: string;
+  /** 推荐文种。 */
+  readonly defaultDocType: OfficialDocType;
+  /** 必填/核心要素槽位提示。 */
+  readonly coreElements: readonly string[];
+  /** 模板特有版式选项说明（如电子红头、套红头留白）。 */
+  readonly templateOptions: readonly string[];
+  /** 结合附件/表格起草的简短指引。 */
+  readonly attachmentHint: string;
+}
+
 /** 模板内置标准样例（供工作台「模板库」所见即所得预览）。 */
 export interface TemplateSampleInput {
   readonly title: string;
@@ -102,6 +116,8 @@ export interface DocTemplate {
   };
   /** 内置标准样例，用于工作台「模板库」预览。 */
   readonly sample: TemplateSampleInput;
+  /** 内置起草配方，用于生成单一真源提示词。 */
+  readonly draftRecipe: TemplateDraftRecipe;
 }
 
 /** 创建或编辑时的块输入（id 由运行时自动分配）。 */
@@ -180,5 +196,7 @@ export interface DocTemplateSummary {
   readonly description: string;
   readonly supportsElectronicHeader: boolean;
   readonly defaultReserveHeaderSpace: boolean;
+  readonly redHeaderLabel: string;
   readonly allowedBlocks: readonly DocBlockKind[];
+  readonly draftRecipe: TemplateDraftRecipe;
 }

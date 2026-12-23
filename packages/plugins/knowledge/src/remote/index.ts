@@ -85,6 +85,7 @@ export const KB_REMOTE_ENDPOINTS = [
   'selection.set',
   'default.get',
   'default.set',
+  'citations.listSession',
   'credential.describe',
   'credential.set',
   'credential.unset',
@@ -653,6 +654,9 @@ export function registerKnowledgeConnection(ctx: Context): void {
           const documentIds = idList(payload.document_ids);
           if (documentIds === 'invalid' || documentIds.length === 0) return invalidRequest();
           return Response.json(ok({ restored: await kb.restoreDocuments(current, payload.kb_id, documentIds, request.signal) }));
+        }
+        if (endpoint === 'citations.listSession' && isNonEmpty(payload.session_id)) {
+          return Response.json(ok({ turns: (kb as KnowledgeManager).citationStore.listSession(payload.session_id) }));
         }
         if (endpoint === 'library.nodes') {
           if (payload.parent_id !== undefined && !isNonEmpty(payload.parent_id)) return invalidRequest();

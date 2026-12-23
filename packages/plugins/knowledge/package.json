@@ -21,7 +21,7 @@
     "cordis.patch.yml"
   ],
   "scripts": {
-    "build": "pnpm --filter workdsh-contracts build && pnpm --filter workdsh-converters build && pnpm --filter workdsh-ui build && tsc -p tsconfig.json && node ../../../packages/tooling/scripts/build-knowledge.mjs",
+    "build": "pnpm --filter workdsh-contracts build && pnpm --filter workdsh-asset-core build && pnpm --filter workdsh-ui build && tsc -p tsconfig.json && node ../../../packages/tooling/scripts/build-knowledge.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "pnpm --filter workdsh-plugin-access --filter workdsh-plugin-audit --filter workdsh-plugin-library run build && pnpm run build && node --test tests/*.test.mjs"
   },
@@ -82,7 +82,7 @@
     "@types/react": "19.2.14",
     "react": "19.2.4",
     "workdsh-contracts": "workspace:*",
-    "workdsh-converters": "workspace:*",
+    "workdsh-asset-core": "workspace:*",
     "workdsh-ui": "workspace:*",
     "zod": "4.6.6"
   },

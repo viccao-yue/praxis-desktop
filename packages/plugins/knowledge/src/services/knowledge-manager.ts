@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { extname, join, resolve } from 'node:path';
 import { Context, Service } from '@deepseek-ai/cordis';
-import { convertToMarkdown } from 'workdsh-converters';
+import { convertToMarkdown } from 'workdsh-asset-core';
+import { INDEXABLE_EXTENSION_KINDS, formatListLabel, mediaTypeForFile } from 'workdsh-asset-core/formats';
 import type {
   AccessService,
   ActorContext,
@@ -91,6 +92,7 @@ import {
   type KnowledgeTable,
   type ObjectStore,
 } from '../storage/shared-store.js';
+import { TurnCitationStore } from '../tools/citation-compiler.js';
 declare module '@deepseek-ai/cordis' {
   interface Context {
     /**
@@ -138,35 +140,7 @@ export function resolveStorageRoot(configured?: string): string {
   return resolve(join(home, 'knowledge'));
 }
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-// library-optional standalone 直传的扩展名映射（2026-11-05 用户指令：文档处理
-// 类型与 library 一致）——集合与 library/src/services/library-manager.ts 的
-// extensionKinds 保持相同，kind 判定后走共享包 workdsh-converters 转换。
-const extensionKinds: Record<string, 'markdown' | 'text' | 'pdf' | 'docx' | 'pptx' | 'html'> = {
-  '.md': 'markdown', '.markdown': 'markdown', '.txt': 'text', '.pdf': 'pdf',
-  '.docx': 'docx', '.pptx': 'pptx', '.html': 'html', '.htm': 'html',
-};
-
-/**
- * 文件名 → 下载响应用的媒体类型。
- *
- * 原件下载要让浏览器「直接打开」而不是「下载成一个未知文件」，因此这里必须给出
- * 真实的 MIME，不能一律 `application/octet-stream`。未知扩展名才回落到八位字节流。
- */
-const MEDIA_TYPES: Readonly<Record<string, string>> = {
-  '.md': 'text/markdown; charset=utf-8',
-  '.markdown': 'text/markdown; charset=utf-8',
-  '.txt': 'text/plain; charset=utf-8',
-  '.html': 'text/html; charset=utf-8',
-  '.htm': 'text/html; charset=utf-8',
-  '.csv': 'text/csv; charset=utf-8',
-  '.pdf': 'application/pdf',
-  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-};
-
-const mediaTypeOf = (fileName: string): string =>
-  MEDIA_TYPES[extname(fileName).toLowerCase()] ?? 'application/octet-stream';
+const mediaTypeOf = (fileName: string): string => mediaTypeForFile(fileName);
 
 /** 目录相对路径的长度上限（够放很深的层级，又不至于把记录撑爆）。 */
 const RELATIVE_PATH_MAX = 512;
@@ -237,6 +211,14 @@ export class KnowledgeManager extends Service implements KnowledgeService {
   /** 库级结构锁（M2ex）：文件夹与上传的重名判定在锁内完成，跨进程生效。 */
   private structuralLocks = new Map<string, FileLock>();
   private storageRootPath = '';
+  /** B5-003 稳定引用句柄与落定编译存储（与 kb-tools / remote 同源）。 */
+  private citationStoreInstance?: TurnCitationStore;
+  get citationStore(): TurnCitationStore {
+    if (!this.citationStoreInstance) {
+      this.citationStoreInstance = new TurnCitationStore(this.storageRootPath || this.storageRoot);
+    }
+    return this.citationStoreInstance;
+  }
   private chunks?: KnowledgeTable<string, KbChunkRecord>;
   private vectors?: KnowledgeTable<string, KbVectorRecord>;
   /** Composer ticked bases per Harness session; relation only, titles resolve from `bases`. */
@@ -349,7 +331,7 @@ export class KnowledgeManager extends Service implements KnowledgeService {
   /** library 在场时的服务句柄；缺失时抛 KB_LIBRARY_REQUIRED（UI/工具可辨识）。 */
   private requireLibrary(): LibraryService {
     if (!this.libraryService) {
-      throw new KbError('KB_LIBRARY_REQUIRED', '资料库插件未安装：该功能不可用。可直接上传文档（md/txt/html/pdf/docx/pptx）。');
+      throw new KbError('KB_LIBRARY_REQUIRED', `资料库插件未安装：该功能不可用。可直接上传文档（${formatListLabel(['document', 'table'])}）。`);
     }
     return this.libraryService;
   }
@@ -389,6 +371,7 @@ export class KnowledgeManager extends Service implements KnowledgeService {
     const vectors = store.vectors;
     const standaloneDocs = store.standaloneDocs;
     this.storageRootPath = store.root;
+    this.citationStoreInstance = new TurnCitationStore(store.root);
     this.bases = bases;
     this.rules = rules;
     this.selections = selections;
@@ -1579,16 +1562,15 @@ export class KnowledgeManager extends Service implements KnowledgeService {
   }
 
   /**
-   * `options.numbering`：可选编号注入（工具层轮次级注册表按 chunkKey
-   * 分配/复用的会话轮次全局编号），使 `kb_ask` context 的 [n] 与来源投影同号；
-   * 页面 Remote 不传，保持 per-call 编号。
+   * `options.labelOf`：可选引用标签注入（工具层发放短句柄 `[^r1]`，落定时编译为 `[1]..[m]`）；
+   * 页面 Remote 不传，保持 per-call `[1]..[n]`。
    */
   async ask(
     actor: ActorContext,
     query: KbQuery,
     sessionId?: string,
     signal?: AbortSignal,
-    options?: { readonly numbering?: (citation: KbCitation, ordinal: number) => number },
+    options?: { readonly labelOf?: (citation: KbCitation, ordinal: number) => string },
   ): Promise<KbAnswer> {
     assertActorContext(actor);
     signal?.throwIfAborted();
@@ -1600,7 +1582,7 @@ export class KnowledgeManager extends Service implements KnowledgeService {
       // The session is resolved only after the search succeeded so a failed
       // ask does not litter auto sessions.
       const session = await this.requireQa().resolveSession(actor, base, sessionId);
-      const answer = this.requireQa().assembleAnswer(query.text, citations, session.id, options?.numbering);
+      const answer = this.requireQa().assembleAnswer(query.text, citations, session.id, options?.labelOf);
       await this.requireQa().touchSession(session.id);
       return answer;
     });
@@ -1961,7 +1943,7 @@ export class KnowledgeManager extends Service implements KnowledgeService {
       if (blob === undefined) throw mapConversionFailure(new Error(`standalone 文档正文缺失：${record.id}`));
       return blob.text;
     }
-    const kind = extensionKinds[extname(record.name).toLowerCase()];
+    const kind = INDEXABLE_EXTENSION_KINDS[extname(record.name).toLowerCase()];
     const original = record.originalPath === undefined ? undefined : this.requireObjects().readOriginal(record.originalPath);
     if (kind !== undefined && original !== undefined) {
       try {
@@ -2283,7 +2265,7 @@ export class KnowledgeManager extends Service implements KnowledgeService {
     return this.uploadStandalone(actor, base, rule, input, name, bytes, sha, folderId);
   }
 
-  /** 字节上传：经 `workdsh-converters` 转 Markdown，原件与正文都落共享存储。 */
+  /** 字节上传：经 `workdsh-asset-core` 转 Markdown，原件与正文都落共享存储。 */
   private async uploadStandalone(
     actor: ActorContext,
     base: KnowledgeBaseRecord,
@@ -2294,9 +2276,9 @@ export class KnowledgeManager extends Service implements KnowledgeService {
     sha: string,
     folderId: string | undefined,
   ): Promise<KbDocument> {
-    const kind = extensionKinds[extname(name).toLowerCase()];
+    const kind = INDEXABLE_EXTENSION_KINDS[extname(name).toLowerCase()];
     if (!kind) {
-      throw new KbError('KB_FORMAT_REJECTED', 'standalone 直传支持的格式为 .md/.txt/.html/.pdf/.docx/.pptx。');
+      throw new KbError('KB_FORMAT_REJECTED', `standalone 直传支持的格式为 ${formatListLabel(['document', 'table'])}。`);
     }
     const docId = randomUUID();
     let converted;

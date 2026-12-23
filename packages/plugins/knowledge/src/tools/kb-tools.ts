@@ -42,7 +42,12 @@ import type {} from '@deepseek-ai/dsh-agent';
 import type { ActorContext } from 'workdsh-contracts';
 import type { IngestRuleInput, KbCitation, KbDocument, KbIngestStatus, KbMetadata } from 'workdsh-contracts/knowledge';
 import type { KnowledgeManager } from '../services/knowledge-manager.js';
-import { CitationRegistry } from './citation-registry.js';
+import {
+  compileCitationStream,
+  inspectTurnFromMessages,
+  type CitationCandidate,
+  type CitationStreamChunk,
+} from './citation-compiler.js';
 import { KB_UPLOAD_READ_CEILING } from '../domain/values.js';
 import {
   DEFAULT_CHUNK_OVERLAP,
@@ -78,14 +83,14 @@ async function actor(ctx: Context, exec: ToolRunContext): Promise<ActorContext> 
   return kb.governance.resolveActor(evidence, exec.signal);
 }
 
-/** 工具执行上下文的会话键；与官方 `agent/inbox/claimed` 的 `payload.agent.id` 同源。 */
+/** 工具执行上下文的会话键（与 `llm/stream` 的 `options.sessionId` 同源）。 */
 function sessionKeyOf(exec: ToolRunContext): string | undefined {
   return exec.agent ? String(exec.agent.id) : undefined;
 }
 
-/** 引用编号复用键：chunkId 优先，缺失时退回文档 + 定位组合（客户端同规则）。 */
-function chunkKeyOf(citation: Pick<KbCitation, 'chunkId' | 'documentId' | 'location'>): string {
-  return citation.chunkId || `${citation.documentId}\u0000${citation.location ?? ''}`;
+/** 引用句柄复用键：chunkId 优先，缺失时退回文档 + 定位组合。 */
+function chunkKeyOf(item: { readonly chunk_id: string; readonly document_id: string; readonly location?: string }): string {
+  return item.chunk_id || `${item.document_id}\u0000${item.location ?? ''}`;
 }
 
 /** Bounded text cut on a code-point boundary (Array.from), never mid-surrogate. */
@@ -104,11 +109,8 @@ const EXCERPT_OVERFULL_NOTE = '引用过多已截断：以下仅保留每条引�
  * the reference paths (document/chunk/location/score) always survive.
  */
 export interface PresentCitation {
-  /**
-   * 引用编号：会话轮次内全局编号——同一轮多次检索/问答连续编号，同一
-   * chunk 复用同号；正文 [n]、render 回执与 `presentationMeta.sources[].index`
-   * 三方同源。`numbering` 未注入时退回 per-call 序号（服务层直调语义）。
-   */
+  /** 不透明短句柄（如 `r1`，正文写作 `[^r1]`），落定时编译为严格 `[1]..[m]`。 */
+  readonly handle: string;
   readonly index: number;
   readonly document_id: string;
   readonly document_name: string;
@@ -119,25 +121,25 @@ export interface PresentCitation {
 }
 
 /**
- * `numbering`：第 ordinal 条（1 起）引用应使用的编号，由轮次级注册表分配
- *；省略时保持 per-call 1..n。
+ * 投影检索引用为工具输出载荷；`handleOf` 提供短句柄时透传，省略时退回 `r<ordinal>`。
  */
 export function presentCitations(
   citations: readonly KbCitation[],
-  numbering?: (ordinal: number) => number,
+  handleOf?: (ordinal: number) => string,
 ): { citations: PresentCitation[]; truncated: boolean } {
-  const indices = citations.map((_, ordinal) => (numbering ? numbering(ordinal + 1) : ordinal + 1));
-  const full = citations.map((citation, ordinal) => citationValue(citation, CITATION_EXCERPT_LIMIT, indices[ordinal] ?? ordinal + 1));
+  const handles = citations.map((_, ordinal) => (handleOf ? handleOf(ordinal + 1) : `r${ordinal + 1}`));
+  const full = citations.map((citation, ordinal) => citationValue(citation, CITATION_EXCERPT_LIMIT, handles[ordinal] ?? `r${ordinal + 1}`, ordinal + 1));
   const total = full.reduce((sum, value) => sum + value.excerpt.length, 0);
   if (total <= CITATION_BUDGET) return { citations: full, truncated: false };
   return {
-    citations: citations.map((citation, ordinal) => citationValue(citation, TRUNCATED_EXCERPT_LIMIT, indices[ordinal] ?? ordinal + 1)),
+    citations: citations.map((citation, ordinal) => citationValue(citation, TRUNCATED_EXCERPT_LIMIT, handles[ordinal] ?? `r${ordinal + 1}`, ordinal + 1)),
     truncated: true,
   };
 }
 
-function citationValue(citation: KbCitation, excerptLimit: number, index: number): PresentCitation {
+function citationValue(citation: KbCitation, excerptLimit: number, handle: string, index: number): PresentCitation {
   return {
+    handle,
     index,
     document_id: citation.documentId,
     document_name: citation.name,
@@ -278,6 +280,7 @@ const presentDocumentList = (args: unknown, value: unknown): ToolResultView => (
  */
 function citationSources(citations: readonly PresentCitation[], kbId: string) {
   return citations.map((citation) => ({
+    handle: citation.handle,
     index: citation.index,
     // 原件直连：页面拿这两个 id 能直接调 documents.download。
     kb_id: kbId,
@@ -328,13 +331,31 @@ export function registerKbTools(ctx: Context): void {
     if (ctx.tools.get(toolName)) throw new Error(`KB tool name already registered: ${toolName}`);
   }
 
-  // 轮次级引用编号：官方 `agent/inbox/claimed`（agent-loop 每轮领取用户
-  // 消息时派发，载荷含 turn）触发重置；disposer 由本 effect 拥有。事件未达时
-  // 注册表惰性建状态，退化为会话内单调编号（正文与来源框仍一致）。
-  const citationRegistry = new CitationRegistry();
-  ctx.effect(() => ctx.on('agent/inbox/claimed', (payload) => {
-    citationRegistry.beginTurn(String(payload.agent.id), payload.turn);
+  // B5-003 稳定引用句柄 + 落定端编译：不再绑定 agent/inbox/claimed 或预分配整数。
+  // - agent/pre-step 记录当前轮次号（用于隔离句柄空间与落盘键）。
+  // - llm/stream 瀑布钩子在流式输出与落定块上原地编译 `[^r...]` -> `[1]..[m]`，
+  //   并在非错误 finish 时原子持久化编译映射，供 turnTail / 复制 / 导出 / 回放四处同源读取。
+  ctx.effect(() => ctx.on('agent/pre-step', async (payload, next) => {
+    const kb = ctx.workdshKnowledge as KnowledgeManager | undefined;
+    if (kb?.citationStore) {
+      kb.citationStore.noteTurn(String(payload.agent.id), payload.turn);
+    }
+    return next();
   }));
+  ctx.effect(() => ctx.on('llm/stream' as never, ((options: { sessionId?: string; messages?: readonly unknown[] }, next: () => AsyncIterable<CitationStreamChunk>) => {
+    const kb = ctx.workdshKnowledge as KnowledgeManager | undefined;
+    const sessionId = options?.sessionId ? String(options.sessionId) : undefined;
+    if (!kb?.citationStore || !sessionId) return next();
+    const { inferredTurn, toolCallIds } = inspectTurnFromMessages(options.messages ?? []);
+    const candidates = kb.citationStore.candidatesForTurn(sessionId, toolCallIds);
+    if (candidates.length === 0) return next();
+    const turn = kb.citationStore.activeTurnOf(sessionId) || inferredTurn;
+    return compileCitationStream(next(), candidates, (compiled) => {
+      if (compiled.sources.length > 0 || compiled.invalidHandles.length > 0 || compiled.unusedCandidates.length > 0) {
+        kb.citationStore.commitTurn(sessionId, turn, compiled);
+      }
+    });
+  }) as never));
 
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'kb_create',
@@ -535,7 +556,7 @@ export function registerKbTools(ctx: Context): void {
 
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'kb_search',
-    description: '在一个知识库内检索，返回带引用的片段（混合 BM25 + 可选向量）。引用含 index/document_id/chunk_id/location/excerpt/score；index 是本轮全局编号：本轮多次检索/问答连续编号，同一片段复用同一编号，正文标注 [n] 必须使用返回的 index。score 语义随库模式不同（BM25-only 为归一化 BM25 分，hybrid 为 RRF 融合分），不可跨库比较。基于这些片段作答时，正文每个结论后标对应 [n]（多来源并列写 [1][3]）；不要在正文末尾另写「信息来源」清单，客户端会在回答结束后自动展示本轮来源。引用过多时返回摘要与 chunk 引用路径并置 truncated=true（完整正文在知识库页面）。库不存在/已归档返回 KB_NOT_FOUND；开启向量但 embedding 不可用返回 KB_RETRIEVAL_UNAVAILABLE（无 BM25 回退）。',
+    description: '在一个知识库内检索，返回带短句柄的片段（混合 BM25 + 可选向量）。每条引用含 handle（如 [^r1]）/document_id/chunk_id/location/excerpt/score。基于这些片段作答时，在对应结论后原样附上对应句柄（多来源并列写 [^r1][^r3]），系统会在落定时自动按首次出现顺序重编号为 [1]..[m]；不要编造不存在的句柄，也不要在正文末尾另写「信息来源」清单。引用过多时返回摘要与 chunk 引用路径并置 truncated=true。库不存在/已归档返回 KB_NOT_FOUND；开启向量但 embedding 不可用返回 KB_RETRIEVAL_UNAVAILABLE。',
     parameters: {
       kb_id: KB_ID_PARAM,
       text: { type: 'string', required: true, description: '检索词。' },
@@ -562,6 +583,7 @@ export function registerKbTools(ctx: Context): void {
               type: 'object',
               additionalProperties: false,
               properties: {
+                handle: { type: 'string', required: true },
                 index: { type: 'integer', required: true },
                 document_id: { type: 'string', required: true },
                 document_name: { type: 'string', required: true },
@@ -577,41 +599,49 @@ export function registerKbTools(ctx: Context): void {
       render: (_args, value) => {
         const result = value as Record<string, any>;
         const lines = (result.citations as Record<string, any>[]).map((c) =>
-          `[${c.index}] ${c.document_name}${c.location ? ` · ${c.location}` : ''}\n${c.excerpt}`);
+          `[^${c.handle}] ${c.document_name}${c.location ? ` · ${c.location}` : ''}\n${c.excerpt}`);
         const note = result.truncated ? `\n${EXCERPT_OVERFULL_NOTE}` : '';
         return [{ type: 'text' as const, text: `检索「${result.query}」：${result.count} 条引用${note}\n\n${lines.join('\n\n')}` }];
       },
       presentationMeta: (_args, value) => {
         const result = value as Record<string, any>;
         return {
+          version: 2,
           count: result.count,
           truncated: result.truncated,
           kb_id: result.kb_id,
           query: result.query,
-          numbering: 'turn',
+          candidates: citationSources(result.citations as PresentCitation[], String(result.kb_id ?? _args.kb_id)),
           sources: citationSources(result.citations as PresentCitation[], String(result.kb_id ?? _args.kb_id)),
         };
       },
     },
     presentResult: presentCitationsResult('KB 检索', '检索', 'KB 检索失败。'),
     async execute(args, exec) {
+      const kb = ctx.workdshKnowledge as KnowledgeManager;
       const current = await actor(ctx, exec);
-      const citations = await ctx.workdshKnowledge.search(current, {
+      const citations = await kb.search(current, {
         kbId: args.kb_id,
         text: args.text,
         ...(args.top_k === undefined ? {} : { topK: args.top_k }),
         ...(args.metadata === undefined || typeof args.metadata !== 'object' || args.metadata === null || Object.keys(args.metadata as Record<string, unknown>).length === 0 ? {} : { metadata: args.metadata as Record<string, string> }),
       }, exec.signal);
-      // 轮次全局编号：同一轮内与 kb_ask 连续、同一 chunk 复用同号；无
-      // 会话键（不应发生于 Harness 会话）时退回 per-call 序号。
       const sessionId = sessionKeyOf(exec);
-      const numbering = sessionId === undefined
-        ? undefined
-        : (ordinal: number) => {
-            const citation = citations[ordinal - 1];
-            return citation ? citationRegistry.assign(sessionId, chunkKeyOf(citation)) : ordinal;
-          };
-      const { citations: bounded, truncated } = presentCitations(citations, numbering);
+      const toolCallId = (exec as { callId?: string }).callId;
+      const rawItems = citations.map((citation) => ({
+        kb_id: args.kb_id,
+        collection_id: args.kb_id,
+        document_id: citation.documentId,
+        document_name: citation.name,
+        chunk_id: citation.chunkId,
+        ...(citation.location === undefined ? {} : { location: citation.location }),
+        excerpt: boundText(citation.excerpt, CITATION_EXCERPT_LIMIT),
+        score: citation.score,
+      }));
+      const registered: readonly CitationCandidate[] = sessionId === undefined
+        ? rawItems.map((item, idx) => ({ ...item, handle: `r${idx + 1}` }))
+        : kb.citationStore.registerToolCandidates(sessionId, toolCallId, rawItems, chunkKeyOf);
+      const { citations: bounded, truncated } = presentCitations(citations, (ordinal) => registered[ordinal - 1]?.handle ?? `r${ordinal}`);
       return {
         kb_id: args.kb_id,
         query: args.text,
@@ -624,7 +654,7 @@ export function registerKbTools(ctx: Context): void {
 
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'kb_ask',
-    description: '在一个知识库内提问，返回带编号引用的可引用上下文（检索拼装语义：服务侧不生成答案文本，答案由你基于 context 与 [n] 引用撰写）。引用纪律：正文每个结论后紧跟 [n] 标注，n 与 context 中的编号一一对应；编号是本轮全局编号——本轮多次检索/问答连续编号，同一片段复用同一编号，正文标注必须使用返回的编号，不要自创。不要在正文末尾另写「信息来源」清单，客户端会在回答结束后自动展示本轮来源。同一会话中的多次提问自动归并到同一问答会话（无需传 sessionId）；需要新会话请让用户在知识库页面操作。引用过多时 citations 截断为摘要与 chunk 引用路径并置 truncated=true。',
+    description: '在一个知识库内提问，返回带短句柄（如 [^r1]）的可引用上下文（检索拼装语义：答案由你撰写）。正文每个结论后原样附上对应句柄，系统会在落定时自动按首次出现顺序重编号为 [1]..[m]；不要编造不存在的句柄，也不要在正文末尾另写「信息来源」清单。同一会话中的多次提问自动归并到同一问答会话。引用过多时置 truncated=true。',
     parameters: {
       kb_id: KB_ID_PARAM,
       text: { type: 'string', required: true, description: '问题。' },
@@ -648,6 +678,7 @@ export function registerKbTools(ctx: Context): void {
               type: 'object',
               additionalProperties: false,
               properties: {
+                handle: { type: 'string', required: true },
                 index: { type: 'integer', required: true },
                 document_id: { type: 'string', required: true },
                 document_name: { type: 'string', required: true },
@@ -668,32 +699,58 @@ export function registerKbTools(ctx: Context): void {
       presentationMeta: (_args, value) => {
         const result = value as Record<string, any>;
         return {
+          version: 2,
           count: result.count,
           truncated: result.truncated,
           kb_id: result.kb_id,
           session_id: result.session_id,
           query: result.question,
-          numbering: 'turn',
+          candidates: citationSources(result.citations as PresentCitation[], String(result.kb_id ?? _args.kb_id)),
           sources: citationSources(result.citations as PresentCitation[], String(result.kb_id ?? _args.kb_id)),
         };
       },
     },
     presentResult: presentCitationsResult('KB 问答', '问答', 'KB 问答失败。'),
     async execute(args, exec) {
+      const kb = ctx.workdshKnowledge as KnowledgeManager;
       const current = await actor(ctx, exec);
-      // 轮次全局编号：编号随 citations 在 assembleAnswer 内分配（context
-      // 与 sources 同号），ask 返回后按同 chunkKey 再取一次（幂等）写入投影。
       const sessionId = sessionKeyOf(exec);
-      const numbering = sessionId === undefined
-        ? undefined
-        : (citation: KbCitation) => citationRegistry.assign(sessionId, chunkKeyOf(citation));
-      const answer = await (ctx.workdshKnowledge as KnowledgeManager).ask(current, {
+      const toolCallId = (exec as { callId?: string }).callId;
+      const assignedByKey = new Map<string, string>();
+      const labelOf = (citation: KbCitation, ordinal: number): string => {
+        const key = citation.chunkId || `${citation.documentId}\u0000${citation.location ?? ''}`;
+        if (sessionId === undefined) return `[^r${ordinal}]`;
+        const cached = assignedByKey.get(key);
+        if (cached) return `[^${cached}]`;
+        const [registered] = kb.citationStore.registerToolCandidates(
+          sessionId,
+          toolCallId,
+          [{
+            kb_id: args.kb_id,
+            collection_id: args.kb_id,
+            document_id: citation.documentId,
+            document_name: citation.name,
+            chunk_id: citation.chunkId,
+            ...(citation.location === undefined ? {} : { location: citation.location }),
+            excerpt: boundText(citation.excerpt, CITATION_EXCERPT_LIMIT),
+            score: citation.score,
+          }],
+          chunkKeyOf,
+        );
+        const handle = registered?.handle ?? `r${ordinal}`;
+        assignedByKey.set(key, handle);
+        return `[^${handle}]`;
+      };
+      const answer = await kb.ask(current, {
         kbId: args.kb_id,
         text: args.text,
         ...(args.top_k === undefined ? {} : { topK: args.top_k }),
-      }, undefined, exec.signal, numbering === undefined ? undefined : { numbering });
-      const indices = answer.citations.map((citation) => (numbering ? numbering(citation) : 0));
-      const { citations: bounded, truncated } = presentCitations(answer.citations, indices.length === 0 || numbering === undefined ? undefined : (ordinal) => indices[ordinal - 1] ?? ordinal);
+      }, undefined, exec.signal, { labelOf });
+      const handles = answer.citations.map((citation, idx) => {
+        const key = citation.chunkId || `${citation.documentId}\u0000${citation.location ?? ''}`;
+        return assignedByKey.get(key) ?? `r${idx + 1}`;
+      });
+      const { citations: bounded, truncated } = presentCitations(answer.citations, (ordinal) => handles[ordinal - 1] ?? `r${ordinal}`);
       return {
         kb_id: args.kb_id,
         session_id: answer.sessionId,

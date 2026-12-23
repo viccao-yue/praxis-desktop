@@ -103,7 +103,7 @@ test('normalizeChunkConfig applies WeKnora defaults and the overlap clamp', () =
   assert.equal(normalizeChunkConfig({ size: ABSOLUTE_CHUNK_SIZE_CEILING, overlap: 3750 }).overlap, 3750, 'the exact ceiling stays valid');
   assert.equal(normalizeChunkConfig({ tokenLimit: 100 }).tokenLimit, 100);
   assert.equal(normalizeIngestRuleInput(undefined).maxBytes, 50 * 1024 * 1024);
-  assert.deepEqual(defaultIngestRuleInput().formats, ['.md', '.txt', '.html', '.pdf', '.docx', '.pptx']);
+  assert.deepEqual(defaultIngestRuleInput().formats, ['.md', '.markdown', '.txt', '.html', '.htm', '.pdf', '.docx', '.pptx', '.csv', '.xlsx']);
 });
 
 test('normalizeChunkConfig rejects sizes beyond 7500 and malformed separators', () => {

@@ -35,11 +35,12 @@ await build({
     'pdfjs-dist': pdfjs,
     'pdfjs-dist/legacy/build/pdf.mjs': pdfjs,
     'pdfjs-dist/legacy/build/pdf.worker.mjs': pdfjsWorker,
-    'workdsh-converters': resolve('workdsh-converters'),
+    'workdsh-asset-core': resolve('workdsh-asset-core'),
+    'workdsh-asset-core/formats': resolve('workdsh-asset-core/formats'),
     jszip: resolve('jszip'),
   },
   legalComments: 'none',
-  // 内联的 CJS 依赖（`workdsh-tabular` → exceljs 等）在 ESM 产物里的动态 require
+  // 内联的 CJS 依赖（`workdsh-asset-core` → exceljs 等）在 ESM 产物里的动态 require
   // 必须桥接到 createRequire，否则运行时抛
   // `Dynamic require of "crypto" is not supported`（official-writing 同款 banner）。
   banner: {

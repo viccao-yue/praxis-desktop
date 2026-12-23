@@ -94,4 +94,18 @@ export const GB9704_TEMPLATE: DocTemplate = {
       { kind: 'cc', text: '抄送：省动物疫病预防控制中心、各有关单位。' },
     ],
   },
+  draftRecipe: {
+    scenario: '正式红头发文、通知、请示、批复等对外行文',
+    defaultDocType: 'notice',
+    coreElements: [
+      '标题（发文机关/事由/文种）',
+      '发文机关标志与发文字号（如 粤农农〔2026〕XX号）',
+      '主送机关',
+      '正文要点（背景依据、具体事项、工作要求）',
+      '落款署名与成文日期',
+      '可选：密级/紧急程度、签发人、附件说明、抄送',
+    ],
+    templateOptions: ['启用电子红头（红色发文机关标志 + 发文字号 + 通栏红线）', '关闭套红头留白'],
+    attachmentHint: '如当前会话已附带 Word / PDF / Excel / CSV 材料，请先读取或计算核对附件关键内容与数据后再起草，并保留准确出处。',
+  },
 };

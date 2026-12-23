@@ -108,12 +108,12 @@ export class QaService {
     question: string,
     citations: readonly KbCitation[],
     sessionId: string,
-    numbering?: (citation: KbCitation, ordinal: number) => number,
+    labelOf?: (citation: KbCitation, ordinal: number) => string,
   ): KbAnswer {
     const context = citations
       .map((citation, index) => {
-        const label = numbering ? numbering(citation, index + 1) : index + 1;
-        return `[${label}] ${citation.name}${citation.location ? ` · ${citation.location}` : ''}\n${citation.excerpt}`;
+        const label = labelOf ? labelOf(citation, index + 1) : `[${index + 1}]`;
+        return `${label} ${citation.name}${citation.location ? ` · ${citation.location}` : ''}\n${citation.excerpt}`;
       })
       .join('\n\n');
     return { question, context, citations, sessionId };

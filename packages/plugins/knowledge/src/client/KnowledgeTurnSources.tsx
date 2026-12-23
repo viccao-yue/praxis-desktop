@@ -1,111 +1,54 @@
 import * as React from 'react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client';
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import { saveBlob, saveDownloadedFile, type DownloadedFile } from './download.js';
+import type { CompiledTurnCitationsDto } from './management.js';
 
 /**
- * 一轮回答结束后的「信息来源」显示框。
+ * 一轮回答结束后的「信息来源」显示框（B5-003）。
  *
- * 落点是官方 list Slot `conversation.chat.turnTail`
- * （`@deepseek-ai/dsh-client-ui-chat` 的 slots.d.ts），渲染在 `TurnTailNodeView`
- * 内、复制/分支按钮行之前：即回答正文之后、整轮最末尾。只有本轮真正调用过
- * `kb_search`/`kb_ask` 且带来源时才有内容，否则返回 null。
+ * 新轮次（`meta.version === 2`）：
+ * - 直接消费 Host 落定端 `citation-compiler.ts` 编译并持久化的权威映射
+ *   （`sources` 严格 `1..m`，`unusedCandidates` 收进默认折叠区且**不带主编号**，
+ *   `invalidHandles` 显性告警）。
+ * - 正文、来源框、复制正文+来源、导出 Markdown 四处 100% 同源；不再正则猜旧号、
+ *   不再拼凑 `orphans`、不再有 `numbering: 'turn'` 双轨逻辑。
  *
- * M2 优化三（引用一一对应）改了这里的三件事：
- * 1. **以正文为准**：先扫本轮助手回答正文里实际出现的 `[n]`，按出现顺序取去重集合；
- *    来源框按这个集合展示「正文已引用」——正文只引 `[1][2]` 时，底部不再堆 8 条。
- * 2. **其余折叠**：检索到但正文没引用的片段收进默认折叠的「其他参考检索结果」，
- *    信息不丢，但一眼看上去与正文对得上。
- * 3. **直连原件**：每条来源带 `kb_id` / `document_id`，可以当场下载原件
- *    （原件在共享存储里，别人的上传同样可取）。
- *
- * 数据只来自本轮工具结果的 `meta`（`output.presentationMeta` 的持久化投影，
- * 实时与回放同一份），组件不查任何服务、不持有第二份执行状态。
- *
- * M2ex-bc 在这里补的两件事（正文与来源必须一起走）：
- * - **(b) 来源随正文带走**：`composeAnswerWithSources` 把正文原文与尾注拼成一份纯文本，
- *   「复制正文 + 来源」与「导出 Markdown」都只调它——来源一律由本轮 meta 现算，
- *   不让模型补写清单（prompt 正在禁止它），也不触发任何一次模型调用。
- * - **(c) 孤儿编号可见**：正文写了 `[7]` 而本轮 meta 里没有 7，`orphans` 就非空，
- *   框里出提示、尾注里带一行注、本轮一条来源都没有时也仍渲染一张提示卡。
- *   判定放在这里（客户端）是因为 Host 没有「这一轮最终给用户看的正文」这个稳定时点，
- *   而客户端同时持有正文与本轮来源，且回放同源。
+ * 历史老会话（无 `meta.version === 2`）：
+ * - 仅做安全只读回放（按持久化 `index` 排序原样展示），绝不崩溃。
  */
 export interface KnowledgeSourceItem {
-  readonly index: number;
+  readonly index?: number;
+  readonly handle?: string;
   readonly document_name: string;
   readonly location?: string;
   readonly chunk_id: string;
-  /** 片段；alpha.9 及更早的结果没有该字段。 */
   readonly excerpt?: string;
-  /** 所属知识库（M2 起）；缺省表示历史 meta，下载按钮不出现。 */
   readonly kb_id?: string;
-  /** 原文件 id（M2 起）；与 `kb_id` 成对使用。 */
   readonly document_id?: string;
 }
 
 export interface KnowledgeSourceMeta {
+  readonly version?: number;
   readonly count: number;
   readonly truncated: boolean;
   readonly query?: string;
-  /** `turn`＝index 是会话轮次内全局编号，客户端不重排；缺省为历史 per-call 编号。 */
-  readonly numbering?: 'turn';
+  readonly candidates?: readonly KnowledgeSourceItem[];
   readonly sources: readonly KnowledgeSourceItem[];
 }
 
-/** 参与来源显示框的知识库数据工具（与工具注册名一致）。 */
 export const KB_SOURCE_TOOL_NAMES = ['kb_search', 'kb_ask'] as const;
-
-/** 折叠态显示的行数（需求：片段默认三行）。 */
 export const SOURCE_PREVIEW_LINES = 3;
-
-/** 未展开时列表可见的条目数；超出部分在框内滚动。 */
 export const SOURCE_VISIBLE_ITEMS = 4;
-
-/**
- * 单条折叠态的高度：上下内边距 8+8、标题一行 18、片段三行 18×3，外加
- * 片段上边距 2（见 {@link sourceCardCss}）。列表高度按纯 CSS 的同一组
- * 数值推导，展开某条后由列表自身滚动，不再撑高整页。
- */
 export const SOURCE_ITEM_HEIGHT = 8 + 18 + 2 + SOURCE_PREVIEW_LINES * 18 + 8;
-
-/** 列表最大高度：4 条折叠态条目 + 条目之间的 1px 分隔线。 */
 export const SOURCE_LIST_MAX_HEIGHT = SOURCE_VISIBLE_ITEMS * SOURCE_ITEM_HEIGHT + (SOURCE_VISIBLE_ITEMS - 1);
 
-/**
- * 从回答正文里抽出实际出现的引用编号。
- *
- * 只认 `[n]`（`n` 为 1–999 的十进制数字）：这是 `kb_search`/`kb_ask` 的工具说明
- * 里要求模型使用的写法。`[1][3]` 并列、句中夹带都按出现顺序收集，重复只留一次。
- * Markdown 链接 `[文字](url)`、脚注式上标都不匹配（前者的方括号里没有纯数字）。
- *
- * @param text 本轮助手回答的正文文本（多块拼接后传入）。
- * @returns 去重后的引用编号，按正文出现顺序。
- */
-export function citedIndices(text: string): number[] {
-  const seen = new Set<number>();
-  const ordered: number[] = [];
-  for (const match of text.matchAll(/\[(\d{1,3})\]/g)) {
-    const value = Number(match[1]);
-    if (!Number.isInteger(value) || value <= 0 || seen.has(value)) continue;
-    seen.add(value);
-    ordered.push(value);
-  }
-  return ordered;
-}
-
-/** 正文块的判别字段（只读这两个，别的一律不看）。 */
 interface BlockLike {
   readonly kind?: string;
   readonly text?: unknown;
 }
 
-/**
- * 从任意带 `blocks` 的载荷里取正文文本块。
- *
- * 形状不符一律跳过：宁可少认一个引用，也不能因为一次官方形状变化把来源框打崩。
- */
 function textOfBlocks(holder: unknown): string[] {
   const blocks = (holder as { readonly blocks?: readonly BlockLike[] } | null | undefined)?.blocks;
   if (!Array.isArray(blocks)) return [];
@@ -116,35 +59,18 @@ function textOfBlocks(holder: unknown): string[] {
   return parts;
 }
 
-/**
- * 一条 assistant chat 行的正文。
- *
- * 官方 `AssistantChatData` 的 `blocks` 标称「流式与落定共用」，但落定行同时带一份
- * `finalNode`（durable 的 AssistantMessageNode），实测正文可能只在后者上。按"谁有
- * 内容用谁"取，绝不把两份拼起来（同一个回答会重复一遍）。
- */
 function textOfAssistantData(data: unknown): string[] {
   const direct = textOfBlocks(data);
   if (direct.length > 0) return direct;
   return textOfBlocks((data as { readonly finalNode?: unknown } | null | undefined)?.finalNode);
 }
 
-/**
- * 本轮助手回答的正文（把该轮所有 assistant 节点的 `kind: 'text'` 块拼起来）。
- *
- * 三条来源，按"最贴近渲染的"顺序取，取到就不往下走：
- * 1. 本轮 chat 节点（`visibility` 可见与隐藏都算）的 `data.blocks` / `data.finalNode.blocks`；
- * 2. 快照的 `legacy` 投影（同一份事件派生的 durable 对话节点，`blocks` 直接挂在节点上）——
- *    chat 行的 `blocks` 在某些版本里只服务流式，落定后只剩 `finalNode`，这条兜底；
- * 3. 都没有就返回空串（调用方据此判断"正文还没写出来"）。
- */
 export function answerTextOf(snapshot: ChatSnapshot, turn: number): string {
   const parts: string[] = [];
   let tailClosing: unknown;
   for (const key of snapshot.locations.getTurn(turn)) {
     const node = snapshot.nodes.get(key);
     if (node === undefined) continue;
-    // DSH 0.2.2-rc.5 emits `assistant-step`; retain `assistant` for older/test snapshots.
     if (node.kind === 'assistant' || node.kind === 'assistant-step') {
       parts.push(...textOfAssistantData(node.data));
     } else if (node.kind === 'turn-tail') {
@@ -165,50 +91,16 @@ export function answerTextOf(snapshot: ChatSnapshot, turn: number): string {
   return parts.join('\n');
 }
 
-/** 来源框的两段投影：正文已引用（按正文编号顺序）与其余检索结果。 */
-export interface SplitSources {
-  readonly cited: readonly KnowledgeSourceItem[];
-  readonly other: readonly KnowledgeSourceItem[];
-}
-
-/**
- * 按正文实际引用把来源分成两段。
- *
- * - `cited`：正文出现过的编号，**顺序跟随正文**（[2] 先出现就排前面），编号对不上
- *   任何来源的条目直接丢弃（正文引了 `[7]` 但没有第 7 条来源，说明检索结果被截断过，
- *   不该凭空造一条）。
- * - `other`：剩下的按原编号顺序进折叠区。
- *
- * @param sources 合并后的来源清单。
- * @param indices 正文里出现的引用编号（{@link citedIndices}）。
- */
-export function splitSources(sources: readonly KnowledgeSourceItem[], indices: readonly number[]): SplitSources {
-  const byIndex = new Map<number, KnowledgeSourceItem>();
-  for (const source of sources) byIndex.set(source.index, source);
-  const cited: KnowledgeSourceItem[] = [];
-  const citedSet = new Set<number>();
-  for (const index of indices) {
-    const source = byIndex.get(index);
-    if (source === undefined || citedSet.has(index)) continue;
-    cited.push(source);
-    citedSet.add(index);
-  }
-  const other = sources.filter((source) => !citedSet.has(source.index));
-  return { cited, other };
-}
-
-/** 从工具结果 `meta` 里安全取出可渲染的来源清单；形状不符返回 null。 */
-export function readSourceMeta(meta: unknown): KnowledgeSourceMeta | null {
-  if (meta === null || typeof meta !== 'object') return null;
-  const value = meta as Record<string, unknown>;
-  if (typeof value.count !== 'number' || !Array.isArray(value.sources)) return null;
-  const sources: KnowledgeSourceItem[] = [];
-  for (const raw of value.sources) {
+function readSourceItems(rawList: unknown): KnowledgeSourceItem[] {
+  if (!Array.isArray(rawList)) return [];
+  const items: KnowledgeSourceItem[] = [];
+  for (const raw of rawList) {
     if (raw === null || typeof raw !== 'object') continue;
     const item = raw as Record<string, unknown>;
-    if (typeof item.index !== 'number' || typeof item.document_name !== 'string') continue;
-    sources.push({
-      index: item.index,
+    if (typeof item.document_name !== 'string') continue;
+    items.push({
+      ...(typeof item.index === 'number' ? { index: item.index } : {}),
+      ...(typeof item.handle === 'string' ? { handle: item.handle } : {}),
       document_name: item.document_name,
       ...(typeof item.location === 'string' ? { location: item.location } : {}),
       chunk_id: typeof item.chunk_id === 'string' ? item.chunk_id : '',
@@ -217,22 +109,28 @@ export function readSourceMeta(meta: unknown): KnowledgeSourceMeta | null {
       ...(typeof item.document_id === 'string' ? { document_id: item.document_id } : {}),
     });
   }
+  return items;
+}
+
+export function readSourceMeta(meta: unknown): KnowledgeSourceMeta | null {
+  if (meta === null || typeof meta !== 'object') return null;
+  const value = meta as Record<string, unknown>;
+  if (typeof value.count !== 'number' || !Array.isArray(value.sources)) return null;
   return {
+    ...(typeof value.version === 'number' ? { version: value.version } : {}),
     count: value.count,
     truncated: value.truncated === true,
     ...(typeof value.query === 'string' ? { query: value.query } : {}),
-    ...(value.numbering === 'turn' ? { numbering: 'turn' as const } : {}),
-    sources,
+    ...(Array.isArray(value.candidates) ? { candidates: readSourceItems(value.candidates) } : {}),
+    sources: readSourceItems(value.sources),
   };
 }
 
-/** 一条已落定的知识库工具结果（本轮）。 */
 export interface KnowledgeToolResult {
   readonly name: string | null;
   readonly meta: unknown;
 }
 
-/** 结构化读取工具根节点所需的判别字段（不 import 官方客户端运行时）。 */
 interface ToolRootLike {
   readonly kind: string;
   readonly name?: string;
@@ -240,76 +138,12 @@ interface ToolRootLike {
   readonly meta?: unknown;
 }
 
-/**
- * 合并本轮所有知识库工具结果的来源。
- *
- * 工具结果 meta 带 `numbering: 'turn'` 时，`index` 已是会话轮次内
- * 全局编号（Host 侧注册表分配：多次检索/问答连续、同一 chunk 复用同号），这
- * 里只按 chunk 去重并按 index 排序——正文 [n] 与来源框【n】由同一编号保证
- * 一致，客户端不再重排。
- *
- * 历史路径（无标记，升级前的 meta）：各调用各自从 [1] 起编号，按出现顺序
- * 重排为 1..n（旧行为不变，回放兼容）。
- */
-export function collectTurnSources(results: readonly KnowledgeToolResult[]): KnowledgeSourceItem[] {
-  const metas: KnowledgeSourceMeta[] = [];
-  for (const result of results) {
-    if (result.name === null || !(KB_SOURCE_TOOL_NAMES as readonly string[]).includes(result.name)) continue;
-    const meta = readSourceMeta(result.meta);
-    if (meta === null) continue;
-    metas.push(meta);
-  }
-  const turnNumbered = metas.some((meta) => meta.numbering === 'turn');
-  const seen = new Set<string>();
-  const merged: KnowledgeSourceItem[] = [];
-  for (const meta of metas) {
-    for (const source of meta.sources) {
-      const key = source.chunk_id === '' ? `${source.document_name}\u0000${source.location ?? ''}` : source.chunk_id;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push(turnNumbered ? source : { ...source, index: merged.length + 1 });
-    }
-  }
-  if (turnNumbered) merged.sort((left, right) => left.index - right.index);
-  return merged;
-}
-
-/**
- * 本轮最终来源 = 合并后的来源 + 正文实际引用集合。
- *
- * 这两者必须一起算：只按来源渲染会把没引用的堆在底部，只按正文渲染会丢掉
- * 「检索到了但没引用」的信息。`sameSources` 的等值比较也建立在这份组合上。
- */
-export interface TurnSourceView {
-  /** 本轮正文原文（多块拼接），复制/导出以它为准。 */
-  readonly text: string;
-  readonly all: readonly KnowledgeSourceItem[];
-  readonly cited: readonly KnowledgeSourceItem[];
-  readonly other: readonly KnowledgeSourceItem[];
-  /**
-   * 正文引用、但本轮来源里根本没有的编号，升序。
-   *
-   * 来源被截断、模型自创编号、或检索为空仍然标号，都会落进这里。它们不是来源
-   * 条目（不凭空造一条），只用于提示与尾注里的那行注。
-   */
-  readonly orphans: readonly number[];
-  /**
-   * 本轮是否真的调用过知识库检索工具。
-   *
-   * 孤儿提示要靠它兜底：没勾知识库的普通对话里，模型为别的东西写 `[1]` 很常见，
-   * 那种情况与本轮检索无关，不该弹「不存在的编号」。
-   */
-  readonly searched: boolean;
-}
-
-/** 本轮已落定的工具结果，供 {@link collectTurnSources} 合并。 */
 function toolResultsOf(snapshot: ChatSnapshot, turn: number): KnowledgeToolResult[] {
   const results: KnowledgeToolResult[] = [];
   for (const key of snapshot.locations.getTurn(turn)) {
     const node = snapshot.nodes.get(key);
     if (node === undefined || node.kind !== 'tool-call') continue;
     const root = (node.data as { readonly root?: ToolRootLike }).root;
-    // 官方 `isSettledTool` 的判定，这里直接比较判别字段以免把官方客户端整包打进本插件。
     if (root === undefined || root.kind !== 'tool-result') continue;
     const toolName = root.call?.name ?? (typeof root.name === 'string' && root.name !== '' ? root.name : null);
     results.push({ name: toolName, meta: root.meta });
@@ -317,24 +151,99 @@ function toolResultsOf(snapshot: ChatSnapshot, turn: number): KnowledgeToolResul
   return results;
 }
 
-/** 纯函数版本：给定快照与轮次算出整份视图（测试直接打这个）。 */
-export function turnSourceView(snapshot: ChatSnapshot, turn: number): TurnSourceView {
-  const text = answerTextOf(snapshot, turn);
-  const results = toolResultsOf(snapshot, turn);
-  const all = collectTurnSources(results);
-  const indices = citedIndices(text);
-  const { cited, other } = splitSources(all, indices);
-  const known = new Set(all.map((source) => source.index));
-  const orphans = indices.filter((index) => !known.has(index)).sort((left, right) => left - right);
-  const searched = results.some(
-    (result) => result.name !== null && (KB_SOURCE_TOOL_NAMES as readonly string[]).includes(result.name),
-  );
-  return { text, all, cited, other, orphans, searched };
+export interface TurnSourceView {
+  readonly text: string;
+  readonly mode: 'compiled' | 'legacy';
+  readonly cited: readonly KnowledgeSourceItem[];
+  readonly other: readonly KnowledgeSourceItem[];
+  readonly invalidHandles: readonly string[];
+  readonly searched: boolean;
+  readonly sessionId?: string;
 }
 
-/** 选择器等值：内容不变时保持上一次引用，避免无意义重渲染。 */
+/**
+ * 纯函数视图投影：
+ * - 当传入权威 `compiled` 记录（Host `citation-compiler.ts` 产物）时，直接使用 `sources` / `unusedCandidates` / `invalidHandles`。
+ * - 当 `meta.version === 2` 但 `compiled` 尚未加载时，暂将候选放入折叠区（不赋主编号）。
+ * - 历史老会话（无 `version: 2`）：安全只读回放，按持久化 `index` 排序展示。
+ */
+export function turnSourceView(
+  snapshot: ChatSnapshot,
+  turn: number,
+  compiled?: CompiledTurnCitationsDto,
+): TurnSourceView {
+  const text = answerTextOf(snapshot, turn);
+  const results = toolResultsOf(snapshot, turn);
+  const metas: KnowledgeSourceMeta[] = [];
+  let searched = false;
+  for (const result of results) {
+    if (result.name === null || !(KB_SOURCE_TOOL_NAMES as readonly string[]).includes(result.name)) continue;
+    searched = true;
+    const meta = readSourceMeta(result.meta);
+    if (meta !== null) metas.push(meta);
+  }
+
+  if (compiled) {
+    return {
+      text,
+      mode: 'compiled',
+      cited: compiled.sources,
+      other: compiled.unusedCandidates,
+      invalidHandles: compiled.invalidHandles,
+      searched: true,
+    };
+  }
+
+  const isV2 = metas.some((meta) => meta.version === 2);
+  if (isV2) {
+    const seen = new Set<string>();
+    const candidates: KnowledgeSourceItem[] = [];
+    for (const meta of metas) {
+      for (const item of meta.candidates ?? meta.sources) {
+        const key = item.handle || item.chunk_id || `${item.document_name}\u0000${item.location ?? ''}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        candidates.push({
+          ...item,
+          index: undefined, // 未编译候选绝不占主编号
+        });
+      }
+    }
+    return {
+      text,
+      mode: 'compiled',
+      cited: [],
+      other: candidates,
+      invalidHandles: [],
+      searched,
+    };
+  }
+
+  // 历史老会话只读回放：不做正则猜号、不做双轨重排。
+  const seen = new Set<string>();
+  const legacyItems: KnowledgeSourceItem[] = [];
+  for (const meta of metas) {
+    for (const item of meta.sources) {
+      const key = item.chunk_id === '' ? `${item.document_name}\u0000${item.location ?? ''}` : item.chunk_id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      legacyItems.push(item);
+    }
+  }
+  legacyItems.sort((a, b) => (a.index ?? Number.MAX_SAFE_INTEGER) - (b.index ?? Number.MAX_SAFE_INTEGER));
+  return {
+    text,
+    mode: 'legacy',
+    cited: legacyItems,
+    other: [],
+    invalidHandles: [],
+    searched,
+  };
+}
+
 function sameSource(left: KnowledgeSourceItem, right: KnowledgeSourceItem): boolean {
   return left.index === right.index
+    && left.handle === right.handle
     && left.chunk_id === right.chunk_id
     && left.document_name === right.document_name
     && left.location === right.location
@@ -345,24 +254,14 @@ function sameSource(left: KnowledgeSourceItem, right: KnowledgeSourceItem): bool
 
 function sameView(left: TurnSourceView, right: TurnSourceView): boolean {
   if (left === right) return true;
-  // 正文参与比较：复制/导出读的就是它，正文变了而来源没变也必须重渲染。
-  if (left.text !== right.text || left.searched !== right.searched) return false;
-  if (left.orphans.length !== right.orphans.length) return false;
-  if (left.orphans.some((value, index) => value !== right.orphans[index])) return false;
+  if (left.text !== right.text || left.searched !== right.searched || left.mode !== right.mode) return false;
+  if (left.invalidHandles.length !== right.invalidHandles.length) return false;
+  if (left.invalidHandles.some((value, idx) => value !== right.invalidHandles[idx])) return false;
   if (left.cited.length !== right.cited.length || left.other.length !== right.other.length) return false;
-  return left.cited.every((source, index) => sameSource(source, right.cited[index]!))
-    && left.other.every((source, index) => sameSource(source, right.other[index]!));
+  return left.cited.every((source, idx) => sameSource(source, right.cited[idx]!))
+    && left.other.every((source, idx) => sameSource(source, right.other[idx]!));
 }
 
-// ── 尾注：来源随正文带走 ────────────────────────────────────────────────────
-
-/**
- * 位置字段拍平成一行。
- *
- * meta 的 `location` 是片段所在标题的面包屑（文档没有标题、或片段在标题之前时
- * 整条缺省），可能多行且带 `#`：原样拼进尾注会把一行拆成几行。这里剥掉标题记号，
- * 用 ` › ` 连成一段。缺省时返回空串，由调用方决定「只写文件名」。
- */
 export function flattenLocation(location: string | undefined): string {
   if (location === undefined) return '';
   return location
@@ -372,52 +271,37 @@ export function flattenLocation(location: string | undefined): string {
     .join(' › ');
 }
 
-/** 尾注一行：`[1] 预案.md，第 3 片段`；没有位置字段时只写文件名，不留空逗号。 */
 export function citationLine(source: KnowledgeSourceItem): string {
   const place = flattenLocation(source.location);
-  return place === '' ? `[${source.index}] ${source.document_name}` : `[${source.index}] ${source.document_name}，${place}`;
+  const label = typeof source.index === 'number' ? `[${source.index}] ` : '';
+  return place === '' ? `${label}${source.document_name}` : `${label}${source.document_name}，${place}`;
 }
 
-/** `[7]、[9]`：提示语与尾注注脚共用的编号写法。 */
-export function orphanList(orphans: readonly number[]): string {
-  return orphans.map((index) => `[${index}]`).join('、');
+export function invalidHandleNotice(handles: readonly string[]): string {
+  return `已移除不存在的引用句柄：${handles.map((h) => `[^${h}]`).join('、')}`;
 }
 
-/** 来源框顶部那条提示的文案。 */
-export function orphanNotice(orphans: readonly number[]): string {
-  return `正文引用了本次检索里不存在的编号 ${orphanList(orphans)}`;
-}
-
-/**
- * 尾注：已引用来源清单（编号升序）+ 孤儿编号那行注。
- *
- * - 只列正文**真正引用**的编号（与框里「正文已引用」同一集合），按编号升序；
- *   正文一个编号都没引用时不附尾注（零引用就没有东西可带）。
- * - 不带 `kb_id`/`document_id`：导出物是给人读的，id 是噪声。
- * - 不带片段正文：片段可能很长、也可能含内部信息，要原文去点框里的原件。
- * - 孤儿那行必须写进尾注：带走之后界面上的提示就丢了，拿到文件的人只会看到一个
- *   对不上任何条目的编号。
- */
-export function buildCitationAppendix(cited: readonly KnowledgeSourceItem[], orphans: readonly number[]): string {
+export function buildCitationAppendix(
+  cited: readonly KnowledgeSourceItem[],
+  invalidHandles: readonly string[] = [],
+): string {
   const blocks: string[] = [];
-  const lines = [...cited].sort((left, right) => left.index - right.index).map(citationLine);
+  const lines = [...cited]
+    .sort((left, right) => (left.index ?? Number.MAX_SAFE_INTEGER) - (right.index ?? Number.MAX_SAFE_INTEGER))
+    .map(citationLine);
   if (lines.length > 0) blocks.push(['参考来源', ...lines].join('\n'));
-  if (orphans.length > 0) blocks.push(`注：正文中的 ${orphanList(orphans)} 不存在于本次检索来源。`);
+  if (invalidHandles.length > 0) blocks.push(`注：${invalidHandleNotice(invalidHandles)}，未伪造来源条目。`);
   return blocks.join('\n\n');
 }
 
-/** 复制与导出共用的完整文本：正文原文 + 尾注（无尾注时就是正文本身）。 */
-export function composeAnswerWithSources(view: Pick<TurnSourceView, 'text' | 'cited' | 'orphans'>): string {
+export function composeAnswerWithSources(
+  view: Pick<TurnSourceView, 'text' | 'cited' | 'invalidHandles'>,
+): string {
   const body = view.text.replace(/\s+$/, '');
-  const appendix = buildCitationAppendix(view.cited, view.orphans);
+  const appendix = buildCitationAppendix(view.cited, view.invalidHandles);
   return appendix === '' ? body : `${body}\n\n---\n\n${appendix}`;
 }
 
-/**
- * 导出文件名：正文首行（去掉 Markdown 记号与文件系统非法字符、截 40 字）+ 时间戳。
- *
- * 首行为空或全是记号时退回「回答」。带时间戳是为了同一轮导出多次不互相覆盖。
- */
 export function answerExportName(text: string, at: Date = new Date()): string {
   const firstLine = text.split('\n').map((line) => line.trim()).find((line) => line.length > 0) ?? '';
   const title = firstLine
@@ -433,7 +317,6 @@ export function answerExportName(text: string, at: Date = new Date()): string {
   return `${title === '' ? '回答' : title}-${stamp}.md`;
 }
 
-/** 写剪贴板：只走 `navigator.clipboard`，失败就提示手动选中，不做 `execCommand` 兼容层。 */
 async function copyText(text: string): Promise<boolean> {
   if (typeof navigator === 'undefined' || navigator.clipboard === undefined) return false;
   try {
@@ -444,14 +327,21 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-/** 下载原件所需的客户端面（由 `client.tsx` 经 slot inject 注入）。 */
 export interface KnowledgeSourceHost {
   downloadDocument?: (kbId: string, documentId: string) => Promise<DownloadedFile>;
+  loadCompiledTurns?: (sessionId: string) => Promise<readonly CompiledTurnCitationsDto[]>;
 }
 
 async function saveOriginal(host: KnowledgeSourceHost, source: KnowledgeSourceItem): Promise<void> {
   if (host.downloadDocument === undefined || source.kb_id === undefined || source.document_id === undefined) return;
   saveDownloadedFile(await host.downloadDocument(source.kb_id, source.document_id));
+}
+
+function sessionIdOfSnapshot(snapshot: ChatSnapshot): string | undefined {
+  const raw = (snapshot as unknown as { readonly sessionId?: unknown; readonly id?: unknown });
+  if (typeof raw?.sessionId === 'string' && raw.sessionId) return raw.sessionId;
+  if (typeof raw?.id === 'string' && raw.id) return raw.id;
+  return undefined;
 }
 
 export const sourceCardCss = `
@@ -488,8 +378,15 @@ const turnActionCss = `
 .wd-kb-turn-action[data-state="failed"]{color:var(--dsw-alias-status-danger-label,#b3261e)}
 `;
 
-/** 单条来源：标题一行 + 三行片段，点击（Enter/Space）展开全文；右侧「原件」直取原文件。 */
-function SourceItem({ source, host }: { source: KnowledgeSourceItem; host: KnowledgeSourceHost }): React.ReactElement {
+function SourceItem({
+  source,
+  host,
+  numbered,
+}: {
+  source: KnowledgeSourceItem;
+  host: KnowledgeSourceHost;
+  numbered: boolean;
+}): React.ReactElement {
   const [expanded, setExpanded] = useState(false);
   const [failed, setFailed] = useState(false);
   const excerpt = source.excerpt ?? '';
@@ -498,6 +395,7 @@ function SourceItem({ source, host }: { source: KnowledgeSourceItem; host: Knowl
     && source.kb_id !== undefined
     && source.document_id !== undefined;
   const toggle = (): void => { if (expandable) setExpanded(value => !value); };
+  const prefix = numbered && typeof source.index === 'number' ? `【${source.index}】` : '';
   return (
     <li
       className="wd-kb-src-item"
@@ -511,7 +409,7 @@ function SourceItem({ source, host }: { source: KnowledgeSourceItem; host: Knowl
       }}
     >
       <div className="wd-kb-src-name">
-        <span>【{source.index}】{source.document_name}</span>
+        <span>{prefix}{source.document_name}</span>
         {source.location === undefined ? null : <em>{source.location}</em>}
         {downloadable ? (
           <button
@@ -537,7 +435,6 @@ function turnOfLocation(location: unknown): number | undefined {
   if (location === null || typeof location !== 'object') return undefined;
   const raw = (location as { readonly turn?: unknown }).turn;
   if (typeof raw === 'number' && Number.isInteger(raw)) return raw;
-  // DSH 0.2.2-rc.5 `ConversationLocation` wraps `turn` inside a `TurnLocation` object `{ turn: number }`.
   if (raw !== null && typeof raw === 'object') {
     const nested = (raw as { readonly turn?: unknown }).turn;
     if (typeof nested === 'number' && Number.isInteger(nested)) return nested;
@@ -579,7 +476,6 @@ function matchesMessageId(node: unknown, messageId: string): boolean {
   return false;
 }
 
-/** 根据持久化 `messageId` 反查所在轮次号（供 `conversation.chat.assistant-actions` 使用）。 */
 export function turnForMessageId(snapshot: ChatSnapshot, messageId: string): number | undefined {
   if (messageId === '') return undefined;
   const nodesObj = snapshot.nodes as unknown as { values?: () => Iterable<unknown> } | undefined;
@@ -611,28 +507,64 @@ export function turnForMessageId(snapshot: ChatSnapshot, messageId: string): num
 const sameNullableView = (left: TurnSourceView | null, right: TurnSourceView | null): boolean =>
   left === right || (left !== null && right !== null && sameView(left, right));
 
-export interface KnowledgeAssistantActionsHost {
-  Tooltip?: React.ComponentType<{ label: string; side?: 'top' | 'bottom' | 'left' | 'right'; children: React.ReactElement }>;
+function useCompiledTurn(
+  sessionId: string | undefined,
+  turn: number | undefined,
+  active: boolean,
+  loadCompiledTurns?: (sessionId: string) => Promise<readonly CompiledTurnCitationsDto[]>,
+): CompiledTurnCitationsDto | undefined {
+  const [compiled, setCompiled] = useState<CompiledTurnCitationsDto | undefined>(undefined);
+  useEffect(() => {
+    if (!active || !sessionId || turn === undefined || !loadCompiledTurns) return;
+    let cancelled = false;
+    void loadCompiledTurns(sessionId)
+      .then((turns) => {
+        if (cancelled) return;
+        setCompiled(turns.find((item) => item.turn === turn));
+      })
+      .catch(() => {
+        // 保持候选折叠态，不破坏对话呈现。
+      });
+    return () => { cancelled = true; };
+  }, [active, sessionId, turn, loadCompiledTurns]);
+  return compiled;
 }
 
-/**
- * 原生底部操作行里的知识库图标（官方 `conversation.chat.assistant-actions`）：
- * 「复制正文 + 来源」与「导出 Markdown」，与原生图标同排渲染，仅在有来源或
- * 孤儿编号提示的轮次出现；普通聊天轮次返回 null。
- */
+export interface KnowledgeAssistantActionsHost {
+  Tooltip?: React.ComponentType<{ label: string; side?: 'top' | 'bottom' | 'left' | 'right'; children: React.ReactElement }>;
+  loadCompiledTurns?: (sessionId: string) => Promise<readonly CompiledTurnCitationsDto[]>;
+}
+
 export function KnowledgeAssistantActions(
-  { messageId, useChat, Tooltip }: PropsRuntime<'conversation.chat.assistant-actions'> & KnowledgeAssistantActionsHost,
+  { messageId, sessionId, useChat, Tooltip, loadCompiledTurns }:
+    PropsRuntime<'conversation.chat.assistant-actions'> & KnowledgeAssistantActionsHost & { readonly sessionId?: unknown },
 ): React.ReactElement | null {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const resetTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  React.useEffect(() => () => {
+  useEffect(() => () => {
     if (resetTimer.current !== null) clearTimeout(resetTimer.current);
   }, []);
-  const view = useChat((snapshot: ChatSnapshot) => {
+  const info = useChat((snapshot: ChatSnapshot) => {
     const turn = turnForMessageId(snapshot, String(messageId));
-    return turn === undefined ? null : turnSourceView(snapshot, turn);
+    if (turn === undefined) return null;
+    return {
+      turn,
+      sessionId: typeof sessionId === 'string' && sessionId ? sessionId : sessionIdOfSnapshot(snapshot),
+      view: turnSourceView(snapshot, turn),
+    };
+  }, (a, b) => a === b || (a !== null && b !== null && a.turn === b.turn && a.sessionId === b.sessionId && sameView(a.view, b.view)));
+  const compiled = useCompiledTurn(
+    info?.sessionId,
+    info?.turn,
+    Boolean(info?.view.searched && info.view.mode === 'compiled'),
+    loadCompiledTurns,
+  );
+  const view = useChat((snapshot: ChatSnapshot) => {
+    if (!info) return null;
+    return turnSourceView(snapshot, info.turn, compiled);
   }, sameNullableView);
-  if (view === null || (view.all.length === 0 && !(view.searched && view.orphans.length > 0))) {
+
+  if (view === null || (view.cited.length === 0 && view.other.length === 0 && view.invalidHandles.length === 0)) {
     return null;
   }
   const copyLabel = state === 'copied'
@@ -700,54 +632,43 @@ export function KnowledgeAssistantActions(
   );
 }
 
-/**
- * 回答末尾的「信息来源」框。
- *
- * 正文已引用的来源直接列出，其余收进默认折叠的「其他参考检索结果」。本轮一条
- * 来源都没有、且正文也没给本轮检索标号时什么都不渲染；只有「检索过、却写了不存在
- * 的编号」这一种情况仍然渲染一张仅提示的卡（M2ex-bc：以前整块 `null`，等于静默）。
- */
 export function KnowledgeTurnSources(
-  { turn, useChat, downloadDocument }: PropsRuntime<'conversation.chat.turnTail'> & Partial<KnowledgeSourceHost>,
+  { turn, sessionId, useChat, downloadDocument, loadCompiledTurns, compiled }:
+    PropsRuntime<'conversation.chat.turnTail'> & Partial<KnowledgeSourceHost> & {
+      readonly sessionId?: unknown;
+      readonly compiled?: CompiledTurnCitationsDto;
+    },
 ): React.ReactElement | null {
-  const view = useChat((snapshot: ChatSnapshot) => turnSourceView(snapshot, turn.turn), sameView);
-  const hasSources = view.all.length > 0;
-  const orphanOnly = !hasSources && view.searched && view.orphans.length > 0;
-  if (!hasSources && !orphanOnly) return null;
+  const baseInfo = useChat((snapshot: ChatSnapshot) => ({
+    sessionId: typeof sessionId === 'string' && sessionId ? sessionId : sessionIdOfSnapshot(snapshot),
+    view: turnSourceView(snapshot, turn.turn, compiled),
+  }), (a, b) => a.sessionId === b.sessionId && sameView(a.view, b.view));
+  const loadedCompiled = useCompiledTurn(
+    baseInfo.sessionId,
+    turn.turn,
+    !compiled && baseInfo.view.searched && baseInfo.view.mode === 'compiled',
+    loadCompiledTurns,
+  );
+  const view = useChat((snapshot: ChatSnapshot) => turnSourceView(snapshot, turn.turn, compiled ?? loadedCompiled), sameView);
+
+  const hasCited = view.cited.length > 0;
+  const hasOther = view.other.length > 0;
+  const hasInvalid = view.invalidHandles.length > 0;
+  if (!hasCited && !hasOther && !hasInvalid) return null;
+
   const host: KnowledgeSourceHost = downloadDocument === undefined ? {} : { downloadDocument };
-  const head = !hasSources
-    ? '本次检索没有可列出的来源'
-    : view.cited.length === 0
-      ? `${view.all.length} 条参考`
-      : `正文引用 ${view.cited.length} 条` + (view.other.length === 0 ? '' : ` · 另有 ${view.other.length} 条`);
-  const list = (items: readonly KnowledgeSourceItem[]) => (
+  const head = !hasCited
+    ? (hasOther ? `${view.other.length} 条未编号参考` : '本次检索没有可列出的来源')
+    : `正文引用 ${view.cited.length} 条` + (hasOther ? ` · 另有 ${view.other.length} 条未引用` : '');
+
+  const list = (items: readonly KnowledgeSourceItem[], numbered: boolean) => (
     <ul className="wd-kb-src-list">
-      {items.map(source => <SourceItem key={`${source.index}-${source.chunk_id}`} source={source} host={host} />)}
+      {items.map((source, idx) => (
+        <SourceItem key={`${source.handle ?? source.index ?? idx}-${source.chunk_id}`} source={source} host={host} numbered={numbered} />
+      ))}
     </ul>
   );
-  const body = (): React.ReactNode => {
-    if (!hasSources) return null;
-    // 正文一个编号都没引用：全部来源进折叠区，不多占版面。
-    if (view.cited.length === 0) {
-      return (
-        <details className="wd-kb-src-more">
-          <summary>参考检索结果</summary>
-          {list(view.all)}
-        </details>
-      );
-    }
-    return (
-      <>
-        {list(view.cited)}
-        {view.other.length === 0 ? null : (
-          <details className="wd-kb-src-more">
-            <summary>其他参考检索结果（{view.other.length} 条，正文未引用）</summary>
-            {list(view.other)}
-          </details>
-        )}
-      </>
-    );
-  };
+
   return (
     <>
       <style>{sourceCardCss}</style>
@@ -755,16 +676,24 @@ export function KnowledgeTurnSources(
         className="wd-kb-src"
         aria-label="信息来源"
         data-source="kb-turn-tail"
-        {...(orphanOnly ? { 'data-orphan-only': 'true' } : {})}
+        {...(!hasCited && !hasOther && hasInvalid ? { 'data-invalid-only': 'true' } : {})}
       >
         <div className="wd-kb-src-head">
           <span>信息来源</span>
           <small>{head}</small>
         </div>
-        {view.orphans.length === 0
-          ? null
-          : <p className="wd-kb-src-warn" data-orphans={view.orphans.join(',')}>{orphanNotice(view.orphans)}。</p>}
-        {body()}
+        {hasInvalid ? (
+          <p className="wd-kb-src-warn" data-invalid-handles={view.invalidHandles.join(',')}>
+            {invalidHandleNotice(view.invalidHandles)}，未伪造来源条目。
+          </p>
+        ) : null}
+        {hasCited ? list(view.cited, true) : null}
+        {hasOther ? (
+          <details className="wd-kb-src-more">
+            <summary>其他参考检索结果（{view.other.length} 条，正文未引用）</summary>
+            {list(view.other, false)}
+          </details>
+        ) : null}
       </section>
     </>
   );

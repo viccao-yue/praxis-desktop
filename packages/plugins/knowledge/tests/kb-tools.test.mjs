@@ -343,17 +343,18 @@ test('kb tools register six names via the composition, auto-join prompt assembly
     assert.ok(!askRendered.includes('信息来源'), 'the rendered receipt no longer duplicates the source list');
     for (const citation of ask1.citations) {
       assert.ok(
-        askRendered.includes(`[${citation.index}] ${citation.document_name}`),
-        `context line [${citation.index}] names the cited document`,
+        askRendered.includes(`[^${citation.handle}] ${citation.document_name}`),
+        `context line [^${citation.handle}] names the cited document`,
       );
     }
     const askMeta = askTool.output.presentationMeta({ kb_id: kbId, text: '苹果是什么？' }, ask1);
-    assert.equal(askMeta.numbering, 'turn', 'the meta marks the turn-global numbering semantics');
+    assert.equal(askMeta.version, 2, 'the meta marks the v2 handle-based citation contract');
+    assert.equal(askMeta.candidates.length, ask1.count, 'the presentation meta carries one candidate per citation');
     assert.equal(askMeta.sources.length, ask1.count, 'the presentation meta carries one source per citation');
     assert.deepEqual(
-      askMeta.sources.map((source) => source.index),
-      askIndices,
-      'source indices share the citation index one-to-one',
+      askMeta.candidates.map((source) => source.handle),
+      ask1.citations.map((citation) => citation.handle),
+      'candidate handles match the citation handles one-to-one',
     );
     // 来源显示框：片段随 meta 持久化，客户端才能默认显示三行并可展开。
     assert.deepEqual(

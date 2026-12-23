@@ -118,8 +118,37 @@ export function conflictOf(error: unknown): KbNameConflict | undefined {
   return conflict === undefined ? undefined : conflict;
 }
 
+export interface CompiledTurnCitationsDto {
+  readonly version: 2;
+  readonly sessionId: string;
+  readonly turn: number;
+  readonly compiledAt: string;
+  readonly sources: readonly {
+    readonly index: number;
+    readonly handle: string;
+    readonly kb_id: string;
+    readonly document_id: string;
+    readonly document_name: string;
+    readonly chunk_id: string;
+    readonly location?: string;
+    readonly excerpt?: string;
+  }[];
+  readonly unusedCandidates: readonly {
+    readonly handle: string;
+    readonly kb_id: string;
+    readonly document_id: string;
+    readonly document_name: string;
+    readonly chunk_id: string;
+    readonly location?: string;
+    readonly excerpt?: string;
+  }[];
+  readonly invalidHandles: readonly string[];
+}
+
 export function createKnowledgeClient(_ctx: Context, lifetime?: AbortSignal) {
   return {
+    listTurnCitations: (sessionId: string) =>
+      invoke<{ turns: readonly CompiledTurnCitationsDto[] }>('citations.listSession', { session_id: sessionId }, lifetime),
     /** Base list for the page sidebar; the model reaches the same data through the service, never this route. */
     listBases: () => invoke<KbBasesPage>('bases.list', {}, lifetime),
     /**

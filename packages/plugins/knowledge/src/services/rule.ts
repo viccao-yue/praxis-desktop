@@ -21,6 +21,7 @@ import { randomUUID } from 'node:crypto';
 import type { KnowledgeTable } from '../storage/shared-store.js';
 import type { AccessService, ActorContext, AuditOutcome, AuditService, ResourceOwner } from 'workdsh-contracts';
 import type { IngestRule, IngestRuleInput, KbChunkConfig, KbIndexingStrategy } from 'workdsh-contracts/knowledge';
+import { DEFAULT_INGEST_FORMATS } from 'workdsh-asset-core/formats';
 import type { KnowledgeBaseRecord, IngestRuleRecord } from '../storage/domain.js';
 import { baseKey, ruleKey } from '../storage/domain.js';
 import { actionAccess, assertActorContext, assertSameOrganization, KbError, KNOWLEDGE_RESOURCE_DOMAIN } from '../domain/values.js';
@@ -36,12 +37,8 @@ export const DEFAULT_MAX_CHUNKS = 5000;
 /** Absolute rune ceiling for one chunk — the engine force-splits beyond it. */
 export const ABSOLUTE_CHUNK_SIZE_CEILING = 7500;
 export const DEFAULT_RETRY_MAX_ATTEMPTS = 3;
-/**
- * Format whitelist default, aligned with the library: dotted
- * lowercase, matching the library's `extensionKinds` keys (`'.md'`, `'.pdf'`,
- * …) and the file-extension comparison in admission.
- */
-export const DEFAULT_FORMATS = Object.freeze(['.md', '.txt', '.html', '.pdf', '.docx', '.pptx'] as const);
+/** Format whitelist default re-exported from the single source `workdsh-asset-core/formats`. */
+export const DEFAULT_FORMATS = DEFAULT_INGEST_FORMATS;
 /** `chunk.strategy` closed set (contracts/knowledge.ts; 0.1 implements `recursive` only). */
 export const CHUNK_STRATEGIES = Object.freeze(['auto', 'heading', 'heuristic', 'recursive', 'legacy'] as const);
 /** `dedup` closed set (contracts/knowledge.ts). */

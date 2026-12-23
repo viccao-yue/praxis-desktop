@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | `pdfjs-dist` | 5.4.624 | Apache-2.0 | PDF text extraction |
 | `jszip` | 3.10.1 | MIT (dual MIT / GPL-3.0, used under MIT) | DOCX / PPTX / XLSX unpacking |
-| `exceljs` (via `workdsh-tabular`) | see `workdsh-tabular` | MIT | CSV / XLSX text extraction |
+| `exceljs` (via `workdsh-asset-core`) | see `workdsh-asset-core` | MIT | CSV / XLSX text extraction & lossless grid derivation |
 | `zod` | 4.6.6 | MIT | Record validation |
 | `@deepseek-ai/schemastery` | 3.19.0 | MIT | Settings schema |
 

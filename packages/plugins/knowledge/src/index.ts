@@ -19,7 +19,7 @@ export * from './storage/domain.js';
 export * from './storage/shared-store.js';
 export * from './services/knowledge-manager.js';
 export * from './tools/kb-tools.js';
-export * from './tools/citation-registry.js';
+export * from './tools/citation-compiler.js';
 export * from './remote/index.js';
 export * from './runtime/context-injection.js';
 export * from './settings/index.js';

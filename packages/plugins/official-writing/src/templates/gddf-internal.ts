@@ -94,4 +94,18 @@ export const GDDF_INTERNAL_TEMPLATE: DocTemplate = {
       { kind: 'cc', text: '抄送：省农科院动物卫生研究所、汕尾市动物卫生监督所、清远市动物疫病预防控制中心。' },
     ],
   },
+  draftRecipe: {
+    scenario: '省动防日常函件、通知、汇报、复评估安排（套实体红头纸）',
+    defaultDocType: 'letter',
+    coreElements: [
+      '标题（支持双行主副标题）',
+      '主送机关',
+      '正文要点（事由依据、时间地点、配合事项）',
+      '落款署名与成文日期',
+      '联系人与联系电话（落款下居中）',
+      '可选：附件说明、文后分页附件与表格、抄送',
+    ],
+    templateOptions: ['无电子红头（默认开启套实体红头纸留白，标题前空 4 行；总结/计划类可声明关闭留白）'],
+    attachmentHint: '如当前会话已附带 Word / PDF / Excel / CSV 材料，请先读取或计算核对附件关键内容与名单/数据后再起草，文后附件表格与正文保持一致。',
+  },
 };

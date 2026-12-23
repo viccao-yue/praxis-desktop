@@ -36,9 +36,9 @@ import {
   KB_ASSISTANT_ACTIONS_ID,
 } from '../dist/client/slot.js';
 import {
-  collectTurnSources,
   readSourceMeta,
   sourceCardCss,
+  turnSourceView,
   SOURCE_ITEM_HEIGHT,
   SOURCE_LIST_MAX_HEIGHT,
   SOURCE_PREVIEW_LINES,
@@ -270,32 +270,25 @@ test('source list: four collapsed rows stay visible and the rest scroll inside t
     'scrolling past the last source must not continue the conversation scroll');
 });
 
-test('turn sources merge every kb tool result of the round, dedupe by chunk and renumber 1..n', () => {
+test('turnSourceView safely replays legacy kb tool results and ignores non-kb/malformed meta', () => {
   const meta = (sources) => ({ count: sources.length, truncated: false, sources });
-  const results = [
-    // 非知识库工具的 meta 混在同一条时间线上时必须被忽略。
-    { name: 'shell', meta: meta([{ index: 1, document_name: '不该出现.md', chunk_id: 'x' }]) },
-    { name: null, meta: meta([{ index: 1, document_name: '不该出现.md', chunk_id: 'y' }]) },
-    { name: 'kb_search', meta: meta([{ index: 1, document_name: '手册.pdf', chunk_id: 'c1', excerpt: 'a' }]) },
-    // 同一轮第二次检索：编号各自从 1 起，且有重复 chunk。
-    {
-      name: 'kb_ask',
-      meta: meta([
-        { index: 1, document_name: '手册.pdf', chunk_id: 'c1', excerpt: 'a' },
-        { index: 2, document_name: '手册.pdf', chunk_id: 'c2', location: '第 9 页', excerpt: 'b' },
-      ]),
-    },
-    // 缺少来源形状的结果直接跳过。
-    { name: 'kb_ask', meta: { count: 0 } },
-    { name: 'kb_ask', meta: undefined },
-  ];
+  const nodes = {
+    n0: { kind: 'tool-call', data: { root: { kind: 'tool-result', call: { name: 'shell' }, meta: meta([{ index: 1, document_name: '不该出现.md', chunk_id: 'x' }]) } } },
+    n1: { kind: 'tool-call', data: { root: { kind: 'tool-result', call: { name: 'kb_search' }, meta: meta([{ index: 1, document_name: '手册.pdf', chunk_id: 'c1', excerpt: 'a' }]) } } },
+    n2: { kind: 'tool-call', data: { root: { kind: 'tool-result', call: { name: 'kb_ask' }, meta: meta([{ index: 1, document_name: '手册.pdf', chunk_id: 'c1', excerpt: 'a' }, { index: 2, document_name: '手册.pdf', chunk_id: 'c2', location: '第 9 页', excerpt: 'b' }]) } } },
+    n3: { kind: 'tool-call', data: { root: { kind: 'tool-result', call: { name: 'kb_ask' }, meta: { count: 0 } } } },
+    n4: { kind: 'tool-call', data: { root: { kind: 'tool-result', call: { name: 'kb_ask' }, meta: undefined } } },
+  };
+  const snap = { locations: { getTurn: () => Object.keys(nodes) }, nodes: { get: (k) => nodes[k] } };
+  const view = turnSourceView(snap, 1);
+  assert.equal(view.mode, 'legacy');
+  assert.deepEqual(view.cited.map((source) => source.index), [1, 2]);
+  assert.deepEqual(view.cited.map((source) => source.chunk_id), ['c1', 'c2']);
+  assert.equal(view.cited[1].location, '第 9 页');
+  assert.equal(view.cited[1].excerpt, 'b');
 
-  const sources = collectTurnSources(results);
-  assert.deepEqual(sources.map((source) => source.index), [1, 2], 'indices are renumbered without gaps');
-  assert.deepEqual(sources.map((source) => source.chunk_id), ['c1', 'c2'], 'the duplicate chunk keeps only its first position');
-  assert.equal(sources[1].location, '第 9 页');
-  assert.equal(sources[1].excerpt, 'b', 'the excerpt travels with the source for the three-line preview');
-  assert.deepEqual(collectTurnSources([]), [], 'a round without kb tools has no sources at all');
+  const empty = turnSourceView({ locations: { getTurn: () => [] }, nodes: { get: () => undefined } }, 1);
+  assert.deepEqual(empty.cited, []);
 });
 
 // ── 3. Settings form validation helpers ──────────────────────────────────────
@@ -496,7 +489,7 @@ test('page remote: every endpoint fronts the single service with the shared enve
   try {
     h = await bootRemote(root);
     const { ctx, call } = h;
-    assert.equal(KB_REMOTE_ENDPOINTS.length, 27, 'the endpoint surface is fixed');
+    assert.equal(KB_REMOTE_ENDPOINTS.length, 28, 'the endpoint surface is fixed');
 
     const empty = await call('bases.list');
     assert.equal(empty.status, 200);

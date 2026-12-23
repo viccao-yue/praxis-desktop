@@ -5,6 +5,8 @@ import {
   GB9704_TEMPLATE,
   GDDF_INTERNAL_TEMPLATE,
   buildTemplateSampleDoc,
+  buildTemplateDraftPrompt,
+  applyDraftText,
   findTemplate,
   listTemplateSummaries,
   listTemplates,
@@ -65,4 +67,26 @@ test('gddf-internal 模板对齐省动防发文规范与实战样文', () => {
   assert.equal(GDDF_INTERNAL_TEMPLATE.fonts.appendixLabel.eastAsia, '黑体');
   assert.equal(GDDF_INTERNAL_TEMPLATE.fonts.appendixTitle.sizePt, 22);
   assert.equal(GDDF_INTERNAL_TEMPLATE.pageNumber.alignment, 'outside');
+});
+
+test('buildTemplateDraftPrompt 由模板配方单源生成，覆盖 template_id / 核心要素 / 红头模式 / 附件指引', () => {
+  const gbPrompt = buildTemplateDraftPrompt(GB9704_TEMPLATE);
+  assert.match(gbPrompt, /template_id: gb9704/);
+  assert.match(gbPrompt, /通知（notice）/);
+  assert.match(gbPrompt, /电子红头/);
+  assert.match(gbPrompt, /Word \/ PDF \/ Excel \/ CSV/);
+
+  const gddfPrompt = buildTemplateDraftPrompt(GDDF_INTERNAL_TEMPLATE);
+  assert.match(gddfPrompt, /template_id: gddf-internal/);
+  assert.match(gddfPrompt, /函（letter）/);
+  assert.match(gddfPrompt, /空 4 行/);
+  assert.match(gddfPrompt, /Word \/ PDF \/ Excel \/ CSV/);
+
+  assert.equal(applyDraftText('', gbPrompt, 'append'), gbPrompt);
+  assert.equal(applyDraftText('  \n ', gbPrompt, 'append'), gbPrompt);
+  assert.equal(
+    applyDraftText('我已整理好统计口径：  \n', gbPrompt, 'append'),
+    `我已整理好统计口径：\n\n${gbPrompt}`,
+  );
+  assert.equal(applyDraftText('旧草稿', gddfPrompt, 'replace'), gddfPrompt);
 });

@@ -362,7 +362,7 @@ export function WorkbenchPanel({ openChatWithDoc, startDraftWithTemplate }: Work
                   style={{ marginLeft: 'auto' }}
                   onClick={() => {
                     void startDraftWithTemplate(inspectedTemplate);
-                    setNotice(`已切回对话并复制模板指令（${inspectedTemplate.id}），粘贴发送即可起草`);
+                    setNotice(`已将「${inspectedTemplate.name}」起草配方填入当前会话输入框`);
                   }}
                 >
                   用此模板去对话起草
