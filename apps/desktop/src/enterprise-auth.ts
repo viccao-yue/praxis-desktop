@@ -209,7 +209,8 @@ export async function startEnterpriseAuthority(login: EnterpriseLogin, deviceId:
     const ingest = url.pathname === '/visible-sessions/ingest' && ['GET', 'POST', 'DELETE'].includes(req.method ?? '')
     const collaboration = !url.search && ((req.method === 'GET' && /^\/api\/collaboration\/(?:contract|colleagues|inbox|sent|notifications|(?:materials|handoffs)\/[\w-]{1,160}|handoffs\/[\w-]{1,160}\/messages)$/.test(url.pathname)) || (req.method === 'POST' && /^\/api\/collaboration\/(?:materials|handoffs|notifications\/[\w-]{1,160}\/read|handoffs\/[\w-]{1,160}\/(?:messages|complete))$/.test(url.pathname)));
     const extension = !url.search && ['GET', 'POST'].includes(req.method ?? '') && /^\/api\/extensions\/[a-z][a-z0-9-]{0,63}\/[a-z][a-z0-9-]{0,63}$/.test(url.pathname)
-    if (!auth && !ingest && !collaboration && !extension) { reject(404, 'Unknown Desktop operation'); return }
+    const tooling = url.pathname === '/api/member/tooling' && req.method === 'GET' && !url.search
+    if (!auth && !ingest && !collaboration && !extension && !tooling) { reject(404, 'Unknown Desktop operation'); return }
     let current: EnterpriseMember
     try { current = await login.verify() } catch (error) {
       if (closing) { reject(401, 'Desktop is signing out'); return }
@@ -228,7 +229,7 @@ export async function startEnterpriseAuthority(login: EnterpriseLogin, deviceId:
     if (auth) {
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ...current, deviceId, backendUrl: login.backendUrl })); return
     }
-    if (collaboration || extension) {
+    if (collaboration || extension || tooling) {
       try {
         let body: string | undefined;
         if(req.method==='POST') {
@@ -241,11 +242,11 @@ export async function startEnterpriseAuthority(login: EnterpriseLogin, deviceId:
         if(closing)return;
         if(!response.ok){
           const detail=await readProblemDetail(response);
-          reject(response.status, detail || (extension ? 'Enterprise extension rejected' : 'Enterprise collaboration rejected'));
+          reject(response.status, detail || (tooling ? 'Enterprise tooling rejected' : extension ? 'Enterprise extension rejected' : 'Enterprise collaboration rejected'));
           return;
         }
         res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(await response.json()));
-      } catch {reject(502, extension ? 'Enterprise extension unavailable' : 'Enterprise collaboration unavailable')}
+      } catch {reject(502, tooling ? 'Enterprise tooling unavailable' : extension ? 'Enterprise extension unavailable' : 'Enterprise collaboration unavailable')}
       return;
     }
     try {

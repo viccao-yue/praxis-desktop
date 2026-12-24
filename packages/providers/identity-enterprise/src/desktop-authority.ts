@@ -102,6 +102,12 @@ export class DesktopAuthority {
     const path = method === 'POST' ? '/visible-sessions/ingest' : `/visible-sessions/ingest?sessionId=${encodeURIComponent(sessionId)}`;
     return this.request(path, method, body, signal);
   }
+  async tooling(signal?: AbortSignal): Promise<unknown> {
+    await this.account(signal);
+    const value = await this.request('/api/member/tooling', 'GET', undefined, signal);
+    await this.account(signal);
+    return value;
+  }
   async extension<T = unknown>(input: EnterpriseRequest): Promise<T> {
     const identifier = /^[a-z][a-z0-9-]{0,63}$/;
     if (!identifier.test(input.plugin) || !identifier.test(input.operation)) throw new Error('Invalid enterprise extension operation');

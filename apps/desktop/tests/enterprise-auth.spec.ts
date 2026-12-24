@@ -77,6 +77,7 @@ describe('Desktop Main enterprise authority', () => {
     expect((await fetch(`${bridge.url}/api/collaboration/contract`,{headers})).status).toBe(200)
     expect(calls).toEqual([{path:'/api/collaboration/contract',authorization:`Bearer ${token}`}])
     expect((await fetch(`${bridge.url}/api/admin/members`,{headers})).status).toBe(404)
+    expect((await fetch(`${bridge.url}/api/member/tooling`,{method:'POST',headers})).status).toBe(404)
     expect((await fetch(`${bridge.url}/api/collaboration/contract?target=other`,{headers})).status).toBe(404)
     expect((await fetch(`${bridge.url}/api/collaboration/contract`,{headers:{...headers,Origin:'https://evil.test'}})).status).toBe(403)
     expect(JSON.stringify(await (await fetch(`${bridge.url}/api/auth/me`,{headers})).json())).not.toContain(token)
@@ -250,5 +251,31 @@ describe('Desktop Main enterprise authority', () => {
     active = false;
     expect((await fetch(`${bridge.url}/api/extensions/reports/list`, {headers})).status).toBe(401);
     expect(calls.filter(call => call.url.includes('/api/extensions/'))).toHaveLength(1);
+  });
+ });
+
+ describe('enterprise tooling transport', () => {
+  it('relays the member tooling pull with Main-owned authentication and rejects other methods', async () => {
+    const calls: Array<{path: string; authorization: string | null}> = [];
+    const payload = { fingerprint: 'abc', mcps: [{ id: 'filesystem' }], skills: [{ id: 'code-review' }] };
+    const request = (async (url: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      if (path === '/api/member/tooling') {
+        calls.push({ path, authorization: new Headers(init?.headers).get('Authorization') });
+        return json(payload);
+      }
+      return path.endsWith('/login') ? json({ token, member: actor }) : json(actor);
+    }) as typeof fetch;
+    const login = await EnterpriseLogin.login('https://company.test', actor.email, 'password', request);
+    bridge = await startEnterpriseAuthority(login, 'device-a', () => {}, () => {});
+    const headers = { Authorization: `Bearer ${bridge.key}` };
+    const response = await fetch(`${bridge.url}/api/member/tooling`, { headers });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(payload);
+    expect(calls).toEqual([{ path: '/api/member/tooling', authorization: `Bearer ${token}` }]);
+    expect((await fetch(`${bridge.url}/api/member/tooling?x=1`, { headers })).status).toBe(404);
+    expect((await fetch(`${bridge.url}/api/member/tooling`, { method: 'POST', headers })).status).toBe(404);
+    expect((await fetch(`${bridge.url}/api/member/tooling`, { headers: { ...headers, Origin: 'https://evil.test' } })).status).toBe(403);
+    expect(JSON.stringify(login)).not.toContain(token);
   });
  });
