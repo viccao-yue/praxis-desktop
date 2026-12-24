@@ -13,7 +13,7 @@ import { libraryDomainSpec, stateKey, type LibraryState } from '../storage/domai
 
 declare module '@deepseek-ai/cordis' { interface Context { workdshLibrary: LibraryService; workdshIdentity: IdentityService; } }
 
-const MAX_BYTES = 50 * 1024 * 1024;
+const MAX_BYTES = 200 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 5 * 1024 * 1024 * 1024;
 const MAX_SELECTION_BYTES = 32 * 1024 * 1024;
 const MAX_CONTENT_DRAFT_BYTES = 16 * 1024;

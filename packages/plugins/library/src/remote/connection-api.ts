@@ -24,7 +24,7 @@ export function registerLibraryConnection(ctx: Context): void {
           const keys=Object.keys(payload);
           if(keys.length!==4||keys.some(key=>!['assetId','expectedRevisionId','operationId','base64'].includes(key))||
              !['assetId','expectedRevisionId','operationId'].every(key=>typeof payload[key]==='string'&&(payload[key] as string).trim()&&(payload[key] as string).length<=256)||
-             typeof payload.base64!=='string'||payload.base64.length>Math.ceil(50*1024*1024/3)*4||!payload.base64.length||payload.base64.length%4!==0||/[^A-Za-z0-9+/=]/.test(payload.base64))
+             typeof payload.base64!=='string'||payload.base64.length>Math.ceil(200*1024*1024/3)*4||!payload.base64.length||payload.base64.length%4!==0||/[^A-Za-z0-9+/=]/.test(payload.base64))
             return Response.json(fail('library/invalid-request','保存请求无效。'),{status:400});
           if(!manager.saveOriginalRevision)return Response.json(fail('library/revision-save-unavailable','原件版本保存服务尚未加载。'),{status:503});
           const bytes=Buffer.from(payload.base64,'base64');if(bytes.toString('base64')!==payload.base64)return Response.json(fail('library/invalid-request','文件编码无效。'),{status:400});

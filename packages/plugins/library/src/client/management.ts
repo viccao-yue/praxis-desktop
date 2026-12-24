@@ -24,7 +24,7 @@ export function createLibraryClient(_ctx: Context, lifetime?: AbortSignal) {
     importFile: async (file: File, parentId?: string) => invoke<LibraryTreeEntry>('import', { name: file.name, mediaType: file.type, parentId, base64: await fileBase64(file,lifetime), operationId: crypto.randomUUID() }, lifetime),
     saveOriginalRevision: async (input: LibraryOriginalRevisionInput, signal?: AbortSignal) => {
       const bytes=Uint8Array.from(input.bytes),request={...input,bytes},combined=AbortSignal.any([...(lifetime?[lifetime]:[]),...(signal?[signal]:[])]);
-      combined.throwIfAborted();if(!bytes.byteLength||bytes.byteLength>50*1024*1024)throw new Error('library/file-size');
+      combined.throwIfAborted();if(!bytes.byteLength||bytes.byteLength>200*1024*1024)throw new Error('library/file-size');
       const base64=await fileBase64(new File([bytes],'revision.bin'),combined);combined.throwIfAborted();
       const value=await invoke<LibraryTreeEntry>('save-original-revision',{assetId:request.assetId,expectedRevisionId:request.expectedRevisionId,operationId:request.operationId,base64},combined);
       const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(byte=>byte.toString(16).padStart(2,'0')).join('');combined.throwIfAborted();
