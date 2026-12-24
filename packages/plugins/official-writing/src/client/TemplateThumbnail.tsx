@@ -11,7 +11,7 @@ export interface TemplateThumbnailProps {
 /**
  * 数据驱动的微型 A4 公文版式缩略图（SVG，高 DPI 清晰、亮/暗主题均保真白纸黑字与红头特征）。
  * - 含 `electronicHeader`：展示电子红头（「XXX文件」+ 字号/签发人 + 通栏红线 + 标题 + 正文 + 落款 + 一字线页码）
- * - 无 `electronicHeader`：展示顶部虚线「套红头留白」区 + 双行标题 + 正文 + 落款 + 居中联系人 + 外侧页码
+ * - 无 `electronicHeader`：顶部严格纯白留白（不画虚假红框或虚线）+ 双行标题 + 正文 + 落款 + 居中联系人 + 外侧页码
  */
 export function TemplateThumbnail({
   template,
@@ -21,7 +21,6 @@ export function TemplateThumbnail({
 }: TemplateThumbnailProps): React.ReactElement {
   const hasElectronic = Boolean(template.electronicHeader);
   const redHex = template.electronicHeader?.orgColorHex ?? '#cc0000';
-  const reserveBlank = !hasElectronic && template.titleBlankLinesBefore > 0;
 
   return (
     <svg
@@ -89,33 +88,7 @@ export function TemplateThumbnail({
         </>
       ) : (
         <>
-          {/* 实体红头纸留白区 */}
-          {reserveBlank ? (
-            <>
-              <rect
-                x="11"
-                y="10.5"
-                width="62"
-                height="22"
-                rx="2"
-                fill="#fef2f2"
-                stroke="#f87171"
-                strokeWidth="0.9"
-                strokeDasharray="2.4 1.8"
-              />
-              <text
-                x="42"
-                y="23.5"
-                textAnchor="middle"
-                fill="#b91c1c"
-                fontSize="6.4"
-                fontWeight="600"
-                fontFamily='"PingFang SC","Microsoft YaHei",sans-serif'
-              >
-                套红头留白
-              </text>
-            </>
-          ) : null}
+          {/* 顶部按真实套红头版式保持纯白留白，不渲染任何虚假红框或虚线 */}
           {/* 双行居中标题 */}
           <rect x="17" y="39" width="50" height="3" rx="1.2" fill="#111827" />
           <rect x="25" y="44" width="34" height="2.6" rx="1.1" fill="#111827" />
