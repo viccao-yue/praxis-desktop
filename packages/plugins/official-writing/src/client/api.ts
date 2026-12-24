@@ -78,9 +78,16 @@ export function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
-/** 打开公文工作台并聚焦到指定 docId。 */
+/** 打开公文工作台并聚焦到指定 docId 或切换至模板库。 */
 export const OPEN_DOC_EVENT = 'kaiwu:official-doc:open';
+export const OPEN_TEMPLATES_EVENT = 'kaiwu:official-doc:open-templates';
 let pendingOpenDocId: string | undefined;
+let pendingOpenTab: 'docs' | 'templates' | undefined;
+let pendingOpenTemplateId: string | undefined;
+
+export function peekPendingWorkbenchTab(): 'docs' | 'templates' | undefined {
+  return pendingOpenTab;
+}
 
 export function consumePendingOpenDocId(): string | undefined {
   const id = pendingOpenDocId;
@@ -88,9 +95,28 @@ export function consumePendingOpenDocId(): string | undefined {
   return id;
 }
 
+export function consumePendingOpenTemplates(): { openTemplates: boolean; templateId?: string } {
+  const openTemplates = pendingOpenTab === 'templates';
+  const templateId = pendingOpenTemplateId;
+  pendingOpenTab = undefined;
+  pendingOpenTemplateId = undefined;
+  return { openTemplates, templateId };
+}
+
 export function dispatchOpenDocInWorkbench(docId: string): void {
   pendingOpenDocId = docId;
+  pendingOpenTab = 'docs';
+  pendingOpenTemplateId = undefined;
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(OPEN_DOC_EVENT, { detail: { docId } }));
+  }
+}
+
+export function dispatchOpenTemplatesInWorkbench(templateId?: string): void {
+  pendingOpenDocId = undefined;
+  pendingOpenTab = 'templates';
+  pendingOpenTemplateId = templateId;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(OPEN_TEMPLATES_EVENT, { detail: { templateId } }));
   }
 }

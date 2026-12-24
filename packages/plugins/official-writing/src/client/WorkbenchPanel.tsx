@@ -11,8 +11,18 @@ import {
   type OfficialDocType,
 } from '../types.js';
 import { buildTemplateSampleDoc, listTemplates, resolveTemplate } from '../templates/index.js';
-import { consumePendingOpenDocId, downloadBase64Docx, officialDocApi, OPEN_DOC_EVENT, readFileAsBase64 } from './api.js';
+import {
+  consumePendingOpenDocId,
+  consumePendingOpenTemplates,
+  downloadBase64Docx,
+  officialDocApi,
+  OPEN_DOC_EVENT,
+  OPEN_TEMPLATES_EVENT,
+  peekPendingWorkbenchTab,
+  readFileAsBase64,
+} from './api.js';
 import { OfficialDocPaper } from './paper.js';
+import { TemplateThumbnail } from './TemplateThumbnail.js';
 import { owThemeVarsCss } from './theme.js';
 
 export interface WorkbenchPanelProps {
@@ -29,6 +39,8 @@ const workbenchCss = `${owThemeVarsCss}
 .wd-ow-wb-side-head{padding:10px 12px;border-bottom:1px solid var(--dsw-alias-border-l2,#e5e7eb);display:flex;align-items:center;justify-content:space-between;gap:6px}
 .wd-ow-wb-list{flex:1 1 auto;overflow:auto;padding:8px}
 .wd-ow-wb-item{padding:10px 12px;border-radius:8px;cursor:pointer;margin-bottom:6px;border:1px solid transparent;background:transparent}
+.wd-ow-wb-item-tpl{display:flex;align-items:flex-start;gap:10px}
+.wd-ow-wb-item-tpl-info{flex:1 1 auto;min-width:0}
 .wd-ow-wb-item:hover{background:rgba(127,127,127,0.08)}
 .wd-ow-wb-item[data-active="true"]{background:var(--ow-accent-bg);border-color:var(--ow-accent-border)}
 .wd-ow-wb-item-title{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -68,7 +80,9 @@ function requiredFontNames(template: DocTemplate): string[] {
 }
 
 export function WorkbenchPanel({ openChatWithDoc, startDraftWithTemplate }: WorkbenchPanelProps): React.ReactElement {
-  const [sideTab, setSideTab] = useState<'docs' | 'templates'>('docs');
+  const [sideTab, setSideTab] = useState<'docs' | 'templates'>(() =>
+    peekPendingWorkbenchTab() === 'templates' ? 'templates' : 'docs',
+  );
   const [docs, setDocs] = useState<OfficialDoc[]>([]);
   const [templates, setTemplates] = useState<DocTemplate[]>(() => [...listTemplates()]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -98,16 +112,31 @@ export function WorkbenchPanel({ openChatWithDoc, startDraftWithTemplate }: Work
   }, []);
 
   useEffect(() => {
+    const pendingTpl = consumePendingOpenTemplates();
+    if (pendingTpl.openTemplates) {
+      setSideTab('templates');
+      if (pendingTpl.templateId) setSelectedTemplateId(pendingTpl.templateId);
+    }
     void loadAll(consumePendingOpenDocId());
   }, [loadAll]);
 
   useEffect(() => {
-    const handler = (event: Event) => {
+    const onOpenDoc = (event: Event) => {
       const docId = (event as CustomEvent<{ docId?: string }>).detail?.docId;
       void loadAll(docId);
     };
-    window.addEventListener(OPEN_DOC_EVENT, handler);
-    return () => window.removeEventListener(OPEN_DOC_EVENT, handler);
+    const onOpenTemplates = (event: Event) => {
+      const templateId = (event as CustomEvent<{ templateId?: string }>).detail?.templateId;
+      consumePendingOpenTemplates();
+      setSideTab('templates');
+      if (templateId) setSelectedTemplateId(templateId);
+    };
+    window.addEventListener(OPEN_DOC_EVENT, onOpenDoc);
+    window.addEventListener(OPEN_TEMPLATES_EVENT, onOpenTemplates);
+    return () => {
+      window.removeEventListener(OPEN_DOC_EVENT, onOpenDoc);
+      window.removeEventListener(OPEN_TEMPLATES_EVENT, onOpenTemplates);
+    };
   }, [loadAll]);
 
   const currentDoc = docs.find((d) => d.id === selectedId) ?? null;
@@ -332,14 +361,17 @@ export function WorkbenchPanel({ openChatWithDoc, startDraftWithTemplate }: Work
             {templates.map((tpl) => (
               <div
                 key={tpl.id}
-                className="wd-ow-wb-item"
+                className="wd-ow-wb-item wd-ow-wb-item-tpl"
                 data-active={tpl.id === inspectedTemplate.id ? 'true' : 'false'}
                 onClick={() => setSelectedTemplateId(tpl.id)}
               >
-                <div className="wd-ow-wb-item-title">{tpl.name}</div>
-                <div className="wd-ow-wb-item-meta">
-                  <span>{tpl.electronicHeader ? '含电子红头' : '无电子红头（实体红头留白）'}</span>
-                  <span>· 行距 {tpl.lineSpacingPt}pt</span>
+                <TemplateThumbnail template={tpl} width={34} height={48} />
+                <div className="wd-ow-wb-item-tpl-info">
+                  <div className="wd-ow-wb-item-title">{tpl.name}</div>
+                  <div className="wd-ow-wb-item-meta">
+                    <span>{tpl.electronicHeader ? '含电子红头' : '无电子红头（实体红头留白）'}</span>
+                    <span>· 行距 {tpl.lineSpacingPt}pt</span>
+                  </div>
                 </div>
               </div>
             ))}

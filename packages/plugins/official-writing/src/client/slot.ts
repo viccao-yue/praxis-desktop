@@ -4,6 +4,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client';
 import type {} from '@deepseek-ai/dsh-client-ui-slots';
 import { createDocRefFenceLayer } from './DocFence.js';
+import { dispatchOpenTemplatesInWorkbench } from './api.js';
 import { OfficialWritingNavigationIcon } from './OfficialWritingNavigationIcon.js';
 import { TemplateDraftPicker } from './TemplateDraftPicker.js';
 import { WorkbenchPanel } from './WorkbenchPanel.js';
@@ -172,6 +173,11 @@ export function registerOfficialWritingClientSlots(ctx: Context): void {
     layout?.selectPanel?.(OW_SLOT_ID);
   };
 
+  const openWorkbenchTemplates = () => {
+    dispatchOpenTemplatesInWorkbench();
+    openWorkbench();
+  };
+
   const currentSessionId = (): string | undefined => {
     if (!sessionDeps) return undefined;
     const byId = sessionDeps.sessions.list.getSnapshot().byId;
@@ -278,7 +284,7 @@ export function registerOfficialWritingClientSlots(ctx: Context): void {
           ...OW_SLOTS.inputLeft,
           inject: () => ({
             onPickTemplate,
-            onOpenWorkbench: openWorkbench,
+            onOpenWorkbench: openWorkbenchTemplates,
           }),
         },
         TemplateDraftPicker,

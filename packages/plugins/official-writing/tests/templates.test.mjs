@@ -37,12 +37,18 @@ test('模板注册表包含 gb9704 与 gddf-internal 两套特异性模板及内
   assert.ok(!GDDF_INTERNAL_TEMPLATE.allowedBlocks.includes('header_org'));
   assert.ok(!GDDF_INTERNAL_TEMPLATE.allowedBlocks.includes('doc_number'));
 
-  // 内置标准样例可直接用于工作台预览
+  // 内置标准样例可直接用于工作台预览，且正文均采用 XXX 占位避免混淆
   const gbSample = buildTemplateSampleDoc(GB9704_TEMPLATE);
   assert.ok(gbSample.blocks.some((b) => b.kind === 'header_org'));
+  assert.match(gbSample.title, /XXX/);
+  assert.ok(gbSample.blocks.filter((b) => b.kind === 'paragraph').every((b) => b.text.includes('XXXX')));
+
   const gddfSample = buildTemplateSampleDoc(GDDF_INTERNAL_TEMPLATE);
   assert.equal(gddfSample.reserveHeaderSpace, true);
   assert.ok(gddfSample.blocks.some((b) => b.kind === 'table'));
+  assert.match(gddfSample.title, /XXX/);
+  assert.ok(gddfSample.blocks.filter((b) => b.kind === 'paragraph').every((b) => b.text.includes('XXXX')));
+  assert.doesNotMatch(JSON.stringify(gddfSample), /黄钰|查云峰|刘志成|13822222101|13650968875/);
 });
 
 test('gb9704 模板严格对齐国标几何与字体字号', () => {
