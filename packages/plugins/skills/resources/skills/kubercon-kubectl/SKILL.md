@@ -376,7 +376,7 @@ kubectl -n kubercon-devops-system get deploy,sts     # 第一步永远是这个
 
 | 名称 | 出处 | 类型 |
 | --- | --- | --- |
-| `devops-jenkins` | `devops/kubercon-devops`、`kubesphere/kubercon-upgrade` 模块 | Deployment（**v22.5.0 实测集群即此**，同命名空间还有 `devops-apiserver`、`devops-controller`、`s2ioperator`） |
+| `devops-jenkins` | `devops/kubercon-devops`、升级模块路径 | Deployment（**v22.5.0 实测集群即此**，同命名空间还有 `devops-apiserver`、`devops-controller`、`s2ioperator`） |
 | `kubercon-jenkins` | `kubercon-installer/roles/kubercon-devops`、`kc` 内置快捷方式 | Deployment |
 | `ks-jenkins` | 上游遗留命名 | Deployment |
 
