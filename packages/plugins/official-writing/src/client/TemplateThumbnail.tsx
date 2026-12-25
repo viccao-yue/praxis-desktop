@@ -107,10 +107,12 @@ export function TemplateThumbnail({
           <rect x="48" y="92.8" width="21" height="1.8" rx="0.9" fill="#6b7280" />
           {/* 居中联系人 */}
           <rect x="22" y="99.5" width="40" height="1.8" rx="0.9" fill="#6b7280" />
-          {/* 外侧页码 */}
-          <text x="67" y="111.5" textAnchor="middle" fill="#6b7280" fontSize="5.2" fontFamily="SimSun,serif">
-            1
-          </text>
+          {/* 外侧页码（首页省略页码的模板不绘制第 1 页页码） */}
+          {template.pageNumber.omitFirstPage ? null : (
+            <text x="64" y="111.5" textAnchor="middle" fill="#6b7280" fontSize="5" fontFamily="SimSun,serif">
+              {template.pageNumber.decorator === '一字线' ? '— 1 —' : '1'}
+            </text>
+          )}
         </>
       )}
     </svg>

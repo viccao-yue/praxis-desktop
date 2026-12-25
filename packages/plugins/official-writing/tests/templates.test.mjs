@@ -64,7 +64,7 @@ test('gb9704 模板严格对齐国标几何与字体字号', () => {
 
 test('gddf-internal 模板对齐省动防发文规范与实战样文', () => {
   assert.deepEqual(GDDF_INTERNAL_TEMPLATE.marginMm, { top: 30, right: 27, bottom: 25, left: 29 });
-  assert.equal(GDDF_INTERNAL_TEMPLATE.lineSpacingPt, 30);
+  assert.equal(GDDF_INTERNAL_TEMPLATE.lineSpacingPt, 28);
   assert.equal(GDDF_INTERNAL_TEMPLATE.titleBlankLinesBefore, 4);
   assert.equal(GDDF_INTERNAL_TEMPLATE.contactAlignment, 'center');
   assert.equal(GDDF_INTERNAL_TEMPLATE.attachmentNote.blankLinesBefore, 1);
@@ -73,6 +73,8 @@ test('gddf-internal 模板对齐省动防发文规范与实战样文', () => {
   assert.equal(GDDF_INTERNAL_TEMPLATE.fonts.appendixLabel.eastAsia, '黑体');
   assert.equal(GDDF_INTERNAL_TEMPLATE.fonts.appendixTitle.sizePt, 22);
   assert.equal(GDDF_INTERNAL_TEMPLATE.pageNumber.alignment, 'outside');
+  assert.equal(GDDF_INTERNAL_TEMPLATE.pageNumber.decorator, '一字线');
+  assert.equal(GDDF_INTERNAL_TEMPLATE.pageNumber.omitFirstPage, true);
 });
 
 test('buildTemplateDraftPrompt 由模板配方单源生成，覆盖 template_id / 核心要素 / 红头模式 / 附件指引', () => {

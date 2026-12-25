@@ -113,6 +113,8 @@ export interface DocTemplate {
     readonly alignment: 'outside' | 'center';
     readonly decorator?: '一字线';
     readonly distanceFromBodyMm: number;
+    /** 首页不显示页码（多页文件从第 2 页起显示页码 2，对应 OOXML `w:titlePg` + 空白首页页脚）。 */
+    readonly omitFirstPage?: boolean;
   };
   /** 内置标准样例，用于工作台「模板库」预览。 */
   readonly sample: TemplateSampleInput;
