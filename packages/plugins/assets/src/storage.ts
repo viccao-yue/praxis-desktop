@@ -1006,7 +1006,8 @@ export class UnifiedAssetService {
     if (!isSupportedAssetExtension(name)) {
       throw new Error(`ASSET_UNSUPPORTED_FORMAT: 不支持的文件格式（${name}）。`);
     }
-    if (input.bytes.byteLength === 0 || input.bytes.byteLength > MAX_UPLOAD_BYTES) {
+    const byteLength = input.bytes.byteLength;
+    if (byteLength === 0 || byteLength > MAX_UPLOAD_BYTES) {
       throw new Error(`ASSET_FILE_SIZE: 文件为空或超过 ${Math.floor(MAX_UPLOAD_BYTES / 1024 / 1024)} MiB 上限。`);
     }
 
@@ -1049,7 +1050,7 @@ export class UnifiedAssetService {
           if (dup) throw new Error(`ASSET_DUPLICATE: 目录知识索引已存在相同内容文件「${dup.name}」。`);
         } else if (idxScope.config.dedup === 'name+size') {
           const dup = [...map.values()].find(
-            (n) => n.kind === 'file' && n.status !== 'archived' && this.isDescendantOrSelf(map, n.parentId, idxScope.folderId) && n.name === name && n.byteLength === input.bytes.byteLength,
+            (n) => n.kind === 'file' && n.status !== 'archived' && this.isDescendantOrSelf(map, n.parentId, idxScope.folderId) && n.name === name && n.byteLength === byteLength,
           );
           if (dup) throw new Error(`ASSET_DUPLICATE: 目录知识索引已存在同名同大小文件「${dup.name}」。`);
         }
@@ -1081,7 +1082,7 @@ export class UnifiedAssetService {
         mediaType,
         assetKind,
         category,
-        byteLength: input.bytes.byteLength,
+        byteLength,
         status: 'active',
         ingestStatus: idxScope ? 'pending' : derived?.status === 'ready' ? 'ready' : 'failed',
         ...(derived?.status !== 'ready' && derived?.errorMessage ? { ingestWarning: derived.errorMessage } : {}),

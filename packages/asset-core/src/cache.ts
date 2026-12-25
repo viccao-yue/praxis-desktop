@@ -171,6 +171,7 @@ export async function deriveAndCacheAsset(params: {
 }): Promise<DerivedAssetMeta> {
   const { cacheRoot, name, bytes, signal } = params;
   signal?.throwIfAborted();
+  const byteLength = bytes.byteLength;
   const hex = normalizeSha256(params.sha256 ?? sha256Hex(bytes));
   const kind = extensionToKind(name);
   const cacheKind: AssetKind | 'unknown' = kind ?? 'unknown';
@@ -189,7 +190,7 @@ export async function deriveAndCacheAsset(params: {
       schemaVersion: DERIVED_SCHEMA_VERSION,
       sha256: hex,
       name,
-      bytes: bytes.byteLength,
+      bytes: byteLength,
       kind: 'unknown',
       category: 'unknown',
       mediaType,
@@ -209,7 +210,7 @@ export async function deriveAndCacheAsset(params: {
       schemaVersion: DERIVED_SCHEMA_VERSION,
       sha256: hex,
       name,
-      bytes: bytes.byteLength,
+      bytes: byteLength,
       kind,
       category,
       mediaType,
@@ -236,7 +237,7 @@ export async function deriveAndCacheAsset(params: {
         schemaVersion: DERIVED_SCHEMA_VERSION,
         sha256: hex,
         name,
-        bytes: bytes.byteLength,
+        bytes: byteLength,
         kind,
         category,
         mediaType,
@@ -256,7 +257,7 @@ export async function deriveAndCacheAsset(params: {
         schemaVersion: DERIVED_SCHEMA_VERSION,
         sha256: hex,
         name,
-        bytes: bytes.byteLength,
+        bytes: byteLength,
         kind,
         category,
         mediaType,
@@ -281,7 +282,7 @@ export async function deriveAndCacheAsset(params: {
       schemaVersion: DERIVED_SCHEMA_VERSION,
       sha256: hex,
       name,
-      bytes: bytes.byteLength,
+      bytes: byteLength,
       kind,
       category,
       mediaType,
@@ -304,7 +305,7 @@ export async function deriveAndCacheAsset(params: {
       schemaVersion: DERIVED_SCHEMA_VERSION,
       sha256: hex,
       name,
-      bytes: bytes.byteLength,
+      bytes: byteLength,
       kind,
       category,
       mediaType,

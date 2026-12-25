@@ -170,9 +170,19 @@ async function pdfToMarkdown(bytes: Uint8Array, signal?: AbortSignal): Promise<C
     throw new Error('library/invalid-pdf');
   }
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  // In esbuild-bundled hosts (Web & Desktop), fake worker cannot resolve `./pdf.worker.mjs`
+  // relative to `import.meta.url`. Mount the official `globalThis.pdfjsWorker` hook once
+  // so esbuild inlines the worker via alias and unbundled Node resolves it from node_modules.
+  const globalWithPdfWorker = globalThis as { pdfjsWorker?: { WorkerMessageHandler?: unknown } };
+  if (!globalWithPdfWorker.pdfjsWorker?.WorkerMessageHandler) {
+    // @ts-expect-error pdfjs-dist ships legacy/build/pdf.worker.mjs without a companion .d.ts
+    globalWithPdfWorker.pdfjsWorker = await import('pdfjs-dist/legacy/build/pdf.worker.mjs');
+  }
   let document: Awaited<ReturnType<typeof pdfjs.getDocument>['promise']>;
   try {
-    document = await pdfjs.getDocument({ data: bytes, useWorkerFetch: false, isEvalSupported: false }).promise;
+    // Pass a defensive copy because pdfjs transfers/detaches the underlying ArrayBuffer,
+    // which would otherwise zero out caller `bytes.byteLength`.
+    document = await pdfjs.getDocument({ data: bytes.slice(), useWorkerFetch: false, isEvalSupported: false }).promise;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (/password/i.test(message)) throw new Error('library/pdf-encrypted');

@@ -367,3 +367,57 @@ test('P0-5 / P0-6 / P1-10: full markdown read >64k, no silent row truncation, an
     await rm(root, { recursive: true, force: true });
   }
 });
+
+function buildMinimalValidPdf(text) {
+  const escaped = text.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+  const stream = `BT /F1 12 Tf 72 720 Td (${escaped}) Tj ET`;
+  const objs = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n',
+    `4 0 obj\n<< /Length ${Buffer.byteLength(stream, 'ascii')} >>\nstream\n${stream}\nendstream\nendobj\n`,
+    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+  ];
+  let body = '%PDF-1.4\n';
+  const offsets = [0];
+  for (const obj of objs) {
+    offsets.push(Buffer.byteLength(body, 'ascii'));
+    body += obj;
+  }
+  const xrefPos = Buffer.byteLength(body, 'ascii');
+  body += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objs.length; i += 1) {
+    body += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  body += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return new Uint8Array(Buffer.from(body, 'ascii'));
+}
+
+test('P0-1 / P0-2: PDF mounts globalThis.pdfjsWorker and preserves caller bytes & meta.bytes > 0', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kaiwu-pdf-'));
+  try {
+    const pdfBytes = buildMinimalValidPdf('VERIFY-PDF-CORE-2026');
+    const originalLen = pdfBytes.byteLength;
+    assert.ok(originalLen > 100);
+
+    const meta = await deriveAndCacheAsset({
+      cacheRoot: root,
+      name: 'sample.pdf',
+      bytes: pdfBytes,
+    });
+    assert.equal(meta.status, 'ready');
+    assert.equal(meta.kind, 'pdf');
+    assert.equal(meta.category, 'document');
+    // Caller buffer MUST NOT be detached/zeroed by pdfjs transfer
+    assert.equal(pdfBytes.byteLength, originalLen);
+    assert.equal(meta.bytes, originalLen);
+    assert.ok(globalThis.pdfjsWorker?.WorkerMessageHandler);
+
+    const persisted = await readDerivedMeta(root, meta.sha256, 'pdf');
+    assert.equal(persisted?.bytes, originalLen);
+    const full = await readDerivedMarkdownFull(root, meta.sha256, 100_000, 'pdf');
+    assert.match(full, /VERIFY-PDF-CORE-2026/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

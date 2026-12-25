@@ -106,10 +106,17 @@ parentPort?.on('message', (msg: QueryMessage) => {
     }
     parentPort?.postMessage({ id: msg.id, ok: true, rows });
   } catch (error) {
+    let message = error instanceof Error ? error.message : String(error);
+    const quotedTableMatch = /no such table:\s*(t\d+\.s\d+)/i.exec(message);
+    if (quotedTableMatch) {
+      const qualified = quotedTableMatch[1]!;
+      const [schema, tbl] = qualified.split('.');
+      message += ` (提示：SQLite 库前缀与表名不能合在同一对双引号内，请写 FROM ${qualified} 或 FROM "${schema}"."${tbl}"，不要写 FROM "${qualified}")`;
+    }
     parentPort?.postMessage({
       id: msg.id,
       ok: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: message,
     });
   }
 });

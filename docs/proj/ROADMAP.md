@@ -152,7 +152,7 @@
 
 ---
 
-## M7：统一资产空间、附件自动解析、JS/SQLite 表格计算、引用重写与公文配方：开发与无头门禁已完成（待海光/真实模型/人工 Desktop 验收）
+## M7：统一资产空间、附件自动解析、JS/SQLite 表格计算、引用重写与公文配方：开发与 Web 端核心真实模型实测已完成（待海光/剩余对话细项/人工 Desktop 验收）
 
 依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-009](../adr/batch1/B1-009：不改官方页面字节，身份走插件槽位.md) · [B1-011](../adr/batch1/B1-011：pnpm单工作区，禁用corepack.md) · [B1-012](../adr/batch1/B1-012：组合单一来源加对账闸门.md) · [B2-001](../adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md) · [B2-004](../adr/batch2/B2-004：文件夹是一等对象，路径是投影.md) · [B4-001](../adr/batch4/B4-001：公文重写为轻RT对象与markdown.fence内联，去工作台双轨.md) · [B5-001](../adr/batch5/B5-001：统一资产空间与解析内核，顶替attachment-local.md) · [B5-002](../adr/batch5/B5-002：保真表格派生与JS+SQLite双模计算运行时.md) · [B5-003](../adr/batch5/B5-003：稳定引用句柄与落定端确定性重编号，不动ui-chat.md) · [B5-004](../adr/batch5/B5-004：公文模板配方单一真源与输入框弹窗直填.md)
 
@@ -166,12 +166,13 @@
 - **M7-4（已完成，提交 `3eb57602e2`，Review P0+P1 整改与文档向量篇目召回补齐）**：加固 `/api/workdsh-assets-file` XSS 沙箱与 `table_exec` VM 逃逸防护；将 `compiled-citations` / `selections` 迁回 `myRoot`；消除 64k 索引与 5k 表格静默截断及 `sha256` 跨扩展名缓存污染；补齐实时 `turnTail` 落定刷新 / `assistant-actions` / 老会话回放；为仅文档类资产恢复可选 HTTP Embedding + Rerank 混合召回（分片定位 → 篇目聚合 + `asset_read` 按需精读）并同步目录开关/移动索引状态；将 `projects`/`quality-analysis` 服务端从 `workdshLibrary` 切换至 `workdshAssets`；重写 `migrate-m6-to-m7.mjs` 对齐真实 M6 `storages/workdsh_library` 与既有 `vectors/` 并产出可直接启动的完整实例。
 - **M7-5（已完成，提交 `f0125db0d1`，用户体验整改与真浏览器端到端复验）**：免除必填元数据阻断与开发向黑话、知识索引开关即时生效并收拢高级检索设置；文件/文件夹删除补齐二级确认弹窗；修复资产检索结果点击预览、返回目录、定位目录与表格前 10 行样本预览；打通协同空间 `团队共享` 资产接入并清零「资料库」旧文案；公文模板插入后自动将光标落到输入框末尾。
 - **M7-6（已完成，提交 `c4508f3452`，会话级资产多选作用域、星标默认与强隔离检索重做，已部署至 `10.10.1.61:80`）**：全局默认优先展示 `团队共享`；聊天弹窗改为「左复选框（本会话启用、文件/文件夹平权混选、不内插正文）+ 右星标 `★`（新会话自动带入）+ 上方胶囊条 + 原生 `@` 点名触发器」；服务端实施强作用域隔离（0 勾选拒绝检索并告知用户先勾选；有勾选硬锁作用域，并按文件夹检索/目录清单、小文档直喂、大文档大纲、表格结构摘要分流）；统一 `asset_search` / `asset_read` / 直喂文档 / 持久表到同一套 `TurnCitationStore` `[1]..[m]` 引用编译链路。真实 Chromium 端到端 6 项全过，已构建 `kaiwu-praxis-web:1.0.0`（`aa96ba2d6e04`）原地替换 `10.10.1.61` `/home/kaiwu-neo-m7` 实例并实测通过。
+- **M7-7（已完成，2026-12-25，Web 端真实模型端到端实测与 P0/P1 修复）**：以真实 Chromium + 真实上游模型（`Qwen3-235B-A22B`）+ 本地抓包代理实测会话直传与资料中心全链路，修复 4 项打包运行时与 DSH 工具管道缺陷：① `asset-core` 补齐 `pdf.worker.mjs` 挂载 `globalThis.pdfjsWorker`，根治打包版 PDF 全报 `library/invalid-pdf`；② PDF 解析改传 `bytes.slice()` 并在 `cache.ts` / `storage.ts` 预锁 `byteLength`，防止 `pdfjs` 分离 `ArrayBuffer` 导致 `meta.json` / `nodes.json` 记为 `0 B`；③ `tools.ts` 全工具返回值经 `toLosslessJson()` 清洗且 `presentationMeta` 无引用/失败时返 `null`，根治会话临时附件调 `asset_read` / `table_inspect` 报 `non-lossless JSON` 崩溃；④ 强化 `table_exec` 异步 `await` 与 `FROM t0.s0` 提示、支持单文件工作表简写并拦截未 `await` Promise 返回。复验全过（总 LLM 调用 78 → 22 次、`nonLosslessErrors: 0`、`pwshCallsOnValidFiles: 0`、0 控制台与 HTTP 错误）。
 
 验收：
-- `pnpm run check`、`check:composition`（4/4）、`check:desktop-dsh-alignment`、`check:web-dsh-alignment`（365）、`build:packages` / `typecheck:packages`（24/27）、`pnpm run runtime`（14 个自有包一致）与新增内核/表计算/引用/迁移单测全绿。
+- `pnpm run check`、`check:composition`（4/4）、`check:desktop-dsh-alignment`、`check:web-dsh-alignment`（365）、`build:packages` / `typecheck:packages`（24/27）、`pnpm run runtime`（14 个自有包一致）与新增内核（`workdsh-asset-core` 9/9）、插件（`workdsh-plugin-assets` 9/9）、引用/迁移单测全绿。
 - 全仓 `extensionKinds` / `DEFAULT_FORMATS` / `CitationRegistry` / 硬编码资产上传 `accept` 全部 0 命中。
-- **已完成实测**：Web 双账号（`alice`/`bob`）真实 Chromium 验收并修复 4 项问题（侧栏残留 `资料库`、`/api/workdsh-assets-file` HTTP 400、暗色模式白底白字、公文模板双倍追加）；Desktop 同安装根无头 Host 冒烟 7/7 产品包与 6/6 服务就绪。
-- **待完成验收（未宣称完成）**：海光 x86_64 / openEuler 22.03 容器实测与 `libreoffice-kit` 边界、配置真实 LLM API 密钥后的对话端到端实测、Electron GUI 人工手点与安装包实机、真实客户 M6 实例副本迁移演练，以及范围外既有 `quality-analysis` 单测漂移。详见 [m7.md](m7.md) 第 2.5 节。
+- **已完成实测**：Web 双账号（`alice`/`bob`）真实 Chromium 验收并修复 4 项问题；Web 端真实 Chromium + 真实上游模型（`Qwen3-235B-A22B`）端到端实测通过（会话直传小 Word / 多页 PDF / 29.5K 大 Word 分页 / 双表 Excel `table_inspect`+`table_exec` / 损坏 PDF 故障开放，以及资料中心 Word / PDF / Excel 入库预览、检索与跨三类资料联合问答 `[1]..[3]` 溯源，0 退化裸文件自解）；Desktop 同安装根无头 Host 冒烟 7/7 产品包与 6/6 服务就绪。
+- **待完成验收（未宣称完成）**：海光 x86_64 / openEuler 22.03 容器实测与 `libreoffice-kit` 边界、剩余在线对话细项（10 万行 CSV 实算、临时表 × 团队表联查、一键沉淀、公文起草导出 `.docx`）、Electron GUI 人工手点与安装包实机、真实客户 M6 实例副本迁移演练，以及范围外既有 `quality-analysis` 单测漂移与 M7-7 记存的 P2 体验细节。详见 [m7.md](m7.md) 第 2.5 节。
 
 ---
 

@@ -847,3 +847,199 @@ test('M7-6 strict session scope (Option A), starred defaults, folder vs direct-f
     await rm(root, { recursive: true, force: true });
   }
 });
+
+function buildMinimalValidPdf(text) {
+  const escaped = text.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+  const stream = `BT /F1 12 Tf 72 720 Td (${escaped}) Tj ET`;
+  const objs = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n',
+    `4 0 obj\n<< /Length ${Buffer.byteLength(stream, 'ascii')} >>\nstream\n${stream}\nendstream\nendobj\n`,
+    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+  ];
+  let body = '%PDF-1.4\n';
+  const offsets = [0];
+  for (const obj of objs) {
+    offsets.push(Buffer.byteLength(body, 'ascii'));
+    body += obj;
+  }
+  const xrefPos = Buffer.byteLength(body, 'ascii');
+  body += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objs.length; i += 1) {
+    body += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  body += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return new Uint8Array(Buffer.from(body, 'ascii'));
+}
+
+/** Strict lossless-JSON validator matching DSH `@deepseek-ai/dsh-util-values` snapshotJsonValue rules. */
+function assertLosslessJson(value, label) {
+  const walk = (v, path) => {
+    if (v === null || typeof v === 'boolean' || typeof v === 'string') return;
+    if (typeof v === 'number') {
+      assert.ok(Number.isFinite(v) && !Object.is(v, -0), `${label}: invalid number at ${path}`);
+      return;
+    }
+    assert.ok(v && typeof v === 'object', `${label}: non-JSON value (${typeof v}) at ${path}`);
+    if (Array.isArray(v)) {
+      for (let i = 0; i < v.length; i += 1) {
+        assert.ok(Object.prototype.hasOwnProperty.call(v, i), `${label}: sparse array at ${path}[${i}]`);
+        walk(v[i], `${path}[${i}]`);
+      }
+      return;
+    }
+    assert.equal(Object.getPrototypeOf(v), Object.prototype, `${label}: non-plain object at ${path}`);
+    for (const [k, val] of Object.entries(v)) {
+      walk(val, `${path}.${k}`);
+    }
+  };
+  walk(value, '$');
+}
+
+test('P0-1 / P0-2 / P0-3 / P1-1: bundled PDF parsing + byteLength, lossless tool outputs/presentationMeta, and table_exec ergonomics', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'kaiwu-p0p1-'));
+  const ctx = new Context();
+  const registered = new Map();
+  ctx.provide('tools', {
+    register(tool) {
+      registered.set(tool.name, tool);
+      return () => registered.delete(tool.name);
+    },
+  });
+  try {
+    await ctx.plugin(KaiwuAttachmentStore, {
+      dshHome: join(root, 'home'),
+      assetsCacheRoot: join(root, 'cache'),
+    });
+    await ctx.plugin(applyAssets, {
+      assetsCacheRoot: join(root, 'cache'),
+      myAssetsRoot: join(root, 'my'),
+      teamAssetsRoot: join(root, 'team'),
+    });
+
+    // 1. P0-1 & P0-2: bundled KaiwuAttachmentStore + UnifiedAssetService parse real PDF and keep byteLength > 0
+    delete globalThis.pdfjsWorker;
+    const pdfBytes = buildMinimalValidPdf('BUNDLED-PDF-OK-7788');
+    const pdfOriginalSize = pdfBytes.byteLength;
+    const attRef = await ctx.attachments.saveFile({ name: 'policy.pdf', data: pdfBytes });
+    const attMeta = await ctx.attachments.ensureDerived(attRef);
+    assert.equal(attMeta?.status, 'ready');
+    assert.equal(attMeta?.bytes, pdfOriginalSize);
+    assert.equal(pdfBytes.byteLength, pdfOriginalSize);
+
+    const svc = ctx.workdshAssets.service;
+    const folder = await svc.createFolder({ principalId: 'u1', organizationId: 'org1' }, 'team', 'PDF测试', undefined, { enabled: true });
+    const uploadedPdf = await svc.uploadFile(
+      { principalId: 'u1', organizationId: 'org1' },
+      'team',
+      { name: 'policy.pdf', bytes: buildMinimalValidPdf('BUNDLED-PDF-TEAM-9911'), parentId: folder.id },
+    );
+    assert.equal(uploadedPdf.ingestStatus, 'ready');
+    assert.ok(uploadedPdf.asset.byteLength > 100);
+    const pdfHits = svc.search({ query: 'BUNDLED-PDF-TEAM-9911', space: 'team' });
+    assert.equal(pdfHits.length, 1);
+
+    // 2. P0-3: session attachment asset_read & table_inspect & failed asset_search & asset_promote ALL pass strict lossless JSON
+    const readTool = registered.get('asset_read');
+    const readSessionRes = await readTool.execute(
+      { handle: attRef.attachmentId },
+      { agent: { id: 'sess-p0' }, signal: new AbortController().signal },
+    );
+    assert.equal(readSessionRes.ok, true);
+    assert.match(readSessionRes.content, /BUNDLED-PDF-OK-7788/);
+    assertLosslessJson(readSessionRes, 'asset_read.value');
+    const readMeta = readTool.output.presentationMeta({ handle: attRef.attachmentId }, readSessionRes);
+    assert.equal(readMeta, null);
+    assertLosslessJson(readMeta, 'asset_read.presentationMeta');
+
+    const wb = new ExcelJS.Workbook();
+    const s0 = wb.addWorksheet('季度营收');
+    s0.addRow(['部门', '金额']);
+    s0.addRow(['华东', 100]);
+    s0.addRow(['华南', 250]);
+    const s1 = wb.addWorksheet('合并表头汇总');
+    s1.mergeCells('A1:B1');
+    s1.getCell('A1').value = 'XLSX-SHORTHAND-OK';
+    s1.addRow(['合计', 350]);
+    const xlsxBytes = new Uint8Array(await wb.xlsx.writeBuffer());
+    const xlsxRef = await ctx.attachments.saveFile({ name: 'ledger.xlsx', data: xlsxBytes });
+    await ctx.attachments.ensureDerived(xlsxRef);
+
+    const inspectTool = registered.get('table_inspect');
+    const inspectRes = await inspectTool.execute(
+      { handles: [xlsxRef.attachmentId] },
+      { agent: { id: 'sess-p0' }, signal: new AbortController().signal },
+    );
+    assert.equal(inspectRes.ok, true);
+    assertLosslessJson(inspectRes, 'table_inspect.value');
+    const inspectMeta = inspectTool.output.presentationMeta({ handles: [xlsxRef.attachmentId] }, inspectRes);
+    assert.equal(inspectMeta, null);
+    assertLosslessJson(inspectMeta, 'table_inspect.presentationMeta');
+
+    const searchTool = registered.get('asset_search');
+    const searchDenied = await searchTool.execute(
+      { text: 'anything' },
+      { agent: { id: 'sess-empty-p0' }, signal: new AbortController().signal },
+    );
+    assert.equal(searchDenied.ok, false);
+    assertLosslessJson(searchDenied, 'asset_search(denied).value');
+    const searchDeniedMeta = searchTool.output.presentationMeta({ text: 'anything' }, searchDenied);
+    assert.equal(searchDeniedMeta, null);
+    assertLosslessJson(searchDeniedMeta, 'asset_search(denied).presentationMeta');
+
+    const promoteTool = registered.get('asset_promote');
+    const promoteRes = await promoteTool.execute(
+      { handle: attRef.attachmentId, space: 'my' },
+      { agent: { id: 'sess-p0' }, signal: new AbortController().signal },
+    );
+    assert.equal(promoteRes.ok, true);
+    assertLosslessJson(promoteRes, 'asset_promote.value');
+
+    // 3. P1-1: table_exec single-handle sheet shorthand, un-awaited Promise detection, and quoted SQLite table hint
+    const execTool = registered.get('table_exec');
+    const shorthandRes = await execTool.execute(
+      {
+        handles: [xlsxRef.attachmentId],
+        code: 'const { rows } = await sheet("合并表头汇总").rows(); return rows[0][0];',
+      },
+      { agent: { id: 'sess-p0' }, signal: new AbortController().signal },
+    );
+    assert.equal(shorthandRes.ok, true);
+    assert.equal(shorthandRes.result, 'XLSX-SHORTHAND-OK');
+    assertLosslessJson(shorthandRes, 'table_exec(shorthand).value');
+
+    const unawaitedRes = await execTool.execute(
+      {
+        handles: [xlsxRef.attachmentId],
+        code: 'return { bad: sql("SELECT SUM(金额) AS s FROM t0.s0") };',
+      },
+      { agent: { id: 'sess-p0' }, signal: new AbortController().signal },
+    );
+    assert.equal(unawaitedRes.ok, false);
+    assert.match(unawaitedRes.error ?? '', /UNRESOLVED_PROMISE_IN_RESULT/);
+
+    const quotedSqlRes = await execTool.execute(
+      {
+        handles: [xlsxRef.attachmentId],
+        code: 'return await sql(\'SELECT SUM(金额) AS s FROM "t0.s0"\');',
+      },
+      { agent: { id: 'sess-p0' }, signal: new AbortController().signal },
+    );
+    assert.equal(quotedSqlRes.ok, false);
+    assert.match(quotedSqlRes.error ?? '', /FROM t0\.s0/);
+
+    const goodSqlRes = await execTool.execute(
+      {
+        handles: [xlsxRef.attachmentId],
+        code: 'return await sql("SELECT SUM(金额) AS total FROM t0.s0");',
+      },
+      { agent: { id: 'sess-p0' }, signal: new AbortController().signal },
+    );
+    assert.equal(goodSqlRes.ok, true);
+    assert.equal(goodSqlRes.result[0].total, 350);
+  } finally {
+    await ctx.fiber.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -33,6 +33,42 @@ function parsePersistentHandle(handle: string): { space: AssetSpace; nodeId: str
   return undefined;
 }
 
+/**
+ * Normalize any tool return value or `presentationMeta` into strictly lossless JSON
+ * accepted by DSH `snapshotJsonValue`: plain objects/arrays only, zero `undefined`
+ * entries, finite numbers only, and no `-0`.
+ */
+function toLosslessJson<T>(value: T): T {
+  const seen = new WeakSet<object>();
+  const clean = (v: unknown): unknown => {
+    if (v === null || typeof v === 'boolean' || typeof v === 'string') return v;
+    if (typeof v === 'number') {
+      if (!Number.isFinite(v)) return null;
+      return Object.is(v, -0) ? 0 : v;
+    }
+    if (Array.isArray(v)) {
+      if (seen.has(v)) return null;
+      seen.add(v);
+      const out = v.map((item) => (item === undefined ? null : clean(item)));
+      seen.delete(v);
+      return out;
+    }
+    if (v && typeof v === 'object') {
+      if (seen.has(v)) return null;
+      seen.add(v);
+      const out: Record<string, unknown> = {};
+      for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+        if (val === undefined || typeof val === 'function' || typeof val === 'symbol') continue;
+        out[k] = clean(val);
+      }
+      seen.delete(v);
+      return out;
+    }
+    return null;
+  };
+  return clean(value) as T;
+}
+
 export function registerAssetTools(
   ctx: Context,
   registry: HandleRegistry,
@@ -64,8 +100,8 @@ export function registerAssetTools(
         render: (_args, value) => [{ type: 'text' as const, text: JSON.stringify(value) }],
         presentationMeta: (_args, value) => {
           const v = value as { citation?: unknown } | undefined;
-          if (!v?.citation) return undefined as any;
-          return { version: 2, count: 1, truncated: false, candidates: [v.citation], sources: [v.citation] } as any;
+          if (!v?.citation) return null as any;
+          return toLosslessJson({ version: 2, count: 1, truncated: false, candidates: [v.citation], sources: [v.citation] }) as any;
         },
       },
       async execute(args, execCtx): Promise<Record<string, never> | any> {
@@ -126,7 +162,7 @@ export function registerAssetTools(
             citationHandle = `[^${reg.handle}]`;
           }
         }
-        return {
+        return toLosslessJson({
           ok: true,
           handle: loc.handle,
           name: loc.name,
@@ -135,7 +171,7 @@ export function registerAssetTools(
           ...(citationHandle ? { citationHandle, citation } : {}),
           warnings: [...loc.meta.warnings],
           ...slice,
-        };
+        });
       },
     }),
   );
@@ -157,8 +193,8 @@ export function registerAssetTools(
         render: (_args, value) => [{ type: 'text' as const, text: JSON.stringify(value) }],
         presentationMeta: (_args, value) => {
           const v = value as { citations?: unknown[] } | undefined;
-          if (!v?.citations?.length) return undefined as any;
-          return { version: 2, count: v.citations.length, truncated: false, candidates: v.citations, sources: v.citations } as any;
+          if (!v?.citations?.length) return null as any;
+          return toLosslessJson({ version: 2, count: v.citations.length, truncated: false, candidates: v.citations, sources: v.citations }) as any;
         },
       },
       async execute(args, execCtx): Promise<Record<string, never> | any> {
@@ -192,14 +228,14 @@ export function registerAssetTools(
           ? citationStore.registerToolCandidates(sessionId, toolCallId, rawCitations, (item) => item.chunk_id)
           : [];
         const handleByAsset = new Map(registered.map((c) => [c.asset_handle, `[^${c.handle}]`]));
-        return {
+        return toLosslessJson({
           ok: true,
           tables: inspected.map((t) => ({
             ...t,
             ...(handleByAsset.has(t.handle) ? { citationHandle: handleByAsset.get(t.handle) } : {}),
           })),
           ...(registered.length > 0 ? { citations: registered } : {}),
-        };
+        });
       },
     }),
   );
@@ -207,7 +243,7 @@ export function registerAssetTools(
   ctx.tools.register(
     defineTool({
       name: 'table_exec',
-      description: '在隔离只读子进程中执行短 JS/TS 计算脚本（禁任意文件系统/网络访问，仅只读暴露传入 handles）。预装：handles、sheet(handleOrAliasOrIndex, sheetNameOrIndex?).rows(range?) / expandMerged(range?)（单页上限 20000 行，超过请显式传 "1:20000"、"20001:40000" 分页读取，绝不静默截断）、parseNum(v)、sql(query, params?)（只读 SQLite，支持 CTE 与 LAG/LEAD 窗口函数，大扁平表优先用 sql）、emitTable(tables)（单次最多 5 次，导出可下载 .xlsx）。支持临时表 × 团队历史持久表联合计算。',
+      description: '在隔离只读子进程中执行短 async JS/TS 计算脚本（禁任意文件系统/网络访问，仅只读暴露传入 handles）。重要：sql()、sheet().rows()、sheet().expandMerged()、emitTable() 均为异步函数，必须使用 await！预装 API：① const rows = await sql("SELECT SUM(列名) AS total FROM t0.s0", params?) — 只读 SQLite，返回对象数组，支持 CTE 与 LAG/LEAD；表名必须写 FROM t0.s0 或 FROM "t0"."s0"，严禁写成 FROM "t0.s0"（大扁平表优先用 sql）；② const { rows } = await sheet(handleIdxOrAlias, sheetNameOrIdx?).rows(range?) 或 expandMerged(range?) — 第 1 参数为文件索引/别名/句柄（默认 0/"t0"），第 2 参数为工作表名或索引（默认 0；仅传 1 个文件时也支持 sheet("工作表名") 简写），返回 { sheetName, startRow, endRow, totalRows, colCount, hasMore, rows }，其中 rows 为二维数组且第 1 行在 rows[0]，单页上限 20000 行（超限传 "1:20000" 分页）；③ parseNum(cell) — 兼容数字、千分位、百分号与公式对象；④ await emitTable(tables) — 单次最多 5 次导出 .xlsx；⑤ handles — 元信息数组。支持临时表 × 团队历史持久表联合计算。',
       parameters: {
         handles: {
           type: 'array',
@@ -240,13 +276,13 @@ export function registerAssetTools(
         }
         const timeoutMs = typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined;
         const locations = await resolveMany(handles, execCtx.signal);
-        return runTableExec({
+        return toLosslessJson(await runTableExec({
           locations,
           code,
           cacheRoot,
           timeoutMs,
           signal: execCtx.signal,
-        });
+        }));
       },
     }),
   );
@@ -293,7 +329,7 @@ export function registerAssetTools(
 
           const recursive = args.recursive !== false;
           const { folder, items } = service.listFolderChildren(targetSpace, folderId, recursive);
-          return {
+          return toLosslessJson({
             ok: true,
             space: targetSpace,
             folder: { id: folder.id, name: folder.name, folderPath: folder.folderPath },
@@ -308,7 +344,7 @@ export function registerAssetTools(
               ...('asset' in it && it.asset?.byteLength !== undefined ? { byteLength: it.asset.byteLength } : {}),
             })),
             truncated: items.length > 200,
-          };
+          });
         },
       }),
     );
@@ -391,15 +427,15 @@ export function registerAssetTools(
           },
           presentationMeta: (_args, value) => {
             const v = value as { ok?: boolean; query: string; count: number; citations: unknown[] };
-            if (v.ok === false) return undefined as any;
-            return {
+            if (v.ok === false) return null as any;
+            return toLosslessJson({
               version: 2,
               count: v.count,
               truncated: false,
               query: v.query,
               candidates: v.citations,
               sources: v.citations,
-            } as any;
+            }) as any;
           },
         },
         async execute(args, execCtx): Promise<Record<string, never> | any> {
@@ -476,7 +512,7 @@ export function registerAssetTools(
           const registered = sessionId && citationStore
             ? citationStore.registerToolCandidates(sessionId, toolCallId, rawItems, (item) => item.chunk_id)
             : rawItems.map((item, idx) => ({ ...item, handle: `r${idx + 1}` }));
-          return {
+          return toLosslessJson({
             ok: true,
             query,
             count: registered.length,
@@ -484,7 +520,7 @@ export function registerAssetTools(
             warnings: searchResult.warnings,
             truncated: false,
             citations: registered,
-          };
+          });
         },
       }),
     );
@@ -520,7 +556,7 @@ export function registerAssetTools(
               description: typeof args.description === 'string' ? args.description : undefined,
             },
           );
-          return { ok: true, handle: `asset:${space}:${entry.id}`, entry };
+          return toLosslessJson({ ok: true, handle: `asset:${space}:${entry.id}`, entry });
         },
       }),
     );

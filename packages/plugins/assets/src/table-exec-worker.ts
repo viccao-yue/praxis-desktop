@@ -119,27 +119,65 @@ async function execute(init: InitPayload): Promise<void> {
     }[];
   }[];
 
+  const describeAvailable = (): string =>
+    frozenHandles
+      .map(
+        (h, i) =>
+          `${i}:"${h.alias}"(${h.name}, sheets=[${h.sheets.map((s) => `${s.index}:"${s.name}"`).join(', ')}])`,
+      )
+      .join('; ');
+
   const resolveSheetRef = (handleOrAliasOrIdx: unknown, sheetNameOrIdx?: unknown) => {
     let targetHandle: (typeof frozenHandles)[number] | undefined = frozenHandles[0];
+    let resolvedSheetArg = sheetNameOrIdx;
     if (typeof handleOrAliasOrIdx === 'number') {
       targetHandle = frozenHandles[handleOrAliasOrIdx];
     } else if (typeof handleOrAliasOrIdx === 'string') {
       targetHandle = frozenHandles.find(
         h => h.handle === handleOrAliasOrIdx || h.alias === handleOrAliasOrIdx || h.name === handleOrAliasOrIdx,
       );
+      // Convenience shorthand when a single file handle was passed: allow `sheet("工作表名")`,
+      // `sheet("t0.s1")`, or `sheet("s1")` directly as the sole argument.
+      if (!targetHandle && frozenHandles.length === 1 && sheetNameOrIdx === undefined) {
+        const only = frozenHandles[0]!;
+        const bySheet = only.sheets.find(
+          s =>
+            s.name === handleOrAliasOrIdx ||
+            s.sqliteTable === handleOrAliasOrIdx ||
+            `${only.alias}.s${s.index}` === handleOrAliasOrIdx ||
+            `s${s.index}` === handleOrAliasOrIdx,
+        );
+        if (bySheet) {
+          targetHandle = only;
+          resolvedSheetArg = bySheet.index;
+        }
+      }
     }
-    if (!targetHandle) throw new Error(`HANDLE_NOT_FOUND:${String(handleOrAliasOrIdx)}`);
+    if (!targetHandle) {
+      throw new Error(
+        `HANDLE_NOT_FOUND:${String(handleOrAliasOrIdx)} (available handles: ${describeAvailable()}. Signature is sheet(handleIdxOrAlias, sheetNameOrIdx), e.g. sheet(0, 1) or sheet(0, "表名"))`,
+      );
+    }
     let sheetMeta: (typeof targetHandle.sheets)[number] | undefined = targetHandle.sheets[0];
-    if (typeof sheetNameOrIdx === 'number') {
-      sheetMeta = targetHandle.sheets[sheetNameOrIdx];
-    } else if (typeof sheetNameOrIdx === 'string') {
-      sheetMeta = targetHandle.sheets.find(s => s.name === sheetNameOrIdx);
+    if (typeof resolvedSheetArg === 'number') {
+      sheetMeta = targetHandle.sheets[resolvedSheetArg];
+    } else if (typeof resolvedSheetArg === 'string') {
+      sheetMeta = targetHandle.sheets.find(
+        s =>
+          s.name === resolvedSheetArg ||
+          s.sqliteTable === resolvedSheetArg ||
+          `s${s.index}` === resolvedSheetArg,
+      );
     }
-    if (!sheetMeta) throw new Error(`SHEET_NOT_FOUND:${String(sheetNameOrIdx)}`);
+    if (!sheetMeta) {
+      throw new Error(
+        `SHEET_NOT_FOUND:${String(resolvedSheetArg)} (sheets of ${targetHandle.alias}(${targetHandle.name}): [${targetHandle.sheets.map((s) => `${s.index}:"${s.name}"`).join(', ')}])`,
+      );
+    }
     return { targetHandle, sheetMeta };
   };
 
-  const sheetFn = (handleOrAliasOrIdx: unknown = 0, sheetNameOrIdx: unknown = 0) => {
+  const sheetFn = (handleOrAliasOrIdx: unknown = 0, sheetNameOrIdx?: unknown) => {
     const { targetHandle, sheetMeta } = resolveSheetRef(handleOrAliasOrIdx, sheetNameOrIdx);
     return Object.freeze({
       handle: targetHandle.handle,
@@ -199,8 +237,33 @@ async function execute(init: InitPayload): Promise<void> {
     },
   });
 
+  const findThenablePath = (value: unknown, path = 'result', seen = new WeakSet<object>()): string | undefined => {
+    if (value === null || typeof value !== 'object') return undefined;
+    if (typeof (value as { then?: unknown }).then === 'function') return path;
+    if (seen.has(value as object)) return undefined;
+    seen.add(value as object);
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i += 1) {
+        const hit = findThenablePath(value[i], `${path}[${i}]`, seen);
+        if (hit) return hit;
+      }
+      return undefined;
+    }
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      const hit = findThenablePath(v, `${path}.${k}`, seen);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+
   try {
     const result = await script.runInContext(context, { displayErrors: true });
+    const thenableAt = findThenablePath(result);
+    if (thenableAt) {
+      throw new Error(
+        `UNRESOLVED_PROMISE_IN_RESULT: ${thenableAt} 是未 await 的 Promise（sql()、sheet().rows()、sheet().expandMerged()、emitTable() 均为异步函数，请加上 await 再返回）。`,
+      );
+    }
     let serialized: string;
     try {
       serialized = JSON.stringify({ ok: true, result: result === undefined ? null : result, logs });
