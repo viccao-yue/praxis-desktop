@@ -1068,3 +1068,55 @@ test('members support Chinese usernames, unambiguous name login, admin renaming,
     await instance.close()
   }
 })
+
+test('front door exposes non-cacheable bootId on /health and /whoami and honors only safe relative login next paths', async () => {
+  const instance = await bootstrapped()
+  try {
+    const health = await instance.owner.get('/health')
+    assert.equal(health.status, 200)
+    assert.equal(health.headers.get('cache-control'), 'no-store')
+    assert.equal(typeof health.body.bootId, 'string')
+    assert.ok(health.body.bootId.length > 0)
+
+    const whoami = await instance.owner.get('/whoami')
+    assert.equal(whoami.status, 200)
+    assert.equal(whoami.headers.get('cache-control'), 'no-store')
+    assert.equal(whoami.body.bootId, health.body.bootId)
+
+    const anonWho = await client(instance.origin).get('/whoami')
+    assert.equal(anonWho.status, 401)
+    assert.equal(anonWho.headers.get('cache-control'), 'no-store')
+    assert.equal(anonWho.body.bootId, health.body.bootId)
+
+    // Safe relative next path survives login; external/protocol-relative paths fall back to '/'.
+    const created = await instance.owner.post('/admin/members', { id: 'bob-next', name: 'Bob', role: 'member' })
+    const bob = client(instance.origin)
+    await bob.post('/login', { memberId: 'bob-next', secret: created.body.oneTimePassword })
+    await bob.post('/password', { secret: 'bob-real-pass' })
+
+    const safeLogin = await client(instance.origin).post('/login', {
+      memberId: 'bob-next',
+      secret: 'bob-real-pass',
+      next: '/?view=assets&foo=1',
+    })
+    assert.equal(safeLogin.status, 200)
+    assert.equal(safeLogin.body.redirect, '/?view=assets&foo=1')
+
+    const evilLogin = await client(instance.origin).post('/login', {
+      memberId: 'bob-next',
+      secret: 'bob-real-pass',
+      next: '//evil.example/phish',
+    })
+    assert.equal(evilLogin.status, 200)
+    assert.equal(evilLogin.body.redirect, '/')
+
+    // Suspended member gets 403 suspended on /whoami so open tabs stop spinning and redirect.
+    const suspended = await instance.owner.patch('/admin/members/bob-next', { state: 'suspended' })
+    assert.equal(suspended.status, 200)
+    const suspendedWho = await bob.get('/whoami')
+    assert.equal(suspendedWho.status, 403)
+    assert.equal(suspendedWho.body.error, 'suspended')
+  } finally {
+    await instance.close()
+  }
+})

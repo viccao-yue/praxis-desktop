@@ -137,14 +137,14 @@ function defaultProfile() {
 }
 
 test('Desktop ships the workbench platform with its default features and keeps business and enterprise plugins external', () => {
-  assert.deepEqual(PRODUCT_PACKAGES, ['workdsh-plugin-connectors', 'workdsh-plugin-experts', 'workdsh-plugin-library', 'workdsh-plugin-knowledge', 'workdsh-plugin-official-writing', 'workdsh-plugin-projects', 'workdsh-plugin-skills', 'workdsh-plugin-workbenches'])
+  assert.deepEqual(PRODUCT_PACKAGES, ['workdsh-plugin-assets', 'workdsh-plugin-connectors', 'workdsh-plugin-experts', 'workdsh-plugin-official-writing', 'workdsh-plugin-projects', 'workdsh-plugin-skills', 'workdsh-plugin-workbenches'])
   assert.deepEqual(ENTERPRISE_PACKAGES, ['workdsh-provider-identity-enterprise', 'workdsh-plugin-enterprise-collaboration', 'workdsh-enterprise-connection'])
-  assert.equal(RELEASE_PACKAGES.length, 15)
+  assert.equal(RELEASE_PACKAGES.length, 14)
   assert.doesNotThrow(() => verifyDefaultProfile(defaultProfile()))
   const withConnection = defaultProfile()
   withConnection.optionalDependencies['workdsh-enterprise-connection'] = 'file:../enterprise-connection.tgz'
   assert.doesNotThrow(() => verifyDefaultProfile(withConnection))
-  for (const name of ['workdsh-plugin-office', 'workdsh-plugin-notifications', 'workdsh-plugin-quality-analysis']) {
+  for (const name of ['workdsh-plugin-notifications', 'workdsh-plugin-quality-analysis']) {
     const profile = defaultProfile()
     profile.optionalDependencies[name] = 'file:../external.tgz'
     assert.throws(() => verifyDefaultProfile(profile), /owned dependency closure changed/)

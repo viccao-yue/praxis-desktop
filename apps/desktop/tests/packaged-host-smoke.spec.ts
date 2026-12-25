@@ -6,7 +6,7 @@ import { PRODUCT_PACKAGES } from '../scripts/workdsh-package-boundary.mjs'
 describe('packaged full Host startup', () => {
   it('covers every release product and allows service-less product fibers', () => {
     expect(Object.keys(PRODUCT_SERVICES).sort()).toEqual([...PRODUCT_PACKAGES].sort())
-    expect(PRODUCT_SERVICES['workdsh-plugin-knowledge']).toBe('workdshKnowledge')
+    expect(PRODUCT_SERVICES['workdsh-plugin-assets']).toBe('workdshAssets')
     expect(PRODUCT_SERVICES['workdsh-plugin-official-writing']).toBeNull()
     const profile = { startedBundles: ['workdsh-plugin-official-writing'], installAnchor: '/actual/resources/profile-installation.json' }
     const values = new Map<string, unknown>([['profileContext', profile], ['storageDomain', {}]])

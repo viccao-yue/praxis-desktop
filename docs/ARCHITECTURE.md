@@ -8,9 +8,9 @@
 | [`apps/web`](../apps/web) | Web 外壳：前台门（身份/授权/路由）、成员 Host supervisor、共享 profile 与门层、控制面 `/admin`。 |
 | [`packages/bundle`](../packages/bundle) | 产品行 `workdsh-bundle`：品牌、外观、导航、社区市场、诊断，以及客户端 harness（身份卡、组织管理入口）。 |
 | [`packages/instance`](../packages/instance) | 两个外壳共用的落盘原语：profile 物化、模型策略渲染、凭据引用、实例 revision。 |
-| [`packages/plugins/*`](../packages/plugins) | 业务插件（随包 8 个）+ 治理栈（`audit` / `access` / `access/session` / `access/tool`）。 |
+| [`packages/plugins/*`](../packages/plugins) | 业务插件（随包 7 个：`assets` / `connectors` / `experts` / `official-writing` / `projects` / `skills` / `workbenches`）+ 治理栈（`audit` / `access` / `access/session` / `access/tool`）。 |
 | [`packages/providers/*`](../packages/providers) | 身份 provider（local / oidc / enterprise）、`library-team`、`runtime-isolated`、`browser-session`。 |
-| [`packages/ui`](../packages/ui) · [`tabular`](../packages/tabular) · [`converters`](../packages/converters) · [`contracts`](../packages/contracts) · [`tooling`](../packages/tooling) · [`test-support`](../packages/test-support) | 组件与样式、表格读写、文档 → Markdown 转换、契约、构建脚本、测试支撑。 |
+| [`packages/asset-core`](../packages/asset-core) · [`ui`](../packages/ui) · [`contracts`](../packages/contracts) · [`tooling`](../packages/tooling) · [`test-support`](../packages/test-support) | 单源资产解析内核（格式注册表/MIME/`accept`、BOM→UTF-8→GB18030 解码、`safeZip`、无损表格派生与只读 `node:sqlite` 镜像、`sha256` 不可变派生缓存）、组件与样式、契约、构建脚本、测试支撑。 |
 | [`packages/enterprise-connection`](../packages/enterprise-connection) | 企业登录与协作的 bundle（随包出厂，登录后才激活）。 |
 | `profiles/shared/` | **两端唯一真源**：`composition.json`、`pi-ai-catalog.json`、`praxis-defaults/` 四个默认补丁、官方客户端清单与 runtime overrides。 |
 | `scripts/praxis/` | 20 个官方包/社区包源码补丁（构建期应用到安装根，两端都吃到）。 |
@@ -37,11 +37,11 @@ flowchart LR
 
 ## 组合与安装根
 
-- **一份组合**：`profiles/shared/composition.json`（`schemaVersion 1`）= 官方 2 + 产品 8 + 社区目录 17 + extra 1 = **28 个成员 bundle**，另加 `desktopOnlyBundles` 的 `workdsh-enterprise-connection`（安装里共 29 个）。**列表顺序即 patch 链顺序**，是契约的一部分。
+- **一份组合**：`profiles/shared/composition.json`（`schemaVersion 1`）= 官方 2 + 产品 7 + 社区目录 16 + extra 1 = **26 个成员 bundle**，另加 `desktopOnlyBundles` 的 `workdsh-enterprise-connection`（安装里共 27 个）。**列表顺序即 patch 链顺序**，是契约的一部分。
 - **一份安装根**：`apps/desktop/build/workdsh-runtime/profiles/kaiwu`。Desktop 打包带上它，Web 用 `WEB_INSTALLATION` 指向它。成员 profile **零 dependencies**，靠官方的安装根锚点解析 bundle，所以 2 GB 级安装树一个字节都不复制。
-- **同步**：开发时只有 `pnpm runtime`（`scripts/sync-runtime.mjs`）写安装根：按内容指纹只编、只打、只换改过的包，最后核对安装根里每个自有包都是当前源码打出的那个。发布候选走 `pnpm release:pack`，两者不共用发布目录。
+- **同步**：开发时只有 `pnpm run runtime`（`scripts/sync-runtime.mjs`）写安装根：按内容指纹只编、只打、只换改过的包，最后核对安装根里每个自有包都是当前源码打出的那个（14 个自有发布包）。发布候选走 `pnpm release:pack`，两者不共用发布目录。
 - **对账闸门**：`scripts/composition-parity.test.mjs` 断言组合与 Desktop 边界常量、与已建安装根、与 DSH 版本三者一致。它同时是「装上了但不在场」的事故防线。
-- 组织只能在 17 个社区目录包上做取舍（`SWITCHABLE_BUNDLES`）；官方组件与 kaiwu 产品是产品本身，要更小就构建更小安装根。
+- 组织只能在 16 个社区目录包上做取舍（`SWITCHABLE_BUNDLES`）；官方组件与 kaiwu 产品是产品本身，要更小就构建更小安装根。
 
 理由见 [B1-006](adr/batch1/B1-006：安装根优先解析，成员profile零依赖.md)、[B1-011](adr/batch1/B1-011：pnpm单工作区，禁用corepack.md)、[B1-012](adr/batch1/B1-012：组合单一来源加对账闸门.md)。
 
@@ -61,54 +61,26 @@ Loader 合成顺序（低 → 高）：**安装树 bundle 层 → 共享 profile
 
 理由见 [B1-005](adr/batch1/B1-005：一份共享profile，每人一份门层.md)、[B1-010](adr/batch1/B1-010：补丁只许两处外框，未知字节即失败.md)。
 
-## 共享知识库
+## 统一资产空间与解析计算（M7，A 档合体）
 
-`workdsh-plugin-knowledge` 的数据**不在**成员私有 home 里：索引状态与原件都落在
-一个共享存储根，Web 由门层把它指到 `<instance>/shared/knowledge`，Desktop 留空即
-本机 `DSH_HOME/knowledge`。两侧同一套代码、同一套语义。
+自 M7 起，原 `workdsh-plugin-library`、`workdsh-plugin-knowledge`、`workdsh-converters`、`workdsh-tabular` 与遗留未挂载的 `workdsh-plugin-office` 已全部合并/清除，统一由纯函数内核 `workdsh-asset-core`（`packages/asset-core`）和业务插件 `workdsh-plugin-assets`（`packages/plugins/assets`）承载：
 
-| 路径 | 内容 |
+| 层次 | 职责与边界 |
 | --- | --- |
-| `<storageRoot>/index/<table>.json` | 小表整表一个对象：`bases` / `rules` / `sessions` / `selections` / `defaults`。 |
-| `<storageRoot>/index/<table>/<key>.json` | 一条一个文件：`documents` / `folders` / `chunks` / `vectors` / `standalone`。 |
-| `<storageRoot>/objects/<docId>/<revId>/original.<ext>` | 上传原件，只写不改。 |
-| `<storageRoot>/locks/<table>.lock` | 表级跨进程互斥。 |
-| `<storageRoot>/locks/structure-<kbId>.lock` | 库级结构锁：文件夹增删改移与上传的重名判定都在它之内。 |
+| `workdsh-asset-core` | 全仓唯一格式注册表（文档 / 表格 / 基础多媒体原件）、MIME 与前端 `accept` 生成器；UTF-8 BOM → 严格 UTF-8 → `gb18030` 统一解码；`safeZip` 防炸弹与路径穿越；无损表格派生（`grid.meta.json` 保留合并区/公式缓存缺失标记 + 只读 `node:sqlite` 镜像，单页读取超限显性拒截断）；`sha256 + kind` 内容寻址不可变派生缓存（临时文件 + 原子 `rename`）与不限页宽的全文读取接口（供索引切分）。 |
+| `attachment-local` 顶替 | 仅经 `cordis.patch.yml` 按 row `id: attachment-local` 覆写官方附件存储（零修改官方源码）。原件 byte-for-byte 落盘，入站按 `sha256 + kind` 幂等自动派生：小文档内联 Markdown、大文档给目录摘要 + `asset_read` 分页读取、表格仅注入结构摘要与句柄，解析失败/加密/扫描件故障开放。 |
+| 双模表格计算 | 全局仅 `table_inspect(handles)` 与 `table_exec(handles, code)` 两个工具。JS/TS 短脚本在 `node --permission --disallow-code-generation-from-strings --no-warnings` 隔离进程运行（阻断任意 `fs`/网络/子进程/跨 realm `Function` 逃逸），`sql()` 由宿主侧只读 `:memory:` `node:sqlite` Worker 按白名单挂载镜像（`PRAGMA query_only = ON`、`setAuthorizer` 封死 `ATTACH`/`DETACH`/`PRAGMA`/写、`enableLoadExtension(false)`），支持受限 `emitTable()`（单次上限 5 个、定期清理）导出 `.xlsx` 以及会话临时表 × `team` 持久表联合计算；非扁平大表超单页上限显性报错提示显式分段 `range`，绝不静默截断。 |
+| 空间维度（`my` / `team`） | `my` 落在成员私有 `<DSH_HOME>/assets/`（承载个人文件、草稿/修订、AI 交付物及会话级 `compiled-citations`/`selections`）；`team` 在 Web 端由门层经 `WORKDSH_ASSETS_SHARED_ROOT` 指向 `<instance>/shared/assets/`（无门层的 Desktop/单机回落 `<DSH_HOME>/assets-team/`），延续 [B2-001](adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md) 跨进程文件锁 + 原子替换与 [B2-004](adr/batch2/B2-004：文件夹是一等对象，路径是投影.md) 文件夹一等对象，节点模型预留 `grants` 扩展位。 |
+| 正交 `knowledgeIndex`、会话作用域与引用 | 任意目录可独立开启 `knowledgeIndex`（Okapi BM25 CJK bigram + 切分 + 可选文档向量与 Rerank；**仅文档类支持向量**，按 `modelFingerprint + dims` 守代际，表格绝不建向量）。聊天采用**强作用域隔离**：输入框左下角资产弹窗默认优先展示 `team`（团队共享），支持文件/文件夹平权多选复选框（本会话生效，绝不内插正文，上方以胶囊条展示可随时卸载）与右侧星标 `★`（新会话自动带入）；原生 `@` 触发器负责正文内点名插入原生引用标签。**0 项勾选时禁止跨库检索**，模型须告知用户先勾选；勾选 ≥ 1 项时服务端将 `asset_search` / `asset_list` 范围硬锁定在已选子树与文件内，单选小文档（≤ 12k 且总预算 ≤ 32k）由 `agent/pre-step` 直喂、大文档给大纲 + `asset_read`、表格给结构摘要走 `table_exec`。`asset_search` / `asset_read` / 持久表与直喂文档共用 `TurnCitationStore` 短句柄，`llm/stream` waterfall 实时编译为严格 `[1]..[m]` 并落盘至成员 `my` 侧车（零修改 `ui-chat`，`turnTail` + `assistant-actions` 同源消费）。 |
+| 存量升级 | M7 主运行时零双库兼容分支；M6 实例（`<instance>/shared/knowledge/` 含既有 `chunks` + `vectors`、`members/*/home/storages/workdsh_library/` + `library/objects/` 及实例其余完整文件）由独立只读源、幂等离线脚本 `scripts/migrate-m6-to-m7.mjs` 升级至可直接启动的全新 `<target>` 实例目录（支持 `--dry-run`、目标非空保护、缺失原件告警与核对报告）。 |
 
-三条语义是这块目录存在的理由，改任何一个都要先改这里：
+### 公文模板配方单一真源（M7-2）
 
-1. **读先比指纹**：每次读都比 `mtimeMs:size`，变了就重读——别的成员进程写的记录，
-   下一条请求就能看见。
-2. **锁内重读再写**：拿 lockfile → 重读最新 → 只改这一条 → 同目录临时文件
-   `rename` 原子替换。两个成员并发上传是「各加一条」，不是互相覆盖。
-3. **原件自持**：上传的字节留在共享 `objects/`，不再复制进上传者的
-   `DSH_HOME/library`。成员 A 上传、成员 B 下载是「全员共库」的最低条件。
+`workdsh-plugin-official-writing` 在 `gb9704` 与 `gddf-internal` 模板定义中内建 `draftRecipe`，统一由 `buildTemplateDraftPrompt(template)` 生成结构化起草指令。`conversation.input.left` 注册 `TemplateDraftPicker` 二级弹窗，默认以「追加」模式（可切「替换」）直接写入当前会话输入框并聚焦，不覆盖已有草稿、不强制新建会话。
 
-### 文件夹是一等对象，路径是投影
+这仍**不是**操作系统级隔离的替代品：所有成员 Host 跑在同一 OS 账户下（见下文硬约束）。
 
-`folders` 表存 `{ id, kbId, parentId?, name }`，文档只记 `folderId`。DTO 上的
-`relativePath` 是读取时沿 `parentId` 链算出来的**投影**，不落盘——因此：
-
-- 空文件夹可以存在（它就是一行，没有任何文档引用它也照样在）；
-- 重命名/移动文件夹只写 **1 条记录**，子树里几百篇文档一条不动，天然原子；
-- 旧字段 `relativePath` 保留不删，只作为回滚保险，不再被读取。
-
-同级不允许重名（文档×文档、文档×文件夹、文件夹×文件夹都算）。写操作可以带
-`onConflict: replace | abort | suffix`；不带而撞名则回 `KB_NAME_CONFLICT` 并附冲突
-摘要，页面据此弹「使用新的 / 使用已有的 / 共存」。冲突判定在库级结构锁内完成。
-
-文档有独立的「已归档」态（`archivedAt`）：从列表默认结果与 BM25 建索引里排除，
-chunks 与原件保留，可恢复。删除非空文件夹 = 归档其中全部文档后删除整棵子树。
-
-理由见 [B2-001](adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md)、
-[B2-002](adr/batch2/B2-002：知识库原件自持，脱离成员私有library.md)、
-[B2-004](adr/batch2/B2-004：文件夹是一等对象，路径是投影.md)。
-
-这不是操作系统级隔离的替代品：所有成员 Host 仍跑在同一 OS 账户下（见下文硬约束）。
-
-理由见 [B2-001](adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md)、
-[B2-002](adr/batch2/B2-002：知识库原件自持，脱离成员私有library.md)、
-[B2-004](adr/batch2/B2-004：文件夹是一等对象，路径是投影.md)。
+理由见 [B2-001](adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md)、[B2-004](adr/batch2/B2-004：文件夹是一等对象，路径是投影.md)、[B5-001](adr/batch5/B5-001：统一资产空间与解析内核，顶替attachment-local.md) ~ [B5-004](adr/batch5/B5-004：公文模板配方单一真源与输入框弹窗直填.md)；[B2-002](adr/batch2/B2-002：知识库原件自持，脱离成员私有library.md) 已正式废弃。
 
 ## 两个壳的差异
 

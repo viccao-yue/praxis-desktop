@@ -201,7 +201,8 @@ test('member host env isolates DSH_AGENTS_HOME and injects shared knowledge stor
     const env = memberHostEnv(layout, home, { PATH: '/usr/bin', DSH_AGENTS_HOME: '/root/.agents' })
     assert.equal(env.DSH_HOME, home)
     assert.equal(env.DSH_AGENTS_HOME, join(home, 'agents'))
-    assert.equal(env.WORKDSH_KNOWLEDGE_STORAGE_ROOT, layout.sharedKnowledge)
+    assert.equal(env.WORKDSH_ASSETS_SHARED_ROOT, layout.sharedAssets)
+    assert.equal(env.WORKDSH_ASSETS_CACHE_ROOT, layout.assetsCache)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

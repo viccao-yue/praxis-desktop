@@ -1,0 +1,6 @@
+# Override official attachment-local by row id (zero official source modification).
+- id: attachment-local
+  name: workdsh-plugin-assets/attachment
+- insert:
+    - id: workdsh-assets
+      name: workdsh-plugin-assets

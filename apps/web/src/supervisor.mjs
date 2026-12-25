@@ -47,7 +47,8 @@ export function memberHostEnv(layout, home, baseEnv = process.env) {
     ...baseEnv,
     DSH_HOME: home,
     DSH_AGENTS_HOME: join(home, 'agents'),
-    WORKDSH_KNOWLEDGE_STORAGE_ROOT: layout.sharedKnowledge,
+    WORKDSH_ASSETS_SHARED_ROOT: layout.sharedAssets,
+    WORKDSH_ASSETS_CACHE_ROOT: layout.assetsCache,
   }
 }
 

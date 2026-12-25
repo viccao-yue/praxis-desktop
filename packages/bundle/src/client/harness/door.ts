@@ -7,12 +7,21 @@
  * once and shared across the identity card and single-workspace layout.
  */
 
+export interface WhoamiHostSummary {
+  readonly member?: string
+  readonly ready?: boolean
+  readonly stale?: boolean
+}
+
 export interface WhoamiBody {
+  readonly bootId?: string
   readonly member?: { readonly name?: string; readonly id?: string; readonly role?: string }
   readonly name?: string
   readonly id?: string
   readonly role?: string
   readonly workspaces?: string
+  readonly passwordChangeRequired?: boolean
+  readonly hosts?: readonly WhoamiHostSummary[]
 }
 
 let frontDoorPromise: Promise<boolean> | undefined
@@ -36,7 +45,7 @@ export function readWhoami(): Promise<WhoamiBody | undefined> {
     whoamiPromise = hasFrontDoor()
       .then(present => {
         if (!present) return undefined
-        return fetch('/whoami', { credentials: 'same-origin', headers: { accept: 'application/json' } })
+        return fetch('/whoami', { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } })
           .then(response => (response.ok ? response.json() : undefined) as Promise<WhoamiBody | undefined>)
       })
       .catch(() => undefined)

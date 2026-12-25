@@ -20,6 +20,7 @@
  * (`scripts/start.mjs` + `bootstrap.mjs`), because an anonymous page that grants
  * ownership is a race, not an installation step.
  */
+import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { parseCookies, serializeCookie } from './cookie.mjs'
 import { adminConsolePage } from './admin-console.mjs'
@@ -68,6 +69,31 @@ p.note{margin:1rem 0 0;color:#7d8798;font-size:.8rem}
  */
 const PENDING_ALLOWED = new Set(['/password', '/logout', '/whoami', '/health'])
 
+const NO_STORE = { 'cache-control': 'no-store' }
+
+/** Allow only same-origin relative application paths for post-login return. */
+export function safeNextPath(raw) {
+  if (typeof raw !== 'string') return '/'
+  const trimmed = raw.trim()
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return '/'
+  if (/[\r\n\u0000]/.test(trimmed)) return '/'
+  try {
+    const parsed = new URL(trimmed, 'http://front.door')
+    if (parsed.origin !== 'http://front.door') return '/'
+    if (
+      parsed.pathname === '/login' ||
+      parsed.pathname === '/logout' ||
+      parsed.pathname === '/password' ||
+      parsed.pathname.startsWith('/api/')
+    ) {
+      return '/'
+    }
+    return `${parsed.pathname}${parsed.search}`
+  } catch {
+    return '/'
+  }
+}
+
 const loginPage = (organization, message) => `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>登录 — ${escapeHtml(organization)}</title><style>${PAGE_STYLE}</style></head><body>
@@ -86,7 +112,8 @@ const loginPage = (organization, message) => `<!doctype html>
 document.getElementById('login').addEventListener('submit', async event => {
   event.preventDefault()
   const form = new FormData(event.currentTarget)
-  const response = await fetch('/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ memberId: form.get('memberId'), secret: form.get('secret') }) })
+  const next = new URLSearchParams(location.search).get('next') || undefined
+  const response = await fetch('/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ memberId: form.get('memberId'), secret: form.get('secret'), next }) })
   const body = await response.json().catch(() => ({}))
   if (response.ok) { location.replace(body.redirect || '/'); return }
   document.getElementById('error').textContent = body.message ?? '登录失败'
@@ -164,6 +191,7 @@ export function createFrontDoor(options) {
   const audit = options.audit ?? { record: () => {}, read: () => [] }
   const admin = options.admin ?? createAdminApi({ layout, sessions, supervisor, audit, log: logLine })
   const secureCookie = options.secureCookie
+  const bootId = typeof options.bootId === 'string' && options.bootId ? options.bootId : randomUUID()
 
   const cookieFor = (token, maxAge, request) => serializeCookie(MEMBER_COOKIE, token, {
     maxAge,
@@ -219,6 +247,7 @@ export function createFrontDoor(options) {
       const roster = readRoster(layout)
       json(response, 200, {
         ok: true,
+        bootId,
         organization: roster.id,
         initialized: isInitialized(roster),
         hosts: supervisor.status(),
@@ -230,16 +259,21 @@ export function createFrontDoor(options) {
           latestSnapshot: listSnapshots(layout)[0]?.id ?? null,
           breaker: readBreaker(layout)?.digest ?? null,
         },
-      })
+      }, NO_STORE)
       return true
     }
 
     if (url.pathname === '/whoami') {
       if (member === undefined) {
-        json(response, 401, { error: 'not-signed-in' })
+        json(response, 401, { error: 'not-signed-in', bootId }, NO_STORE)
+        return true
+      }
+      if (member.state !== 'active') {
+        json(response, 403, { error: 'suspended', bootId }, NO_STORE)
         return true
       }
       json(response, 200, {
+        bootId,
         member: publicMember(member),
         organization: organizationId(),
         hosts: supervisor.status(),
@@ -249,7 +283,7 @@ export function createFrontDoor(options) {
         // A pending account is signed in but confined; a client that asks can say
         // why instead of rendering a wall of 403s.
         passwordChangeRequired: isPending(member),
-      })
+      }, NO_STORE)
       return true
     }
 
@@ -269,7 +303,7 @@ export function createFrontDoor(options) {
           return true
         }
         if (member !== undefined) {
-          redirect(response, '/')
+          redirect(response, safeNextPath(url.searchParams.get('next')))
           return true
         }
         html(response, 200, loginPage(roster.id))
@@ -311,7 +345,7 @@ export function createFrontDoor(options) {
       json(
         response,
         200,
-        { member: publicMember(opened.member), redirect: opened.pendingActivation === true ? '/password' : '/' },
+        { member: publicMember(opened.member), redirect: opened.pendingActivation === true ? '/password' : safeNextPath(body.value?.next) },
         { 'set-cookie': cookieFor(opened.token, maxAge, request) },
       )
       return true
