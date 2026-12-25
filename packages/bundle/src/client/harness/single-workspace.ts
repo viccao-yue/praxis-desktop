@@ -25,6 +25,8 @@
  * Desktop — which mounts this same package — keeps its own workspace behaviour.
  */
 
+import { readWhoami } from './door.js'
+
 const STYLE = `
 html[data-workdsh-workspaces='single'] [data-sidebar-workspace-header] [class*='sectionLabel'],
 html[data-workdsh-workspaces='single'] [data-sidebar-workspace-header] [class*='headerActions'],
@@ -98,15 +100,13 @@ function installAutoExpandSessions(): void {
 
 export function installSingleWorkspace(): void {
   if (typeof document === 'undefined') return
-  void fetch('/whoami', { credentials: 'same-origin', headers: { accept: 'application/json' } })
-    .then(response => (response.ok ? response.json() : undefined))
-    .then((body: { workspaces?: string } | undefined) => {
+  void readWhoami()
+    .then(body => {
       if (body?.workspaces !== 'single') return
       installStyle()
       document.documentElement.dataset.workdshWorkspaces = 'single'
       installAutoExpandSessions()
     })
-    .catch(() => {})
 }
 
 /** Exposed for the console diagnostics and for tests; no shell reads it. */

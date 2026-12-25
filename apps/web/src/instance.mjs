@@ -299,6 +299,8 @@ export function doorPatch(layout, memberId, policy, role = 'member') {
     '- insert:',
     '    - id: workdsh-installation-probe',
     '      name: workdsh-bundle',
+    '      config:',
+    '        frontDoor: true',
     '',
     '# The organization owns the credential store; every member host reads it.',
     credentialsPatchRow(layout.credentialsFile).trimEnd(),

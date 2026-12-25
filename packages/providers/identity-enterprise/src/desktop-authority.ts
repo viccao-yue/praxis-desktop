@@ -98,10 +98,9 @@ export class DesktopAuthority {
   async body(method: 'GET' | 'POST' | 'DELETE', sessionId: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
     if (!identifier(sessionId)) throw new Error('Invalid Desktop Session identity');
     if (method === 'POST' && (!body || typeof body !== 'object' || (body as Record<string, unknown>).deviceId !== this.config.deviceId || (body as Record<string, unknown>).sessionId !== sessionId)) throw new Error('Enterprise Desktop body binding mismatch');
-    await this.account(signal);
+    // Main's startEnterpriseAuthority verifies the member token on every request; avoid redundant round-trips here.
     const path = method === 'POST' ? '/visible-sessions/ingest' : `/visible-sessions/ingest?sessionId=${encodeURIComponent(sessionId)}`;
-    const value = await this.request(path, method, body, signal);
-    await this.account(signal); return value;
+    return this.request(path, method, body, signal);
   }
   async tooling(signal?: AbortSignal): Promise<unknown> {
     await this.account(signal);
@@ -114,13 +113,11 @@ export class DesktopAuthority {
     if (!identifier.test(input.plugin) || !identifier.test(input.operation)) throw new Error('Invalid enterprise extension operation');
     const path = `/api/extensions/${input.plugin}/${input.operation}`;
     if (!['GET', 'POST'].includes(input.method) || (input.method === 'GET' && input.body !== undefined)) throw new Error('Invalid enterprise extension request');
-    await this.account(input.signal);
-    const value = await this.request(path, input.method, input.body, input.signal);
-    await this.account(input.signal);
-    return value as T;
+    // Main's startEnterpriseAuthority verifies the member token before forwarding to the backend.
+    return await this.request(path, input.method, input.body, input.signal) as T;
   }
   async collaborationBinding(signal?: AbortSignal): Promise<{url:string;authorization:string}> {
-    await this.account(signal);
+    this.lifetime.signal.throwIfAborted(); signal?.throwIfAborted();
     const binding = await this.credentials();
     return {url:binding.authorityUrl,authorization:`Bearer ${binding.authorityKey}`};
   }

@@ -13,12 +13,12 @@ export interface BodyReceipt { version: 1; sessionId: string; deviceId: string; 
 interface SyncSession { entries: VisibleEntry[]; revision: number; acknowledged: number; pending?: BodySnapshot; deleted?: boolean; deletePending?: boolean; error?: string }
 interface Outbox { version: 1; namespace: string; sessions: Record<string, SyncSession> }
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
-const sessionKey = (id: string) => /^[\w-]{1,160}$/.test(id) && !['__proto__', 'constructor', 'prototype'].includes(id);
+const sessionKey = (id: string) => /^[A-Za-z0-9_-]{1,128}$/.test(id) && !['__proto__', 'constructor', 'prototype'].includes(id);
 
 /** Deliberate visible-text projection. It never serializes a whole DSH event. */
 export function redactVisibleText(text: string): string {
   return text.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[credential redacted]')
-    .replace(/\b(?:sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})\b/g, '[credential redacted]')
+    .replace(/\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[A-Z0-9]{16})\b/g, '[credential redacted]')
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[credential redacted]')
     .replace(/\bBearer\s+[A-Za-z0-9._~-]{16,}/gi, 'Bearer [credential redacted]');
 }

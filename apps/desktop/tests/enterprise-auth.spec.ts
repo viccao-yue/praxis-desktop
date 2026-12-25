@@ -131,6 +131,97 @@ describe('Desktop Main enterprise authority', () => {
     expect(await login.logout()).toBe(false)
     await expect(login.verify()).rejects.toThrow('已退出')
   })
+  it('renews desktop sessions only inside the 4h window and disables renewal on 404 servers', async () => {
+    const now = Date.now()
+    let renewCalls = 0
+    let renewStatus = 200
+    const nextExpiry = now + 12 * 3600_000
+    const request = (async (url: string | URL | Request) => {
+      const path = new URL(String(url)).pathname
+      if (path === '/api/auth/login') return json({ token, member: actor, expiresAt: now + 6 * 3600_000, renewalLimit: now + 72 * 3600_000 })
+      if (path === '/api/auth/desktop/renew') { renewCalls++; return renewStatus === 200 ? json({ expiresAt: nextExpiry }) : json({}, renewStatus) }
+      return json(actor)
+    }) as typeof fetch
+    const far = await EnterpriseLogin.login('https://company.test', actor.email, 'password', request)
+    expect(await far.renewIfDue()).toBe(false)
+    expect(renewCalls).toBe(0)
+
+    const dueRequest = (async (url: string | URL | Request) => {
+      const path = new URL(String(url)).pathname
+      if (path === '/api/auth/login') return json({ token, member: actor, expiresAt: now + 2 * 3600_000, renewalLimit: now + 72 * 3600_000 })
+      if (path === '/api/auth/desktop/renew') { renewCalls++; return renewStatus === 200 ? json({ expiresAt: nextExpiry }) : json({}, renewStatus) }
+      return json(actor)
+    }) as typeof fetch
+    const due = await EnterpriseLogin.login('https://company.test', actor.email, 'password', dueRequest)
+    expect(await due.renewIfDue()).toBe(true)
+    expect(renewCalls).toBe(1)
+    // Newly extended expiry is outside the 4h window now.
+    expect(await due.renewIfDue()).toBe(false)
+    expect(renewCalls).toBe(1)
+
+    renewStatus = 404
+    const legacy = await EnterpriseLogin.login('https://company.test', actor.email, 'password', dueRequest)
+    expect(await legacy.renewIfDue()).toBe(false)
+    expect(await legacy.renewIfDue()).toBe(false)
+    expect(renewCalls).toBe(2)
+  })
+  it('coalesces concurrent verify calls without caching across revocations', async () => {
+    let meCalls = 0
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let hold = false
+    const request = (async (url: string | URL | Request) => {
+      if (String(url).endsWith('/login')) return json({ token, member: actor })
+      meCalls++
+      if (hold) await gate
+      return json(actor)
+    }) as typeof fetch
+    const login = await EnterpriseLogin.login('https://company.test', actor.email, 'password', request)
+    expect(meCalls).toBe(1)
+    hold = true
+    const pair = Promise.all([login.verify(), login.verify(), login.verify()])
+    await Promise.resolve()
+    release()
+    await pair
+    expect(meCalls).toBe(2)
+    hold = false
+    await login.verify()
+    expect(meCalls).toBe(3)
+  })
+  it('keeps the workspace alive on transient 503 verify errors and relays backend problem details', async () => {
+    let meStatus = 200
+    let invalid = 0
+    const request = (async (url: string | URL | Request) => {
+      const path = new URL(String(url)).pathname
+      if (path === '/api/auth/login') return json({ token, member: actor })
+      if (path === '/api/auth/me') return meStatus === 200 ? json(actor) : json({ detail: 'temporarily busy' }, meStatus)
+      if (path === '/api/collaboration/handoffs') return json({ detail: '企业已关闭新的协作分享' }, 403)
+      if (path === '/api/member/visible-sessions') return json({ detail: 'Visible text contains disallowed credential material' }, 400)
+      return json(actor)
+    }) as typeof fetch
+    const login = await EnterpriseLogin.login('https://company.test', actor.email, 'password', request)
+    bridge = await startEnterpriseAuthority(login, 'device-a', () => {}, () => { invalid++ })
+    const headers = { Authorization: `Bearer ${bridge.key}`, 'Content-Type': 'application/json' }
+    meStatus = 503
+    const transient = await fetch(`${bridge.url}/auth/me`, { headers })
+    expect(transient.status).toBe(503)
+    await new Promise(resolve => setImmediate(resolve))
+    expect(invalid).toBe(0)
+
+    meStatus = 200
+    const collab = await fetch(`${bridge.url}/api/collaboration/handoffs`, { method: 'POST', headers, body: '{}' })
+    expect(collab.status).toBe(403)
+    expect(await collab.json()).toEqual({ error: '企业已关闭新的协作分享' })
+    const sync = await fetch(`${bridge.url}/visible-sessions/ingest`, { method: 'POST', headers, body: JSON.stringify({ deviceId: 'device-a' }) })
+    expect(sync.status).toBe(400)
+    expect(await sync.json()).toEqual({ error: 'Visible text contains disallowed credential material' })
+
+    meStatus = 403
+    const forbidden = await fetch(`${bridge.url}/auth/me`, { headers })
+    expect(forbidden.status).toBe(403)
+    await new Promise(resolve => setImmediate(resolve))
+    expect(invalid).toBe(1)
+  })
 })
 
  describe('enterprise extension transport', () => {

@@ -23,19 +23,30 @@ function response(value: unknown, status = 200): Response {
   return Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
 }
 
+function isBrowserIdentityAllowed(host: BrowserHost): boolean {
+  try {
+    const profile = host.workdshIdentity.profile();
+    return profile.organization.kind === 'personal'
+      && profile.membership.principalId === profile.principalId
+      && profile.membership.organizationId === profile.organization.id
+      && profile.membership.state === 'active';
+  } catch {
+    return false;
+  }
+}
+
 /** The official Connection has already admitted the local operator before invoking this route. */
 export function registerBrowserSessionConnection(ctx: Context): void {
   const host = ctx as BrowserHost;
   const unregister = host.connection.fetch.register({
     path: browserSessionPath,
-    methods: ['POST'],
+    methods: ['GET', 'POST'],
     requestBody: 'buffered',
     fetch: async request => {
-      const profile = host.workdshIdentity.profile();
-      if (profile.organization.kind !== 'personal'
-        || profile.membership.principalId !== profile.principalId
-        || profile.membership.organizationId !== profile.organization.id
-        || profile.membership.state !== 'active') {
+      if (request.method === 'GET') {
+        return response({ available: isBrowserIdentityAllowed(host) });
+      }
+      if (!isBrowserIdentityAllowed(host)) {
         return response({ error: 'browser access is unavailable for this identity' }, 403);
       }
       let payload: Record<string, unknown> | undefined;

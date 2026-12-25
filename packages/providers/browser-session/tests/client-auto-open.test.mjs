@@ -12,17 +12,24 @@ const built = await build({
 const { apply } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture(status) {
+function fixture(status, { available = true } = {}) {
   const originals = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch };
   let timer, current = 'first', disposed = false;
-  const opened = [], tabs = [], closed = [], cleanups = [], listeners = new Set();
-  globalThis.window = { setInterval(callback) { timer = callback; return 1; }, clearInterval() {} };
+  const opened = [], tabs = [], closed = [], cleanups = [], listeners = new Set(), requests = [];
+  let tabRegistrations = 0, clearedIntervals = 0;
+  globalThis.window = { setInterval(callback) { timer = callback; return 1; }, clearInterval() { clearedIntervals++; } };
   globalThis.document = { createElement: () => ({ remove() {} }), head: { append() {} } };
-  globalThis.fetch = async () => { const value = await status(); return value instanceof Response ? value : Response.json(value); };
+  globalThis.fetch = async (url, init) => {
+    const method = init?.method ?? 'GET';
+    requests.push({ url, method });
+    if (method === 'GET') return Response.json({ available });
+    const value = await status();
+    return value instanceof Response ? value : Response.json(value);
+  };
   apply({
     effect(body) { const stop = body(); if (typeof stop === 'function') cleanups.push(stop); },
-    slots: { inject(_slot, body) { body(); }, register() { return () => {}; } },
-    sidebarRightTabs: { register() { return () => {}; } },
+    slots: { inject(_slot, body) { return body(); }, register() { return () => {}; } },
+    sidebarRightTabs: { register() { tabRegistrations++; return () => {}; } },
     sidebarRight: {
       openTabIn(sessionId, kind) { opened.push({ sessionId, kind }); tabs.push({ sessionId, kind, tabId: `tab-${opened.length}` }); },
       closeIn(sessionId, tabId) { closed.push({ sessionId, tabId }); const at = tabs.findIndex(tab => tab.sessionId === sessionId && tab.tabId === tabId); if (at >= 0) tabs.splice(at, 1); },
@@ -31,7 +38,10 @@ function fixture(status) {
     sessions: { list: { getSnapshot: () => ({ byId: { [current]: { id: current, retainedBy: { mainView: 1 } } } }), subscribe(callback) { listeners.add(callback); return () => listeners.delete(callback); } } },
   });
   return {
-    opened, closed, tabs, tick: () => timer(), select(id) { current = id; for (const listener of listeners) listener(); },
+    opened, closed, tabs, requests,
+    get tabRegistrations() { return tabRegistrations; },
+    get clearedIntervals() { return clearedIntervals; },
+    tick: () => timer?.(), select(id) { current = id; for (const listener of listeners) listener(); },
     dispose() {
       if (disposed) return; disposed = true;
       for (const cleanup of cleanups.reverse()) cleanup();
@@ -118,5 +128,26 @@ test('a tab closed during status lookup and a Session switched away and back sta
     response = new Promise(done => { resolve = done; }); f.tick(); await settle();
     f.select('second'); f.select('first'); resolve({ active: true, revision: 3 }); await settle();
     assert.equal(f.opened.length, 1, 'returning to the same Session does not revive its stale request');
+  } finally { f.dispose(); }
+});
+
+test('unavailable browser identity skips tab registration and never sends POST status probes', async () => {
+  const f = fixture(() => { throw new Error('POST must not be called'); }, { available: false });
+  try {
+    await settle();
+    assert.equal(f.tabRegistrations, 0);
+    assert.deepEqual(f.opened, []);
+    assert.deepEqual(f.requests, [{ url: '/api/workdsh-browser-session', method: 'GET' }]);
+  } finally { f.dispose(); }
+});
+
+test('a 403 status response stops polling immediately', async () => {
+  const f = fixture(() => new Response(JSON.stringify({ error: 'denied' }), { status: 403 }));
+  try {
+    await settle();
+    assert.equal(f.requests.filter(row => row.method === 'POST').length, 1);
+    assert.equal(f.clearedIntervals, 1);
+    f.tick(); await settle();
+    assert.equal(f.requests.filter(row => row.method === 'POST').length, 1);
   } finally { f.dispose(); }
 });
