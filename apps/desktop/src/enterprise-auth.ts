@@ -3,6 +3,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { enterpriseConnection } from './connection-mode.ts'
 import { EnterpriseTransportError } from './enterprise-transport.ts'
+import { parseOrganizationPluginArchivePath, pluginArchiveApiPath } from './enterprise-tooling-plugins.ts'
 
 export interface EnterpriseMember {
   id: string
@@ -107,13 +108,23 @@ export class EnterpriseLogin {
       throw error
     }
   }
-  async request(path: string, method = 'GET', body?: string): Promise<Response> {
+  async request(path: string, method = 'GET', body?: string, timeoutMs = 10_000): Promise<Response> {
     if (!this.#token) throw new EnterpriseAuthError('企业登录已退出', 401, true)
     this.#lifetime.signal.throwIfAborted()
     return this.#fetch(`${this.backendUrl}${path}`, {
       method, headers: { Authorization: `Bearer ${this.#token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-      ...(body === undefined ? {} : { body }), redirect: 'error', signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(10_000)]),
+      ...(body === undefined ? {} : { body }), redirect: 'error', signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(timeoutMs)]),
     })
+  }
+  async downloadPluginArchive(id: string): Promise<Uint8Array> {
+    const response = await this.request(pluginArchiveApiPath(id), 'GET', undefined, 120_000)
+    if (!response.ok) {
+      const detail = await readProblemDetail(response)
+      throw new Error(detail || `企业插件包下载失败 (${response.status})`)
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.byteLength > 64 * 1024 * 1024) throw new Error('企业插件包过大')
+    return bytes
   }
   cancelRequests(): void { this.#lifetime.abort() }
   /** Extend the current desktop session within the backend's 4h renewal window (up to 72h). */
@@ -210,7 +221,8 @@ export async function startEnterpriseAuthority(login: EnterpriseLogin, deviceId:
     const collaboration = !url.search && ((req.method === 'GET' && /^\/api\/collaboration\/(?:contract|colleagues|inbox|sent|notifications|(?:materials|handoffs)\/[\w-]{1,160}|handoffs\/[\w-]{1,160}\/messages)$/.test(url.pathname)) || (req.method === 'POST' && /^\/api\/collaboration\/(?:materials|handoffs|notifications\/[\w-]{1,160}\/read|handoffs\/[\w-]{1,160}\/(?:messages|complete))$/.test(url.pathname)));
     const extension = !url.search && ['GET', 'POST'].includes(req.method ?? '') && /^\/api\/extensions\/[a-z][a-z0-9-]{0,63}\/[a-z][a-z0-9-]{0,63}$/.test(url.pathname)
     const tooling = url.pathname === '/api/member/tooling' && req.method === 'GET' && !url.search
-    if (!auth && !ingest && !collaboration && !extension && !tooling) { reject(404, 'Unknown Desktop operation'); return }
+    const pluginArchiveId = req.method === 'GET' && !url.search ? parseOrganizationPluginArchivePath(url.pathname) : undefined
+    if (!auth && !ingest && !collaboration && !extension && !tooling && !pluginArchiveId) { reject(404, 'Unknown Desktop operation'); return }
     let current: EnterpriseMember
     try { current = await login.verify() } catch (error) {
       if (closing) { reject(401, 'Desktop is signing out'); return }
@@ -228,6 +240,17 @@ export async function startEnterpriseAuthority(login: EnterpriseLogin, deviceId:
     if (closing) { reject(401, 'Desktop is signing out'); return }
     if (auth) {
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ...current, deviceId, backendUrl: login.backendUrl })); return
+    }
+    if (pluginArchiveId) {
+      try {
+        const bytes = await login.downloadPluginArchive(pluginArchiveId)
+        if (closing) return
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' })
+        res.end(Buffer.from(bytes))
+      } catch (error) {
+        reject(502, error instanceof Error && error.message ? error.message : 'Enterprise plugin archive unavailable')
+      }
+      return
     }
     if (collaboration || extension || tooling) {
       try {
@@ -280,7 +303,7 @@ export async function startEnterpriseAuthority(login: EnterpriseLogin, deviceId:
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(await response.json()))
     } catch { reject(502, 'Enterprise body synchronization unavailable') }
   })
-  server.requestTimeout = 15_000; server.headersTimeout = 10_000
+  server.requestTimeout = 120_000; server.headersTimeout = 10_000
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', () => { server.off('error', reject); resolve() }) })
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('Desktop authority did not start')
