@@ -19,6 +19,7 @@ import { readBackendPreference, readEnterpriseConnectionFile, shouldRememberManu
 import { createPinnedEnterpriseRequest, probeEnterpriseConnection } from './enterprise-transport.ts'
 import { parseDeploymentConfig } from './deployment-config.ts'
 import { EnterpriseAuthError, EnterpriseLogin, startEnterpriseAuthority, type Authority } from './enterprise-auth.ts'
+import { applyOrganizationPlugins, organizationPluginFingerprint, parseOrganizationPlugins } from './enterprise-tooling-plugins.ts'
 import { desktopEnterprisePatch, enterpriseEnvironment, enterpriseSpace, fixMineruDropSession, hideEmailWorkbench, materializeRuntimeProfile, markProfileUpdated, officialLauncher, officialHostLauncher } from './local-runtime.ts'
 import { manageCommand } from './command-management.ts'
 import { createRuntimeOutputRedactor, redactRuntimeOutput, runtimeFailureDetail, runtimeFailureLog } from './runtime-diagnostics.ts'
@@ -46,7 +47,7 @@ let managedBackend: string | undefined
 let backendPreference: BackendPreference | undefined
 let entrySurface = false
 let pendingConnection: ReturnType<typeof enterpriseConnection> | undefined
-let enterprise: { login: EnterpriseLogin, root: string, home: string, deviceId: string, authority?: Authority, authFile?: string } | undefined
+let enterprise: { login: EnterpriseLogin, root: string, home: string, deviceId: string, authority?: Authority, authFile?: string, pluginFingerprint?: string, connection?: DesktopConnection, patch?: string } | undefined
 let verifyTimer: ReturnType<typeof setInterval> | undefined
 let verifying = false
 
@@ -479,6 +480,51 @@ function enterprisePluginAvailable(): boolean {
   return enterprisePluginSource() !== undefined
 }
 
+async function fetchMemberTooling(login: EnterpriseLogin): Promise<unknown> {
+  const response = await login.request('/api/member/tooling')
+  if (!response.ok) {
+    throw new Error('无法拉取企业工具配置')
+  }
+  return response.json()
+}
+
+async function applyMemberOrganizationPlugins(session: NonNullable<typeof enterprise>): Promise<string | undefined> {
+  const plugins = parseOrganizationPlugins(await fetchMemberTooling(session.login))
+  if (!plugins) return undefined
+  const profile = join(session.home, 'profiles', PROFILE_NAME)
+  await applyOrganizationPlugins({
+    home: session.home,
+    profile,
+    plugins,
+    downloadArchive: id => session.login.downloadPluginArchive(id),
+    installArchive: async (archivePath) => {
+      await officialCommand(session.home, ['plugin', '--profile', PROFILE_NAME, 'add', archivePath])
+    },
+  })
+  return organizationPluginFingerprint(plugins)
+}
+
+async function restartEnterpriseForPlugins(): Promise<void> {
+  const session = enterprise
+  if (!session?.connection || switching || quitting) return
+  switching = true
+  try {
+    const child = runtime
+    if (child) {
+      await stopOwnedProcess(child)
+      if (runtime === child) { runtime = undefined; runtimeStarting = false }
+    }
+    if (quitRequested || enterprise !== session) return
+    const pluginFingerprint = await applyMemberOrganizationPlugins(session)
+    if (pluginFingerprint) session.pluginFingerprint = pluginFingerprint
+    if (window) await window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(connectionLoadingHtml('enterprise')))
+    await startRuntime(session.home, session.connection, session.patch ? [session.patch] : [], true)
+  } catch (error) {
+    dialog.showErrorBox('企业插件更新失败', error instanceof Error ? error.message : '请重新登录后再试')
+    void returnToEntry()
+  } finally { endSwitch() }
+}
+
 async function activateEnterprise(existingHome: boolean): Promise<void> {
   const session = enterprise
   if (!session) throw new Error('请重新登录企业账号')
@@ -516,6 +562,8 @@ async function activateEnterprise(existingHome: boolean): Promise<void> {
     if (!selected.dsh.profile.bundles.includes(name)) selected.dsh.profile.bundles.push(name)
   }
   writeFileSync(manifest, JSON.stringify(selected, null, 2) + '\n', { mode: 0o600 })
+  const pluginFingerprint = await applyMemberOrganizationPlugins(session)
+  if (pluginFingerprint) session.pluginFingerprint = pluginFingerprint
   session.authority = await startEnterpriseAuthority(session.login, session.deviceId, () => { void returnToEntry() }, reason => {
     dialog.showErrorBox('企业认证不可用', reason || '企业账号已过期、被撤销或权限已变更。本机企业运行将停止，请检查后重新登录。')
     void returnToEntry()
@@ -525,6 +573,8 @@ async function activateEnterprise(existingHome: boolean): Promise<void> {
   const patch = desktopEnterprisePatch(session.home, session.authority, session.login.actor, session.login.backendUrl, session.deviceId, pluginNames.includes('workdsh-plugin-enterprise-collaboration'))
   session.authFile = patch.authFile
   const connection: DesktopConnection = { mode: 'enterprise', portalOrigin: session.login.backendUrl, organizationId: session.login.actor.organizationId, principalId: session.login.actor.id }
+  session.connection = connection
+  session.patch = patch.patch
   if (window) await window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(connectionLoadingHtml('enterprise')))
   entrySurface = false
   await startRuntime(session.home, connection, [patch.patch], existingHome)
@@ -540,6 +590,17 @@ async function activateEnterprise(existingHome: boolean): Promise<void> {
       if (!enterprisePluginsHostReady(join(session.home, 'profiles', PROFILE_NAME), dshVersion())) {
         throw new EnterpriseAuthError('企业插件已卸载，请重新安装后登录', 401, true)
       }
+      try {
+        const plugins = parseOrganizationPlugins(await fetchMemberTooling(session.login))
+        if (plugins) {
+          const fingerprint = organizationPluginFingerprint(plugins)
+          if (fingerprint !== session.pluginFingerprint) {
+            verifying = false
+            await restartEnterpriseForPlugins()
+            return
+          }
+        }
+      } catch { /* Keep the last applied organization plugins if the pull fails. */ }
       transientFailures = 0
     })().catch(error => {
       if (error instanceof EnterpriseAuthError && !error.authoritative && ++transientFailures < 3) return

@@ -11,7 +11,7 @@ vi.mock('../src/enterprise-auth.ts', () => ({
   EnterpriseAuthError: class EnterpriseAuthError extends Error {
     constructor(message: string, readonly status?: number, readonly authoritative = false) { super(message) }
   },
-  EnterpriseLogin: { login: async (origin: string) => { state.logins.push(origin); return { backendUrl: origin, actor, verify: state.verify, renewIfDue: async () => false, logout: state.logout, cancelRequests() {} } } },
+  EnterpriseLogin: { login: async (origin: string) => { state.logins.push(origin); return { backendUrl: origin, actor, verify: state.verify, renewIfDue: async () => false, logout: state.logout, cancelRequests() {}, request: async () => ({ ok: true, json: async () => ({ fingerprint: 'tooling', mcps: [], skills: [] }) }), downloadPluginArchive: async () => new Uint8Array() } } },
   startEnterpriseAuthority: async () => ({ url: 'http://127.0.0.1:19898', key: 'a'.repeat(64), close: state.closed }),
 }))
 vi.mock('../src/enterprise-plugins.ts',()=>({

@@ -22,10 +22,21 @@ export interface OrganizationSkill {
   kind?: string;
   body?: string | null;
 }
+export interface OrganizationPlugin {
+  id: string;
+  displayName?: string;
+  description?: string;
+  source: 'bundled' | 'uploaded';
+  packageName: string;
+  version?: string;
+  sha256?: string;
+}
 export interface OrganizationTooling {
   fingerprint: string;
   mcps: OrganizationMcp[];
   skills: OrganizationSkill[];
+  plugins?: OrganizationPlugin[];
+  pluginRevision?: number;
 }
 
 interface ToolingState {
@@ -60,12 +71,44 @@ export function skillDocument(skill: OrganizationSkill): { name: string; documen
   return { name, document: `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n` };
 }
 
+const pluginIdPattern = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const sha256Pattern = /^[a-f0-9]{64}$/i;
+
+export function parseOrganizationPlugins(value: unknown): OrganizationPlugin[] {
+  if (!Array.isArray(value)) throw new Error('organization tooling plugins invalid');
+  return value.map(item => {
+    if (!item || typeof item !== 'object') throw new Error('organization tooling plugins invalid');
+    const row = item as Record<string, unknown>;
+    if (typeof row.id !== 'string' || !pluginIdPattern.test(row.id)) throw new Error('organization tooling plugins invalid');
+    if (row.source !== 'bundled' && row.source !== 'uploaded') throw new Error('organization tooling plugins invalid');
+    const packageName = typeof row.packageName === 'string' && row.packageName ? row.packageName : row.id;
+    if (!pluginIdPattern.test(packageName)) throw new Error('organization tooling plugins invalid');
+    if (row.source === 'uploaded' && (typeof row.sha256 !== 'string' || !sha256Pattern.test(row.sha256)))
+      throw new Error('organization tooling plugins invalid');
+    return {
+      id: row.id,
+      source: row.source,
+      packageName,
+      ...(typeof row.displayName === 'string' ? { displayName: row.displayName } : {}),
+      ...(typeof row.description === 'string' ? { description: row.description } : {}),
+      ...(typeof row.version === 'string' ? { version: row.version } : {}),
+      ...(typeof row.sha256 === 'string' ? { sha256: row.sha256.toLowerCase() } : {}),
+    };
+  });
+}
+
 export function parseOrganizationTooling(value: unknown): OrganizationTooling {
   if (!value || typeof value !== 'object') throw new Error('organization tooling response invalid');
   const row = value as Record<string, unknown>;
   if (typeof row.fingerprint !== 'string' || !row.fingerprint || !Array.isArray(row.mcps) || !Array.isArray(row.skills))
     throw new Error('organization tooling response invalid');
-  return { fingerprint: row.fingerprint, mcps: row.mcps as OrganizationMcp[], skills: row.skills as OrganizationSkill[] };
+  return {
+    fingerprint: row.fingerprint,
+    mcps: row.mcps as OrganizationMcp[],
+    skills: row.skills as OrganizationSkill[],
+    ...(row.plugins === undefined || row.plugins === null ? {} : { plugins: parseOrganizationPlugins(row.plugins) }),
+    ...(typeof row.pluginRevision === 'number' ? { pluginRevision: row.pluginRevision } : {}),
+  };
 }
 
 async function readState(path: string): Promise<ToolingState | undefined> {
