@@ -236,3 +236,57 @@ test('UnifiedAssetService uploads image non-blocking, runs P2 background OCR int
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('cordis.patch.yml disables attachment-local cleanly and apply() bridges text-only image admission via resolveModelInfo', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { fileURLToPath } = await import('node:url');
+  const patchPath = fileURLToPath(new URL('../cordis.patch.yml', import.meta.url));
+  const patchText = await readFile(patchPath, 'utf8');
+  assert.match(patchText, /-\s*id:\s*attachment-local[\s\S]*?disabled:\s*true/);
+  assert.match(patchText, /id:\s*workdsh-attachment-local[\s\S]*?name:\s*workdsh-plugin-assets\/attachment/);
+
+  const { Context } = await import('@deepseek-ai/cordis');
+  const assetsMod = await import('../dist/index.js');
+  const root = await mkdtemp(join(tmpdir(), 'assets-admit-'));
+  try {
+    const ctx = new Context();
+    const tools = { register: () => () => {} };
+    ctx.provide('tools', tools);
+    const llmService = {
+      async resolveModelInfo(provider, model) {
+        return { provider, id: model, name: model, inputModalities: ['text'] };
+      },
+      async *stream(opts) {
+        yield { type: 'text-delta', text: JSON.stringify(opts.messages) };
+      },
+    };
+    ctx.provide('llm', llmService);
+    const fork = ctx.plugin(assetsMod, {
+      assetsCacheRoot: join(root, 'cache'),
+      teamAssetsCacheRoot: join(root, 'team-cache'),
+      myAssetsRoot: join(root, 'my'),
+      teamAssetsRoot: join(root, 'team'),
+      ocrRunner: async () => ({
+        provider: 'paddleocr-vl',
+        markdown: '核准编号：KW-2026-8842',
+        pages: [{ pageIndex: 1, markdown: '核准编号：KW-2026-8842', blocks: [] }],
+        visualClass: 'text_dominant',
+        extractedChars: 17,
+        hasText: true,
+        durationMs: 10,
+        warnings: [],
+        fingerprint: 'fp-admit',
+      }),
+    });
+    await new Promise((r) => setTimeout(r, 50));
+
+    const admitted = await ctx.get('llm').resolveModelInfo('openai-3', 'Qwen3.8-27B');
+    assert.deepEqual(admitted.inputModalities, ['text', 'image'], 'Configured OCR must admit image uploads on text-only models');
+
+    await fork.dispose();
+    const restored = await ctx.get('llm').resolveModelInfo('openai-3', 'Qwen3.8-27B');
+    assert.deepEqual(restored.inputModalities, ['text'], 'Disposing assets plugin must restore original resolveModelInfo');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -119,7 +119,7 @@ export class OcrHistoryStore {
             e.sha256 === input.sha256 &&
             e.source === input.source &&
             (e.nodeId ?? '') === (input.nodeId ?? '') &&
-            (e.status === 'queued' || e.status === 'running'),
+            (e.source === 'chat' || e.status === 'queued' || e.status === 'running'),
         );
     const entry: OcrHistoryEntry = {
       ...input,

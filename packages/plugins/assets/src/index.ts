@@ -471,8 +471,53 @@ export function apply(ctx: Context, config: AssetsPluginConfig = {}): void {
     return resolved;
   }));
 
-  // Cached model modality probe for `'llm/stream'` image projection (B7-002).
+  // Cached TRUE native model modality probe + B7-002 text-only image admission bridge.
+  //
+  // `dsh-api-session-controller` checks `ctx.llm.resolveModelInfo(provider, model)` on
+  // `POST /api/session/prompt` and rejects `{ type: 'image' }` with `MODEL_DOES_NOT_SUPPORT_IMAGES`
+  // if `inputModalities` lacks `'image'`. When offline OCR is configured, we advertise `'image'`
+  // admission through `ctx.llm.resolveModelInfo` (zero official source patches, zero lies in
+  // `models.yml`) while preserving the unwrapped `rawResolveModelInfo` so our `'llm/stream'`
+  // waterfall STILL knows the model is truly text-only and replaces every image block with
+  // structured OCR Markdown before `dsh-llm` `adapterStream` dispatches upstream.
+  type ResolveModelInfoFn = (
+    provider: string,
+    model: string,
+    signal?: AbortSignal,
+  ) => Promise<{ readonly inputModalities?: readonly string[]; readonly [key: string]: unknown }>;
+  let rawResolveModelInfo: ResolveModelInfoFn | undefined;
   const modalityCache = new Map<string, { at: number; acceptsImage: boolean }>();
+
+  ctx.inject(['llm'] as never, (scope: Context) => {
+    const llm = scope.get('llm') as { resolveModelInfo?: ResolveModelInfoFn } | undefined;
+    if (!llm || typeof llm.resolveModelInfo !== 'function') return;
+    const origMethod = llm.resolveModelInfo;
+    const boundOrig: ResolveModelInfoFn = origMethod.bind(llm);
+    rawResolveModelInfo = boundOrig;
+    const wrapped: ResolveModelInfoFn = async (provider, model, signal) => {
+      const info = await boundOrig(provider, model, signal);
+      if (info && Array.isArray(info.inputModalities) && !info.inputModalities.includes('image')) {
+        const ocrSt = await ocrGateway.getStatus().catch(() => undefined);
+        if (ocrSt?.configured) {
+          return { ...info, inputModalities: [...info.inputModalities, 'image'] };
+        }
+      }
+      return info;
+    };
+    llm.resolveModelInfo = wrapped;
+    scope.effect(() => () => {
+      if (llm.resolveModelInfo === wrapped) {
+        delete (llm as { resolveModelInfo?: ResolveModelInfoFn }).resolveModelInfo;
+        if (typeof llm.resolveModelInfo !== 'function') {
+          llm.resolveModelInfo = origMethod;
+        }
+      }
+      if (rawResolveModelInfo === boundOrig) {
+        rawResolveModelInfo = undefined;
+      }
+    });
+  });
+
   const modelAcceptsImage = async (provider?: string, modelId?: string): Promise<boolean> => {
     if (!provider || !modelId) return false;
     const key = `${provider}/${modelId}`;
@@ -480,11 +525,16 @@ export function apply(ctx: Context, config: AssetsPluginConfig = {}): void {
     if (hit && Date.now() - hit.at < 60_000) return hit.acceptsImage;
     let accepts = false;
     try {
-      const llm = ctx.get('llm') as { listModels?: (p: string) => Promise<readonly { id: string; inputModalities?: readonly string[] }[]> } | undefined;
-      if (llm && typeof llm.listModels === 'function') {
-        const list = await llm.listModels(provider);
-        const found = list?.find((m) => m.id === modelId);
-        accepts = Boolean(found && Array.isArray(found.inputModalities) && found.inputModalities.includes('image'));
+      if (rawResolveModelInfo) {
+        const resolved = await rawResolveModelInfo(provider, modelId);
+        accepts = Boolean(resolved && Array.isArray(resolved.inputModalities) && resolved.inputModalities.includes('image'));
+      } else {
+        const llm = ctx.get('llm') as { listModels?: (p: string) => Promise<readonly { id: string; inputModalities?: readonly string[] }[]> } | undefined;
+        if (llm && typeof llm.listModels === 'function') {
+          const list = await llm.listModels(provider);
+          const found = list?.find((m) => m.id === modelId);
+          accepts = Boolean(found && Array.isArray(found.inputModalities) && found.inputModalities.includes('image'));
+        }
       }
     } catch {
       accepts = false;
