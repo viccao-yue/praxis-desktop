@@ -192,7 +192,7 @@
 
 ---
 
-## M9：统一前置解析与离线 OCR 管线、门层优先级排队与识别中心：已立项（待实施）
+## M9：统一前置解析与离线 OCR 管线、门层优先级排队与识别中心：Web 端已验收上线（Desktop GUI 待人工实测）
 
 依据：[B5-001](../adr/batch5/B5-001：统一资产空间与解析内核，顶替attachment-local.md) · [B7-001](../adr/batch7/B7-001：统一前置解析与离线OCR管线，收编会话图片与扫描PDF并清出mineru与vision插件.md) · [B7-002](../adr/batch7/B7-002：对话同步就绪等待、纯文本模型图片直通与分级上下文交付.md) · [B7-003](../adr/batch7/B7-003：组织级OCR配置、门层跨成员优先级排队代理与成员私有识别中心.md)
 
@@ -207,9 +207,15 @@
 - **侧边栏「更多 → OCR 识别」面板**：成员私有历史（`<DSH_HOME>/assets/ocr-history.json`）、左右对照原件与 Markdown、复制/导出 `.md` 与 `.docx`、带印章/图表开关重跑、独立拖拽识别、一键沉淀至「资料与知识库」。
 
 验收：
-- `pnpm run check`、`check:composition`、`check:desktop-dsh-alignment`、`check:web-dsh-alignment` 与新增内核/门层排队/插件单测全绿；`dsh-mineru` 与 `dsh-vision-plugin` 全仓 0 残留。
-- **真实浏览器 + `10.10.1.61` 真 `PaddleOCR-VL`（`:8118`）+ 真 `Qwen3.8-27B` 全链路实测**：`/admin/ocr` 配置与连通测试 0 重启生效；纯文本 `Qwen3.8-27B` 聊天贴截图与传扫描 PDF 同步等 OCR 完精准作答（0 `image omitted`、0 shell 裸读）；无字图如实告知；资料库扫描 PDF 与截图后台 OCR 后可检索且 `[1]` 溯源预览原件；「更多 → OCR 识别」面板历史隔离、左右对照、`.md`/`.docx` 导出、重跑与一键沉淀全通；P0 对话实测插队 P2 批量入库。
-- 收口三件套：`batch7/` ADR、更新 `docs/ARCHITECTURE.md`、更新 [m9.md](m9.md) 与本文标记状态（诚实标注未覆盖项）。
+- `pnpm run check`（退出 0）、`check:composition`（4/4）、`check:desktop-dsh-alignment`、`check:web-dsh-alignment` 与全套新增单测（`workdsh-asset-core` 17/17、`workdsh-plugin-assets` 12/12、`workdsh-web` 140/140、`workdsh-bundle` 32/32、Desktop 195/195 + 26/26）全绿；`dsh-mineru` 与 `dsh-vision-plugin` 全仓 0 残留。
+- **已完成实测（本机真实 Web + `10.10.1.61:80` 线上容器 `00b8369a3848` / 镜像 `7fcc2a79bf00` 真实 Chromium `1440×900`）**：
+  1. `/health` 24 个有效 bundle，0 `dsh-mineru` / 0 `dsh-vision-plugin`，设置页已无「视觉模型」；
+  2. `/admin` → 「文档解析 / OCR」配置真实 `http://127.0.0.1:8118` 连通探测 **1 ms** 成功、热保存 **0 次成员 Host 重启**；
+  3. 纯文本 `Qwen3.8-27B` 对话上传文字截图经真实 `PaddleOCR-VL`（4.0–4.6 s）+ 同步等待与 `llm/stream` 改写，端到端 **11.2 s** 精准回答图中编号/金额/科室（0 `image omitted`、0 shell 裸读）；
+  4. 侧边栏「更多 → OCR 识别」面板默认收于「更多」，自动展示成员私有历史、左右对照原件与 Markdown、离线导出 `.docx`（2 430 B）、独立识别与零重算一键沉淀；
+  5. 「资料与知识库」上传政策截图 **186 ms** 非阻塞返回，后台 P2 真实 `PaddleOCR-VL` **5.65 s** 识别就绪并被检索精准命中（测试目录已清理）。
+- **待完成验收（未宣称全端完成）**：Desktop Electron GUI 人工手点确认、多页扫描件 PDF 线上实测及多成员并发 P0/P2 饱和压测。
+- 收口三件套：`batch7/` ADR、`docs/ARCHITECTURE.md`、[m9.md](m9.md) 与本文均已同步落盘。
 
 ---
 
