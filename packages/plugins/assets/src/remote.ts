@@ -103,7 +103,7 @@ export function registerAssetsRemote(
           return Response.json(ok(service.getTreeEntry(space, payload.nodeId)));
         }
 
-        if (endpoint === 'table-preview' && typeof payload.nodeId === 'string') {
+        if (service.enableTabular && endpoint === 'table-preview' && typeof payload.nodeId === 'string') {
           return Response.json(ok(await service.readTablePreview(space, payload.nodeId)));
         }
 
@@ -355,37 +355,39 @@ export function registerAssetsRemote(
     },
   });
 
-  // Download generated `.xlsx` artifacts emitted by `table_exec`.
-  const unregisterExport = connection.fetch.register({
-    path: ASSETS_EXPORT_PATH,
-    methods: ['GET'],
-    requestBody: 'buffered',
-    fetch: async (request) => {
-      const url = new URL(request.url, 'http://127.0.0.1');
-      const rawName = url.searchParams.get('name') ?? '';
-      const safe = basename(rawName);
-      if (!safe || safe !== rawName || !safe.endsWith('.xlsx')) {
-        return new Response('invalid export name', { status: 400 });
-      }
-      const target = join(resolveExportsDir(service.cacheRoot), safe);
-      if (!existsSync(target)) return new Response('export not found', { status: 404 });
-      const bytes = await readFile(target);
-      return new Response(bytes, {
-        status: 200,
-        headers: {
-          'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-          'content-length': String(bytes.byteLength),
-          'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(safe)}`,
-          'x-content-type-options': 'nosniff',
-          'content-security-policy': "sandbox; default-src 'none'",
+  // Download generated `.xlsx` artifacts emitted by `table_exec` (registered only when tabular assets are enabled).
+  const unregisterExport = service.enableTabular
+    ? connection.fetch.register({
+        path: ASSETS_EXPORT_PATH,
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: async (request) => {
+          const url = new URL(request.url, 'http://127.0.0.1');
+          const rawName = url.searchParams.get('name') ?? '';
+          const safe = basename(rawName);
+          if (!safe || safe !== rawName || !safe.endsWith('.xlsx')) {
+            return new Response('invalid export name', { status: 400 });
+          }
+          const target = join(resolveExportsDir(service.cacheRoot), safe);
+          if (!existsSync(target)) return new Response('export not found', { status: 404 });
+          const bytes = await readFile(target);
+          return new Response(bytes, {
+            status: 200,
+            headers: {
+              'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              'content-length': String(bytes.byteLength),
+              'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(safe)}`,
+              'x-content-type-options': 'nosniff',
+              'content-security-policy': "sandbox; default-src 'none'",
+            },
+          });
         },
-      });
-    },
-  });
+      })
+    : undefined;
 
   ctx.effect(() => () => {
     unregisterRpc();
     unregisterFile();
-    unregisterExport();
+    unregisterExport?.();
   }, 'workdsh.assets.remote');
 }

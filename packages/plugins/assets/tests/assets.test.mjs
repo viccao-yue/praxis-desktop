@@ -10,11 +10,15 @@ import { Context } from '@deepseek-ai/cordis';
 import { KaiwuAttachmentStore } from '../dist/attachment.js';
 import {
   apply as applyAssets,
+  buildAssetSelectionPrompt,
   createHandleRegistry,
   inspectResolvedTables,
+  registerAssetTools,
+  registerAssetsRemote,
   runTableExec,
+  UnifiedAssetService,
 } from '../dist/index.js';
-import { deriveAndCacheAsset, readDerivedMarkdownSlice } from 'workdsh-asset-core';
+import { deriveAndCacheAsset, readDerivedMarkdownSlice, TABULAR_ASSETS_ENABLED } from 'workdsh-asset-core';
 
 async function makeDirtySalesXlsx() {
   const wb = new ExcelJS.Workbook();
@@ -64,7 +68,7 @@ test('table_inspect + table_exec compute dirty xlsx, 100k CSV YoY/MoM, multi-tab
   try {
     // 1. Dirty xlsx
     const xlsxBytes = await makeDirtySalesXlsx();
-    const xlsxMeta = await deriveAndCacheAsset({ cacheRoot: root, name: 'dirty.xlsx', bytes: xlsxBytes });
+    const xlsxMeta = await deriveAndCacheAsset({ cacheRoot: root, name: 'dirty.xlsx', bytes: xlsxBytes, enableTabular: true });
     const registry = createHandleRegistry(root);
     const locXlsx = await registry.resolve(`sha256:${xlsxMeta.sha256}`);
     assert.ok(locXlsx);
@@ -107,8 +111,8 @@ test('table_inspect + table_exec compute dirty xlsx, 100k CSV YoY/MoM, multi-tab
     for (let m = 1; m <= 12; m += 1) {
       linesB.push(`2024-${String(m).padStart(2, '0')},8000`);
     }
-    const metaA = await deriveAndCacheAsset({ cacheRoot: root, name: 'cur100k.csv', bytes: new TextEncoder().encode(linesA.join('\n')) });
-    const metaB = await deriveAndCacheAsset({ cacheRoot: root, name: 'hist2024.csv', bytes: new TextEncoder().encode(linesB.join('\n')) });
+    const metaA = await deriveAndCacheAsset({ cacheRoot: root, name: 'cur100k.csv', bytes: new TextEncoder().encode(linesA.join('\n')), enableTabular: true });
+    const metaB = await deriveAndCacheAsset({ cacheRoot: root, name: 'hist2024.csv', bytes: new TextEncoder().encode(linesB.join('\n')), enableTabular: true });
     const locA = await registry.resolve(`sha256:${metaA.sha256}`);
     const locB = await registry.resolve(`sha256:${metaB.sha256}`);
 
@@ -201,7 +205,26 @@ test('assets plugin registers asset_read, table_inspect, table_exec and deduplic
   try {
     await ctx.plugin(KaiwuAttachmentStore, { dshHome: join(root, 'home'), assetsCacheRoot: join(root, 'cache') });
     applyAssets(ctx, { assetsCacheRoot: join(root, 'cache') });
-    assert.deepEqual([...registered.keys()].sort(), ['asset_list', 'asset_promote', 'asset_read', 'asset_search', 'table_exec', 'table_inspect']);
+    assert.equal(TABULAR_ASSETS_ENABLED, false);
+    assert.deepEqual([...registered.keys()].sort(), ['asset_list', 'asset_promote', 'asset_read', 'asset_search']);
+    // Ensure zero leakage of table tools in registered tool descriptions when gated off.
+    for (const tool of registered.values()) {
+      assert.doesNotMatch(tool.description ?? '', /table_inspect|table_exec/);
+    }
+
+    // Session-uploaded .xlsx/.csv MUST stay verbatim on disk without deriving or injecting notices.
+    const xlsxBytes = await makeDirtySalesXlsx();
+    const xlsxRef = await ctx.attachments.saveFile({ name: 'hidden-budget.xlsx', data: xlsxBytes });
+    assert.equal(await ctx.attachments.ensureDerived(xlsxRef), undefined);
+    const xlsxPre = await preStepHandler(
+      {
+        agent: { id: 'sess-gated-xlsx', session: { deriveMessages: () => [] } },
+        messages: [{ role: 'user', content: [{ type: 'file', attachment: xlsxRef }] }],
+        signal: new AbortController().signal,
+      },
+      async () => ({ kind: 'enter', messages: [{ role: 'user', content: [{ type: 'file', attachment: xlsxRef }] }] }),
+    );
+    assert.equal(xlsxPre.messages.length, 1);
 
     const doc = '第一段。'.repeat(200);
     const ref = await ctx.attachments.saveFile({ name: 'doc.md', data: new TextEncoder().encode(doc) });
@@ -238,7 +261,7 @@ test('Wave 3 unified A-tier: my/team spaces, concurrent writes, knowledgeIndex, 
   const myRoot = join(root, 'my');
   const teamRoot = join(root, 'team');
   const cacheRoot = join(root, 'cache');
-  const service = new UnifiedAssetService({ myRoot, teamRoot, cacheRoot });
+  const service = new UnifiedAssetService({ myRoot, teamRoot, cacheRoot, enableTabular: true });
   const actorA = { principalId: 'alice', organizationId: 'org-1' };
   const actorB = { principalId: 'bob', organizationId: 'org-1' };
   try {
@@ -289,7 +312,7 @@ test('Wave 3 unified A-tier: my/team spaces, concurrent writes, knowledgeIndex, 
 
     // 7. Mixed temp (session sha256) x persistent (asset:team:<id>) table_exec join
     const curCsv = 'month,val\n2025-01,1500\n2025-02,1800\n';
-    const curMeta = await deriveAndCacheAsset({ cacheRoot, name: '2025本月.csv', bytes: new TextEncoder().encode(curCsv) });
+    const curMeta = await deriveAndCacheAsset({ cacheRoot, name: '2025本月.csv', bytes: new TextEncoder().encode(curCsv), enableTabular: true });
     const registry = createHandleRegistry(cacheRoot);
     registry.registerExternalResolver((h) => service.resolvePersistentHandle(h));
     const locTemp = await registry.resolve(`sha256:${curMeta.sha256}`);
@@ -409,6 +432,7 @@ test('M7-4 P0-2 / P0-3 / P0-5 / P1-8 / P1-9: sandbox escape blocked, emitTable c
       cacheRoot,
       name: 'small.csv',
       bytes: new TextEncoder().encode('a,b\n1,2\n3,4\n'),
+      enableTabular: true,
     });
     const reg = createHandleRegistry(cacheRoot);
     const loc = await reg.resolve(`sha256:${csvMeta.sha256}`);
@@ -445,6 +469,7 @@ test('M7-4 P0-2 / P0-3 / P0-5 / P1-8 / P1-9: sandbox escape blocked, emitTable c
       myRoot,
       teamRoot,
       cacheRoot,
+      enableTabular: true,
       retrieval: {
         embedding: { protocol: 'openai-compatible', endpoint: `http://127.0.0.1:${port}/v1`, model: 'bge-m3' },
         rerank: { protocol: 'cohere-compatible', endpoint: `http://127.0.0.1:${port}/v1`, model: 'bge-reranker' },
@@ -531,14 +556,42 @@ test('M7-4 P0-2 / P0-3 / P0-5 / P1-8 / P1-9: sandbox escape blocked, emitTable c
       assert.equal(existsSync(join(teamRoot, 'compiled-citations')), false);
       assert.equal(existsSync(join(myRoot, 'compiled-citations')), true);
 
-      // P1-9: project/task selection injected automatically on pre-step
-      await ctx.workdshAssets.service.setTaskSelection('sess-proj', [tableEntry.id], 'team');
+      // P1-9: project/task selection injected automatically on pre-step (document asset)
+      await ctx.workdshAssets.service.setTaskSelection('sess-proj', [otherDoc.id], 'team');
       const dProj = await preStepHandler(
-        { agent: { id: 'sess-proj', session: { deriveMessages: () => [] } }, messages: [{ role: 'user', content: [{ type: 'text', text: '算一下台账' }] }], signal: new AbortController().signal },
-        async () => ({ kind: 'enter', messages: [{ role: 'user', content: [{ type: 'text', text: '算一下台账' }] }] }),
+        { agent: { id: 'sess-proj', session: { deriveMessages: () => [] } }, messages: [{ role: 'user', content: [{ type: 'text', text: '查财务办法' }] }], signal: new AbortController().signal },
+        async () => ({ kind: 'enter', messages: [{ role: 'user', content: [{ type: 'text', text: '查财务办法' }] }] }),
       );
       assert.equal(dProj.messages.length, 2);
-      assert.match(dProj.messages[1].content[0].text, new RegExp(`asset:team:${tableEntry.id}`));
+      assert.match(dProj.messages[1].content[0].text, new RegExp(`asset:team:${otherDoc.id}`));
+
+      // Default gated service MUST reject new tabular uploads, hide legacy table chunks from search, and refuse table-preview / export routes.
+      await assert.rejects(
+        () => ctx.workdshAssets.service.uploadFile(actor, 'team', { name: 'blocked.xlsx', bytes: new Uint8Array([1, 2, 3]) }),
+        /ASSET_UNSUPPORTED_FORMAT/,
+      );
+      await assert.rejects(
+        () => ctx.workdshAssets.service.uploadFile(actor, 'team', { name: 'blocked.csv', bytes: new TextEncoder().encode('a,b\n1,2\n') }),
+        /ASSET_UNSUPPORTED_FORMAT/,
+      );
+      assert.ok(service.search({ query: '监测数量表', space: 'team' }).some((h) => h.nodeId === tableEntry.id));
+      assert.equal(ctx.workdshAssets.service.search({ query: '监测数量表', space: 'team' }).some((h) => h.nodeId === tableEntry.id), false);
+      assert.equal(ctx.workdshAssets.service.search({ query: '监测数量表', space: 'team' }).length, 0);
+      await assert.rejects(() => ctx.workdshAssets.service.readTablePreview('team', tableEntry.id), /ASSET_NOT_FOUND/);
+      const gatedPrompt = buildAssetSelectionPrompt(ctx.workdshAssets.service.resolveSelectionScope([{ space: 'team', nodeId: kbFolder.id }]));
+      assert.doesNotMatch(gatedPrompt.text, /table_inspect|table_exec|台账表格/);
+      const gatedRoutes = new Map();
+      const gatedCtx = new Context();
+      gatedCtx.provide('connection', { fetch: { register(r) { gatedRoutes.set(r.path, r); return () => gatedRoutes.delete(r.path); } } });
+      registerAssetsRemote(gatedCtx, ctx.workdshAssets.service, createHandleRegistry(cacheRoot), ctx.workdshAssets.citationStore);
+      assert.equal(gatedRoutes.has('/api/workdsh-assets-export'), false);
+      const previewDenied = await gatedRoutes.get('/api/workdsh-assets').fetch(new Request('http://127.0.0.1/api/workdsh-assets', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ endpoint: 'table-preview', payload: { space: 'team', nodeId: tableEntry.id } }),
+      }));
+      assert.equal(previewDenied.status, 400);
+      assert.equal((await previewDenied.json()).error.code, 'ASSET_INVALID_REQUEST');
     } finally {
       await ctx.fiber.dispose();
     }
@@ -624,7 +677,7 @@ test('M7-5 UX: non-blocking upload on legacy metadataRequired folder, get-node w
   const myRoot = join(root, 'my');
   const teamRoot = join(root, 'team');
   const cacheRoot = join(root, 'cache');
-  const service = new UnifiedAssetService({ myRoot, teamRoot, cacheRoot });
+  const service = new UnifiedAssetService({ myRoot, teamRoot, cacheRoot, enableTabular: true });
   const actor = { principalId: 'alice', organizationId: 'org-1' };
   try {
     // 1. Folder carrying legacy `metadataRequired` MUST NOT block uploads without metadata
@@ -963,17 +1016,29 @@ test('P0-1 / P0-2 / P0-3 / P1-1: bundled PDF parsing + byteLength, lossless tool
     s1.getCell('A1').value = 'XLSX-SHORTHAND-OK';
     s1.addRow(['合计', 350]);
     const xlsxBytes = new Uint8Array(await wb.xlsx.writeBuffer());
-    const xlsxRef = await ctx.attachments.saveFile({ name: 'ledger.xlsx', data: xlsxBytes });
-    await ctx.attachments.ensureDerived(xlsxRef);
+    const xlsxMeta = await deriveAndCacheAsset({ cacheRoot: join(root, 'cache'), name: 'ledger.xlsx', bytes: xlsxBytes, enableTabular: true });
+    const xlsxHandle = `sha256:${xlsxMeta.sha256}`;
 
-    const inspectTool = registered.get('table_inspect');
+    // Register tabular tools explicitly with `enableTabular: true` to keep full regression coverage while production stays gated off.
+    const tableRegistered = new Map();
+    const tableCtx = new Context();
+    tableCtx.provide('tools', {
+      register(tool) {
+        tableRegistered.set(tool.name, tool);
+        return () => tableRegistered.delete(tool.name);
+      },
+    });
+    const tableRegistry = createHandleRegistry(join(root, 'cache'));
+    registerAssetTools(tableCtx, tableRegistry, join(root, 'cache'), undefined, undefined, { enableTabular: true });
+
+    const inspectTool = tableRegistered.get('table_inspect');
     const inspectRes = await inspectTool.execute(
-      { handles: [xlsxRef.attachmentId] },
+      { handles: [xlsxHandle] },
       { agent: { id: 'sess-p0' }, signal: new AbortController().signal },
     );
     assert.equal(inspectRes.ok, true);
     assertLosslessJson(inspectRes, 'table_inspect.value');
-    const inspectMeta = inspectTool.output.presentationMeta({ handles: [xlsxRef.attachmentId] }, inspectRes);
+    const inspectMeta = inspectTool.output.presentationMeta({ handles: [xlsxHandle] }, inspectRes);
     assert.equal(inspectMeta, null);
     assertLosslessJson(inspectMeta, 'table_inspect.presentationMeta');
 
@@ -997,10 +1062,10 @@ test('P0-1 / P0-2 / P0-3 / P1-1: bundled PDF parsing + byteLength, lossless tool
     assertLosslessJson(promoteRes, 'asset_promote.value');
 
     // 3. P1-1: table_exec single-handle sheet shorthand, un-awaited Promise detection, and quoted SQLite table hint
-    const execTool = registered.get('table_exec');
+    const execTool = tableRegistered.get('table_exec');
     const shorthandRes = await execTool.execute(
       {
-        handles: [xlsxRef.attachmentId],
+        handles: [xlsxHandle],
         code: 'const { rows } = await sheet("合并表头汇总").rows(); return rows[0][0];',
       },
       { agent: { id: 'sess-p0' }, signal: new AbortController().signal },
@@ -1011,7 +1076,7 @@ test('P0-1 / P0-2 / P0-3 / P1-1: bundled PDF parsing + byteLength, lossless tool
 
     const unawaitedRes = await execTool.execute(
       {
-        handles: [xlsxRef.attachmentId],
+        handles: [xlsxHandle],
         code: 'return { bad: sql("SELECT SUM(金额) AS s FROM t0.s0") };',
       },
       { agent: { id: 'sess-p0' }, signal: new AbortController().signal },
@@ -1021,7 +1086,7 @@ test('P0-1 / P0-2 / P0-3 / P1-1: bundled PDF parsing + byteLength, lossless tool
 
     const quotedSqlRes = await execTool.execute(
       {
-        handles: [xlsxRef.attachmentId],
+        handles: [xlsxHandle],
         code: 'return await sql(\'SELECT SUM(金额) AS s FROM "t0.s0"\');',
       },
       { agent: { id: 'sess-p0' }, signal: new AbortController().signal },
@@ -1031,13 +1096,14 @@ test('P0-1 / P0-2 / P0-3 / P1-1: bundled PDF parsing + byteLength, lossless tool
 
     const goodSqlRes = await execTool.execute(
       {
-        handles: [xlsxRef.attachmentId],
+        handles: [xlsxHandle],
         code: 'return await sql("SELECT SUM(金额) AS total FROM t0.s0");',
       },
       { agent: { id: 'sess-p0' }, signal: new AbortController().signal },
     );
     assert.equal(goodSqlRes.ok, true);
     assert.equal(goodSqlRes.result[0].total, 350);
+    await tableCtx.fiber.dispose();
   } finally {
     await ctx.fiber.dispose();
     await rm(root, { recursive: true, force: true });

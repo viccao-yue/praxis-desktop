@@ -207,7 +207,11 @@
           "profiles/kaiwu/node_modules/**/workdsh-*/**/*.d.mts",
           "profiles/kaiwu/node_modules/**/workdsh-*/**/*.d.cts",
           "!profiles/kaiwu/node_modules/.pnpm",
-          "!profiles/kaiwu/node_modules/.pnpm/**"
+          "!profiles/kaiwu/node_modules/.pnpm/**",
+          "!profiles/kaiwu/node_modules/@deepseek-ai/libreoffice-kit",
+          "!profiles/kaiwu/node_modules/@deepseek-ai/libreoffice-kit/**",
+          "!profiles/kaiwu/node_modules/@deepseek-ai/libreoffice-kit-*",
+          "!profiles/kaiwu/node_modules/@deepseek-ai/libreoffice-kit-*/**"
         ]
       }
     ],

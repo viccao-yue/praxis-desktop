@@ -76,7 +76,10 @@ RUN set -eu; \
   cp -rL "$YAML_DIR" /opt/staging/app/node_modules/yaml; \
   ln -s ../packages/instance /opt/staging/app/node_modules/workdsh-instance; \
   mv /src/apps/desktop/build/workdsh-runtime /opt/staging/workdsh-runtime; \
-  rm -rf /opt/staging/workdsh-runtime/package-cache/*.tmp 2>/dev/null || true
+  rm -rf /opt/staging/workdsh-runtime/package-cache/*.tmp \
+    /opt/staging/workdsh-runtime/profiles/kaiwu/node_modules/@deepseek-ai/libreoffice-kit \
+    /opt/staging/workdsh-runtime/profiles/kaiwu/node_modules/@deepseek-ai/libreoffice-kit-* \
+    /opt/staging/workdsh-runtime/profiles/kaiwu/node_modules/.pnpm/@deepseek-ai+libreoffice-kit* 2>/dev/null || true
 
 FROM ${NODE_IMAGE} AS runtime
 

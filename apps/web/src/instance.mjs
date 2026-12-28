@@ -99,6 +99,7 @@ export const SHARED_DEFAULTS_DIRECTORY = join(REPOSITORY_ROOT, 'profiles', 'shar
 export const SHARED_DEFAULT_FILES = Object.freeze([
   'praxis-default-sidebar.patch.yml',
   'praxis-default-preset.patch.yml',
+  'praxis-default-permission.patch.yml',
   'praxis-default-context.patch.yml',
 ])
 

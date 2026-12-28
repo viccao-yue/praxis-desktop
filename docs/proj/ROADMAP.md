@@ -224,3 +224,7 @@ M8 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不�
 目前桌面端从官方归档实际只取 `runtime/primary-runtime/`（独立的 Node / pnpm / Python 二进制）与 `runtime/cli/`（强校验 `command-manager.js`）；`office-skills` 在 `0.2.2+` 已迁入 `@deepseek-ai/dsh-skill-office`。因此未来可不克隆/编译官方源码，改为从公开官方发行源按目标平台（`win-x64`、`mac-arm64`、`mac-x64`）自行组装并按校验和锁定 `primary-runtime`（动手前先核查 `runtime/cli/command-manager.js` 是否含原生依赖或版本强耦合）。
 
 触发时机：停在 `0.2.2-rc.5` 时不动；准备升级 DSH 至 `0.3.x` 或更新 `primaryRuntime.pnpm` / Node 版本时再评估，届时一并拍板是否继续支持 Intel Mac 桌面包，并同步调整 `official-runtime-provenance.mjs`、`official-desktop-release.mjs`、对应测试与 `AGENTS.md` 红线 1。
+
+## 老式 Office（`.doc` / `.xls` / `.ppt`）转新式再复用解析
+
+不另写第二套老式二进制解析器：在 `workdsh-asset-core` 的 `deriveAndCacheAsset()` 入口前增加可选的「老式格式前置转换」阶段，保留用户原件不变，将 `.doc` → `.docx`、`.xls` → `.xlsx`、`.ppt` → `.pptx`（及可选的无缓存公式重算）转为新式 OOXML 后写入派生缓存，下游 100% 复用现有的文档提取、保真表格网格、只读 SQLite 镜像、`asset_read` 与 `table_exec` 全套链路；转换后端不可用或失败时故障开放，仅保留原件并提示另存新式格式。后端优先评估底座已捆绑的 `@deepseek-ai/libreoffice-kit`（Linux 容器测 `wasm` 性能与内存，不够稳则 Web 容器侧改用系统级 `libreoffice --headless --convert-to`）。

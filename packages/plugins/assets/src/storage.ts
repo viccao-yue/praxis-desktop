@@ -42,9 +42,11 @@ import {
   type LosslessCell,
 } from 'workdsh-asset-core';
 import {
+  TABULAR_ASSETS_ENABLED,
   assetCategoryOf,
   extensionToKind,
   isSupportedAssetExtension,
+  isTabularExtension,
   mediaTypeForFile,
   type AssetCategory,
   type AssetKind,
@@ -363,6 +365,8 @@ export interface UnifiedAssetServiceOptions {
   readonly cacheRoot: string;
   readonly retrieval?: RetrievalEngineSettings;
   readonly resolveCredential?: CredentialResolver;
+  /** Override compile-time tabular gate (strictly for automated tests). */
+  readonly enableTabular?: boolean;
 }
 
 /**
@@ -372,6 +376,7 @@ export class UnifiedAssetService {
   readonly myRoot: string;
   readonly teamRoot: string;
   readonly cacheRoot: string;
+  readonly enableTabular: boolean;
   private readonly defaultRetrieval?: RetrievalEngineSettings;
   private readonly embeddingClient: EmbeddingClient;
   private readonly rerankClient: RerankClient;
@@ -380,6 +385,7 @@ export class UnifiedAssetService {
     this.myRoot = resolve(options.myRoot);
     this.teamRoot = resolve(options.teamRoot);
     this.cacheRoot = resolve(options.cacheRoot);
+    this.enableTabular = options.enableTabular ?? TABULAR_ASSETS_ENABLED;
     this.defaultRetrieval = options.retrieval;
     this.embeddingClient = new EmbeddingClient(options.resolveCredential);
     this.rerankClient = new RerankClient(options.resolveCredential);
@@ -637,11 +643,14 @@ export class UnifiedAssetService {
   }
 
   async readTablePreview(space: AssetSpace, nodeIdOrAssetId: string) {
+    if (!this.enableTabular) {
+      throw new Error('ASSET_NOT_FOUND: 资料预览不可用。');
+    }
     const node = this.getNode(space, nodeIdOrAssetId) ?? this.findNodeByAssetId(space, nodeIdOrAssetId);
     if (!node || node.kind !== 'file' || !node.sha256) {
       throw new Error('ASSET_NOT_FOUND: 表格资料不存在。');
     }
-    const expectedKind = node.assetKind ?? extensionToKind(node.name);
+    const expectedKind = node.assetKind ?? extensionToKind(node.name, { enableTabular: true });
     let grid = await readTableGridMeta(this.cacheRoot, node.sha256, expectedKind);
     if (!grid) {
       const origPath = this.objectPath(space, node.sha256);
@@ -651,6 +660,7 @@ export class UnifiedAssetService {
           sha256: node.sha256,
           name: node.name,
           bytes: new Uint8Array(await readFile(origPath)),
+          enableTabular: true,
         });
         grid = meta.gridMeta;
       }
@@ -830,15 +840,18 @@ export class UnifiedAssetService {
     const idxScope = this.resolveEffectiveIndexConfig(nodes, node.parentId);
     if (!idxScope) return;
 
-    const category = node.category ?? assetCategoryOf(node.name) ?? 'document';
+    const category = node.category ?? assetCategoryOf(node.name, { enableTabular: true }) ?? 'document';
     if (category === 'media') {
       // Media originals are stored/previewed/downloaded only (no ASR/OCR/transcoding/vectors).
+      return;
+    }
+    if (category === 'table' && !this.enableTabular) {
       return;
     }
 
     try {
       const objPath = this.objectPath(space, node.sha256);
-      const expectedKind = node.assetKind ?? extensionToKind(node.name);
+      const expectedKind = node.assetKind ?? extensionToKind(node.name, { enableTabular: this.enableTabular });
       let meta = await readDerivedMeta(this.cacheRoot, node.sha256, expectedKind);
       if (!meta && existsSync(objPath)) {
         const bytes = new Uint8Array(await readFile(objPath));
@@ -847,6 +860,7 @@ export class UnifiedAssetService {
           sha256: node.sha256,
           name: node.name,
           bytes,
+          enableTabular: this.enableTabular,
         });
       }
       if (!meta || meta.status !== 'ready') {
@@ -1003,7 +1017,8 @@ export class UnifiedAssetService {
     },
   ) {
     const name = sanitizeName(input.name);
-    if (!isSupportedAssetExtension(name)) {
+    const gate = { enableTabular: this.enableTabular };
+    if (!isSupportedAssetExtension(name, gate)) {
       throw new Error(`ASSET_UNSUPPORTED_FORMAT: 不支持的文件格式（${name}）。`);
     }
     const byteLength = input.bytes.byteLength;
@@ -1011,8 +1026,8 @@ export class UnifiedAssetService {
       throw new Error(`ASSET_FILE_SIZE: 文件为空或超过 ${Math.floor(MAX_UPLOAD_BYTES / 1024 / 1024)} MiB 上限。`);
     }
 
-    const category = assetCategoryOf(name) ?? 'document';
-    const assetKind = extensionToKind(name) ?? 'text';
+    const category = assetCategoryOf(name, gate) ?? 'document';
+    const assetKind = extensionToKind(name, gate) ?? 'text';
     const mediaType = input.mediaType || mediaTypeForFile(name);
     const sha256 = input.sha256 ? normalizeSha256(input.sha256) : createHash('sha256').update(input.bytes).digest('hex');
 
@@ -1030,6 +1045,7 @@ export class UnifiedAssetService {
         sha256,
         name,
         bytes: input.bytes,
+        enableTabular: this.enableTabular,
       });
     }
 
@@ -1629,6 +1645,7 @@ export class UnifiedAssetService {
       const nodes = this.readAllNodes(sp);
       for (const node of nodes.values()) {
         if (node.kind !== 'file' || node.status !== 'active') continue;
+        if (!this.enableTabular && (node.category === 'table' || isTabularExtension(node.name, { enableTabular: true }))) continue;
         if (input.allowedNodeKeys && !input.allowedNodeKeys.has(`${sp}:${node.id}`)) continue;
         // Real-time check: disabled/archived folders or files moved out of indexed folders are excluded immediately.
         const idxScope = this.resolveEffectiveIndexConfig(nodes, node.parentId);
@@ -1645,6 +1662,7 @@ export class UnifiedAssetService {
         if (!existsSync(cf)) continue;
         const rows = readJsonSafe<AssetChunkRecord[]>(cf, []);
         for (const row of rows) {
+          if (!this.enableTabular && row.tableOnlyMetadata) continue;
           allChunks.push({ ...row, space: sp, node, indexConfig: idxScope.config });
         }
       }
@@ -1873,7 +1891,8 @@ export class UnifiedAssetService {
     for (const sp of candidates) {
       const node = this.getNode(sp, id) ?? this.findNodeByAssetId(sp, id);
       if (!node || node.kind !== 'file' || !node.sha256) continue;
-      const expectedKind = node.assetKind ?? extensionToKind(node.name);
+      if (!this.enableTabular && (node.category === 'table' || isTabularExtension(node.name, { enableTabular: true }))) continue;
+      const expectedKind = node.assetKind ?? extensionToKind(node.name, { enableTabular: this.enableTabular });
       let meta = await readDerivedMeta(this.cacheRoot, node.sha256, expectedKind);
       const origPath = this.objectPath(sp, node.sha256);
       if (!meta && existsSync(origPath)) {
@@ -1882,6 +1901,7 @@ export class UnifiedAssetService {
           sha256: node.sha256,
           name: node.name,
           bytes: new Uint8Array(await readFile(origPath)),
+          enableTabular: this.enableTabular,
         });
       }
       if (!meta) return undefined;

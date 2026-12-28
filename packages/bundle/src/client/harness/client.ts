@@ -1,5 +1,5 @@
 import { PRAXIS_FAVICON_DATA_URL } from '../assets/praxis-favicon.js';
-import { ShellAppearance } from '../components/ShellAppearance.js';
+import { EmptySlot, ShellAppearance, hiddenSettingsSectionMarker } from '../components/ShellAppearance.js';
 import { installFreshSessionNavigation } from './fresh-session.js';
 import { communityMarketView, type MarketHost } from '../components/CommunityMarket.js';
 import type { Context } from '@deepseek-ai/cordis';
@@ -154,6 +154,13 @@ export function apply(ctx: Context): void {
     return () => { disposed = true; unsubscribe(); window.clearInterval(timer); };
   }, 'workdsh.agent-browser.auto-open');
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'workdsh-shell-appearance' }, ShellAppearance));
+  // Hide permission selectors while keeping the underlying permission/sandbox subsystem mounted (defaulting to full access).
+  ctx.slots.inject('conversation.input.permission' as any, () => ctx.slots.register({ name: 'conversation.input.permission', priority: -100 } as any, EmptySlot));
+  ctx.slots.inject('settings.general.item' as any, () => ctx.slots.register({ name: 'settings.general.item', id: 'permission', order: -20, priority: -100 } as any, EmptySlot));
+  // Standard mode only: hide native mode header badge (summoned experts override at -10), Settings → 模式 nav item, and disabled "创建插件" creator shortcut.
+  ctx.slots.inject('conversation.session.header.actions' as any, () => ctx.slots.register({ name: 'conversation.session.header.actions', id: 'agent-preset', order: -10, priority: -5 } as any, EmptySlot));
+  ctx.slots.inject('settings.section.icon' as any, () => ctx.slots.register({ name: 'settings.section.icon', id: 'agent-presets', priority: -100 } as any, hiddenSettingsSectionMarker('agent-presets')));
+  ctx.slots.inject('plugins.add.actions' as any, () => ctx.slots.register({ name: 'plugins.add.actions', id: 'create-plugin', priority: -100 } as any, EmptySlot));
   const diagnostics = new URL(window.location.href).searchParams.get('diagnostics') === '1';
   const viewToPanel = diagnostics ? { ...productViews, diagnostics: 'workdsh-probe' } : productViews;
   const panelToView = Object.fromEntries(Object.entries(viewToPanel).map(([view, panel]) => [panel, view]));

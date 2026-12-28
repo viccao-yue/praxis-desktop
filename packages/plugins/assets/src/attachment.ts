@@ -24,6 +24,7 @@ import {
   normalizeSha256,
   type DerivedAssetMeta,
 } from 'workdsh-asset-core';
+import { TABULAR_ASSETS_ENABLED, isTabularExtension } from 'workdsh-asset-core/formats';
 import { resolveAssetsCacheRoot } from './registry.js';
 
 export interface KaiwuAttachmentConfig extends LocalAttachmentConfig {
@@ -76,6 +77,9 @@ export class KaiwuAttachmentStore extends LocalAttachmentStore {
     knownBytes?: Uint8Array,
     signal?: AbortSignal,
   ): Promise<DerivedAssetMeta | undefined> {
+    if (!TABULAR_ASSETS_ENABLED && isTabularExtension(ref.name, { enableTabular: true })) {
+      return undefined;
+    }
     let hex: string;
     try {
       hex = normalizeSha256(String(ref.attachmentId));

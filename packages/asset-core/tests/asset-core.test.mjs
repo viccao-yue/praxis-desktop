@@ -10,6 +10,7 @@ import {
   ALL_ASSET_EXTENSIONS,
   DEFAULT_INGEST_FORMATS,
   INDEXABLE_EXTENSIONS,
+  TABULAR_ASSETS_ENABLED,
   buildUploadAccept,
   cellAddress,
   checkArchiveBudget,
@@ -17,6 +18,7 @@ import {
   decodeTextBytes,
   deriveAndCacheAsset,
   expandMergedCells,
+  isSupportedAssetExtension,
   mediaTypeForFile,
   parseA1Range,
   parseNum,
@@ -46,24 +48,39 @@ async function makeZip(files) {
   return new Uint8Array(await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
 }
 
-test('single format registry exposes unified documents, tables, media, MIME, and accept strings', () => {
+test('single format registry exposes unified documents, media, MIME, accept strings, and enforces compile-time tabular gate', () => {
+  assert.equal(TABULAR_ASSETS_ENABLED, false);
   assert.ok(INDEXABLE_EXTENSIONS.includes('.md'));
   assert.ok(INDEXABLE_EXTENSIONS.includes('.markdown'));
-  assert.ok(INDEXABLE_EXTENSIONS.includes('.csv'));
-  assert.ok(INDEXABLE_EXTENSIONS.includes('.xlsx'));
+  assert.equal(INDEXABLE_EXTENSIONS.includes('.csv'), false);
+  assert.equal(INDEXABLE_EXTENSIONS.includes('.xlsx'), false);
   assert.deepEqual(DEFAULT_INGEST_FORMATS, INDEXABLE_EXTENSIONS);
   assert.ok(ALL_ASSET_EXTENSIONS.includes('.png'));
   assert.ok(ALL_ASSET_EXTENSIONS.includes('.mp3'));
   assert.ok(ALL_ASSET_EXTENSIONS.includes('.mp4'));
+  assert.equal(ALL_ASSET_EXTENSIONS.includes('.csv'), false);
+  assert.equal(ALL_ASSET_EXTENSIONS.includes('.xlsx'), false);
+  assert.equal(isSupportedAssetExtension('report.xlsx'), false);
+  assert.equal(isSupportedAssetExtension('report.csv'), false);
+  assert.equal(isSupportedAssetExtension('report.xlsx', { enableTabular: true }), true);
+  assert.equal(isSupportedAssetExtension('report.csv', { enableTabular: true }), true);
+  // MIME lookup still works for downloading legacy originals.
   assert.equal(mediaTypeForFile('report.xlsx'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   assert.equal(mediaTypeForFile('notes.markdown'), 'text/markdown; charset=utf-8');
   assert.equal(mediaTypeForFile('song.mp3'), 'audio/mpeg');
-  const docTableAccept = buildUploadAccept(['document', 'table']);
-  assert.match(docTableAccept, /\.csv/);
-  assert.match(docTableAccept, /\.xlsx/);
-  assert.match(docTableAccept, /\.markdown/);
-  assert.doesNotMatch(docTableAccept, /\.mp4/);
+
+  // Default accept omits tabular formats cleanly when gated off.
+  const defaultAccept = buildUploadAccept(['document', 'table']);
+  assert.doesNotMatch(defaultAccept, /\.csv/);
+  assert.doesNotMatch(defaultAccept, /\.xlsx/);
+  assert.match(defaultAccept, /\.markdown/);
+  assert.doesNotMatch(defaultAccept, /\.mp4/);
   assert.match(buildUploadAccept(), /\.mp4/);
+
+  // Explicit enableTabular: true preserves full tabular registry for future rollout.
+  const enabledAccept = buildUploadAccept(['document', 'table'], { enableTabular: true });
+  assert.match(enabledAccept, /\.csv/);
+  assert.match(enabledAccept, /\.xlsx/);
 });
 
 test('unified text decoder handles UTF-8 BOM, UTF-16LE, strict UTF-8, GBK/GB18030, and rejects binary', async () => {
@@ -146,7 +163,7 @@ test('dirty xlsx with merged multi-row headers, subtotal rows, percentage string
     ws.addRow(['合计', null, { formula: 'SUM(C3:C4)' }, '100%']); // missing cached value!
     const bytes = new Uint8Array(await wb.xlsx.writeBuffer());
 
-    const meta = await deriveAndCacheAsset({ cacheRoot: root, name: 'dirty-sales.xlsx', bytes });
+    const meta = await deriveAndCacheAsset({ cacheRoot: root, name: 'dirty-sales.xlsx', bytes, enableTabular: true });
     assert.equal(meta.status, 'ready');
     assert.equal(meta.category, 'table');
     assert.ok(meta.gridMeta);
@@ -193,7 +210,7 @@ test('100,000-row CSV derives without truncation into immutable read-only SQLite
       lines.push(`${m},${region},${10 + (i % 7)}`);
     }
     const bytes = new TextEncoder().encode(lines.join('\n'));
-    const meta = await deriveAndCacheAsset({ cacheRoot: root, name: 'sales-100k.csv', bytes });
+    const meta = await deriveAndCacheAsset({ cacheRoot: root, name: 'sales-100k.csv', bytes, enableTabular: true });
     assert.equal(meta.status, 'ready');
     assert.equal(meta.gridMeta?.sheets[0].rowCount, 100_001);
     assert.equal(meta.gridMeta?.sqliteReady, true);
@@ -279,6 +296,16 @@ test('derived cache paginates large docs, fails open on unsupported/corrupt file
     assert.equal(unsupported.status, 'failed');
     assert.equal(unsupported.errorCode, 'asset/unsupported-format');
 
+    // Gated tabular formats fail open as unsupported when compile-time gate is off.
+    const gatedCsv = await deriveAndCacheAsset({
+      cacheRoot: root,
+      name: 'gated.csv',
+      bytes: new TextEncoder().encode('a,b\n1,2\n'),
+    });
+    assert.equal(gatedCsv.status, 'failed');
+    assert.equal(gatedCsv.errorCode, 'asset/unsupported-format');
+    assert.equal(gatedCsv.gridMeta, undefined);
+
     // Explicit row limit rejects rather than silently truncating.
     const csv = 'a,b\n' + '1,2\n'.repeat(20);
     const limited = await deriveAndCacheAsset({
@@ -286,6 +313,7 @@ test('derived cache paginates large docs, fails open on unsupported/corrupt file
       name: 'overlimit.csv',
       bytes: new TextEncoder().encode(csv),
       tabularLimits: { maxRows: 10 },
+      enableTabular: true,
     });
     assert.equal(limited.status, 'failed');
     assert.match(limited.errorCode ?? '', /ASSET_LIMIT_EXCEEDED/);
@@ -331,6 +359,7 @@ test('P0-5 / P0-6 / P1-10: full markdown read >64k, no silent row truncation, an
       cacheRoot: root,
       name: 'rows.csv',
       bytes: new TextEncoder().encode(rowsCsv),
+      enableTabular: true,
     });
     await assert.rejects(
       () => readTableRowsRange({ cacheRoot: root, sha256: tblMeta.sha256, kind: 'csv', sheetIndex: 0, maxRows: 50 }),
@@ -353,7 +382,7 @@ test('P0-5 / P0-6 / P1-10: full markdown read >64k, no silent row truncation, an
     assert.equal(binMeta.status, 'failed');
     assert.equal(binMeta.kind, 'unknown');
 
-    const csvMeta = await deriveAndCacheAsset({ cacheRoot: root, name: 'data.csv', bytes: sharedBytes });
+    const csvMeta = await deriveAndCacheAsset({ cacheRoot: root, name: 'data.csv', bytes: sharedBytes, enableTabular: true });
     assert.equal(csvMeta.status, 'ready');
     assert.equal(csvMeta.kind, 'csv');
     assert.equal(csvMeta.category, 'table');

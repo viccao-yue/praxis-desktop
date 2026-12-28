@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { useCallback, useEffect, useState } from 'react';
+import { TABULAR_ASSETS_ENABLED } from 'workdsh-asset-core/formats';
 import type { AssetSelectionDetailDto, AssetsClient } from './management.js';
 import {
   listenAssetsSelectionChanged,
@@ -91,7 +92,7 @@ export function AssetsSelectionChips({
           <small style={{ opacity: 0.75 }}>{items.length}</small>
         </button>
         {items.map((item) => {
-          const icon = item.kind === 'folder' ? '📁' : item.category === 'table' ? '📊' : item.category === 'media' ? '🖼️' : '📄';
+          const icon = item.kind === 'folder' ? '📁' : TABULAR_ASSETS_ENABLED && item.category === 'table' ? '📊' : item.category === 'media' ? '🖼️' : '📄';
           const spaceText = item.space === 'team' ? '团队共享' : '我的资料';
           const title = `${spaceText}${item.folderPath ? `/${item.folderPath}` : ''}/${item.name}（本会话生效）`;
           return (

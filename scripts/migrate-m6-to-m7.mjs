@@ -94,7 +94,7 @@ function readJsonTable(tableFileOrDir) {
 
 /** Single-source format inference delegated to `workdsh-asset-core/formats` (B5-001). */
 function inferCategoryAndKind(fileName) {
-  const spec = extensionToSpec(fileName);
+  const spec = extensionToSpec(fileName, { enableTabular: true });
   if (!spec) return { category: 'document', assetKind: 'text', mediaType: 'application/octet-stream' };
   return { category: spec.category, assetKind: spec.kind, mediaType: spec.mediaType };
 }

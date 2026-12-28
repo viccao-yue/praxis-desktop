@@ -14,7 +14,7 @@ import { materializeMissingRootPackages } from './materialize-profile-modules.mj
 import { materializeProfile, writeProfileManifest } from '../../../packages/instance/src/index.mjs'
 import { DSH_VERSION, OFFICIAL_PNPM_VERSION } from './runtime-version.mjs'
 import { CATALOG_PACKAGE_INSTALL_SPECS, CATALOG_PACKAGES, catalogDependencies, catalogDependencySpec, ENTERPRISE_PACKAGES, PERSONAL_DEFAULT_EXTRA_BUNDLES, PRODUCT_PACKAGES, RELEASE_PACKAGES } from './workdsh-package-boundary.mjs'
-import { composeProfilePatches, verifyContextComposition, verifyDefaultComposition, verifyDefaultProfile, verifyInstalledDshVersions, verifyOfficialWebPackages, verifyPackageDshReferences, verifyProfileRelease, verifyReleaseArchives } from './verify-profile-release.mjs'
+import { composeProfilePatches, verifyContextComposition, verifyDefaultComposition, verifyDefaultProfile, verifyInstalledDshVersions, verifyKaiwuPolicyComposition, verifyOfficialWebPackages, verifyPackageDshReferences, verifyProfileRelease, verifyReleaseArchives } from './verify-profile-release.mjs'
 import { runtimeArchitecture, runtimeArchitectureYaml } from './runtime-architecture.mjs'
 import { patchAccountMenuAt } from '../../../scripts/praxis/patch-account-menu.mjs'
 import { patchSignInWaitingAt } from '../../../scripts/praxis/patch-signin-waiting.mjs'
@@ -36,6 +36,7 @@ import { patchEmailNativeAt } from '../../../scripts/praxis/patch-email-native.m
 import { patchDshMailZhAt } from '../../../scripts/praxis/patch-dsh-mail-zh.mjs'
 import { patchSettingsNavIconsAt } from '../../../scripts/praxis/patch-settings-nav-icons.mjs'
 import { patchWorkspaceSessionResizeAt } from '../../../scripts/praxis/patch-workspace-session-resize.mjs'
+import { patchDisableToolOfficeAt } from '../../../scripts/praxis/patch-disable-tool-office.mjs'
 const architecture = runtimeArchitecture()
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const contextDefaultsFile = 'praxis-default-context.patch.yml'
@@ -186,11 +187,20 @@ function verifyInstalled() {
   if (readFileSync(defaultsPath, 'utf8') !== contextDefaults) throw new Error('Packaged context defaults differ from source')
   const mnemonDefaultsPath = join(profile, mnemonDefaultsFile)
   if (readFileSync(mnemonDefaultsPath, 'utf8') !== mnemonDefaults) throw new Error('Packaged mnemon defaults differ from source')
+  // Praxis: permanently disable official dsh-tool-office inside agent presets
+  // and remove unused LibreOfficeKit native/wasm payloads (conflicts with kaiwu).
+  patchDisableToolOfficeAt(profile)
+  pruneLibreOfficeKit(profile)
   const config = spawnSync(process.execPath, [cli, '--profile', 'kaiwu', '--patch', defaultsPath, '--dump-config'], { env: { ...process.env, DSH_HOME: output }, encoding: 'utf8', timeout: 120_000, maxBuffer: 8 * 1024 * 1024 })
   if (config.error || config.status !== 0) throw new Error('Official runtime composition failed: ' + (config.error ?? config.stderr))
   verifyOfficialWebPackages(manifest, profile, config.stdout)
   verifyDefaultComposition(config.stdout)
   verifyContextComposition(config.stdout, contextDefaults)
+  verifyKaiwuPolicyComposition(config.stdout)
+  const residualLibre = readdirSync(join(profile, 'node_modules', '@deepseek-ai')).filter(name => name === 'libreoffice-kit' || name.startsWith('libreoffice-kit-'))
+  if (residualLibre.length > 0) {
+    throw new Error('Unused LibreOfficeKit payload still present in runtime: ' + residualLibre.join(', '))
+  }
   for (const id of ['skillhub', 'dsh-market', 'playwright-browser', 'dsh-asr-voice', 'web-search-free', 'mnemon']) {
     if (!config.stdout.includes('id: ' + id)) throw new Error('Missing community catalog integration: ' + id)
   }
@@ -242,14 +252,34 @@ function verifyInstalled() {
   }
   run(process.execPath, [join(desktopRoot, 'scripts/verify-product-plugin-inventory.mjs'), output])
 }
+/** Remove unused official @deepseek-ai/libreoffice-kit* payloads from the installation root. */
+function pruneLibreOfficeKit(profileDir) {
+  const scopeDir = join(profileDir, 'node_modules', '@deepseek-ai')
+  if (existsSync(scopeDir)) {
+    for (const entry of readdirSync(scopeDir)) {
+      if (entry === 'libreoffice-kit' || entry.startsWith('libreoffice-kit-')) {
+        rmSync(join(scopeDir, entry), { recursive: true, force: true })
+      }
+    }
+  }
+  const pnpmDir = join(profileDir, 'node_modules', '.pnpm')
+  if (existsSync(pnpmDir)) {
+    for (const entry of readdirSync(pnpmDir)) {
+      if (entry.startsWith('@deepseek-ai+libreoffice-kit')) {
+        rmSync(join(pnpmDir, entry), { recursive: true, force: true })
+      }
+    }
+  }
+}
 /** Profile patch chain + contract files, recomposed from the installed release packages. */
 function materializeComposition() {
   const patches = RELEASE_PACKAGES.filter(name => !PRODUCT_PACKAGES.includes(name) && !ENTERPRISE_PACKAGES.includes(name))
     .map(name => join(profile, 'node_modules', name, 'cordis.patch.yml')).filter(existsSync)
     .map(path => readFileSync(path, 'utf8').trim())
-  // Praxis: Git / Diff start off, and new tasks start in 标准模式.
+  // Praxis: Git / Diff start off, only 标准模式 stays enabled, and permissions default to 完全权限.
   patches.push(readFileSync(join(sharedDefaults, 'praxis-default-sidebar.patch.yml'), 'utf8').trim())
   patches.push(readFileSync(join(sharedDefaults, 'praxis-default-preset.patch.yml'), 'utf8').trim())
+  patches.push(readFileSync(join(sharedDefaults, 'praxis-default-permission.patch.yml'), 'utf8').trim())
   // The profile contract files come from the shared instance layout, the same
   // one the Web shell materializes per member; Desktop only differs in how many
   // instances it runs, not in how one is written.
@@ -353,7 +383,10 @@ try {
     }
   }
   prepared = storedMarker === marker
-  if (prepared) timed('verify', verifyInstalled)
+  if (prepared) {
+    timed('composition', materializeComposition)
+    timed('verify', verifyInstalled)
+  }
 } catch { prepared = false }
 if (!prepared && storedMarker !== undefined && process.env.WORKDSH_PREPARE_FULL !== '1') {
   let sameBase = false

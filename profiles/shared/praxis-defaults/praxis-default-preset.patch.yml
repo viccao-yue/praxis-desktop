@@ -1,6 +1,12 @@
-# Fresh personal and enterprise workspaces start new tasks in 标准模式.
-# selectedDefault stays a user choice; only the product default is pinned here.
+# Fresh personal and enterprise workspaces run in 标准模式 only.
+# Non-standard built-in agent presets are disabled so only 标准模式 remains.
 - id: agent-preset-registry
   name: '@deepseek-ai/dsh-agent-preset-registry'
   config:
     default: standard
+- id: preset-ptc
+  disabled: true
+- id: preset-minimal
+  disabled: true
+- id: preset-cordis
+  disabled: true

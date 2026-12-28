@@ -1,6 +1,13 @@
 # Override official attachment-local by row id (zero official source modification).
 - id: attachment-local
   name: workdsh-plugin-assets/attachment
+# Permanently disable official LibreOffice-backed OfficeKit & Office skills
+# (conflict with kaiwu asset/writing pipelines; preset `tool-office` rows are
+# disabled by `scripts/praxis/patch-disable-tool-office.mjs`).
+- id: office-kit
+  disabled: true
+- id: skill-office
+  disabled: true
 - insert:
     - id: workdsh-assets
       name: workdsh-plugin-assets

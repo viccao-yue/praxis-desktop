@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { buildUploadAccept } from 'workdsh-asset-core/formats';
+import { TABULAR_ASSETS_ENABLED, buildUploadAccept } from 'workdsh-asset-core/formats';
 import {
   assetFileUrl,
   type AssetSearchHitDto,
@@ -79,7 +79,7 @@ function cleanErrorMessage(error: unknown, fallback: string): string {
 
 function entryIcon(entry: Pick<AssetTreeEntryDto, 'kind' | 'category' | 'mediaType'>): string {
   if (entry.kind === 'folder') return '📁';
-  if (entry.category === 'table') return '📊';
+  if (TABULAR_ASSETS_ENABLED && entry.category === 'table') return '📊';
   if (entry.category === 'media') {
     if (entry.mediaType?.startsWith('image/')) return '🖼️';
     if (entry.mediaType?.startsWith('audio/')) return '🎵';
@@ -209,7 +209,7 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
         });
       return () => { cancelled = true; };
     }
-    if (selected.category === 'table') {
+    if (TABULAR_ASSETS_ENABLED && selected.category === 'table') {
       setPreviewText('');
       setPreviewTotalChars(0);
       let cancelled = false;
@@ -682,7 +682,7 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
                       <div className="wd-assets-row-main">
                         <strong>
                           {hit.documentName}
-                          {hit.tableOnlyMetadata ? (
+                          {TABULAR_ASSETS_ENABLED && hit.tableOnlyMetadata ? (
                             <span className="wd-assets-badge wd-assets-badge-warn" style={{ marginLeft: 6 }}>
                               表格摘要（对话中可精确计算）
                             </span>
@@ -717,7 +717,11 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
               )
             ) : rows.length === 0 ? (
               <div style={{ padding: 28, textAlign: 'center', color: 'var(--dsw-alias-label-tertiary,#6b7280)' }}>
-                {busy ? '正在加载…' : '当前目录为空，可新建文件夹或上传文档 / 表格 / 图片音视频。'}
+                {busy
+                  ? '正在加载…'
+                  : TABULAR_ASSETS_ENABLED
+                    ? '当前目录为空，可新建文件夹或上传文档 / 表格 / 图片音视频。'
+                    : '当前目录为空，可新建文件夹或上传文档 / 图片音视频。'}
               </div>
             ) : (
               rows.map((entry) => (
@@ -798,7 +802,9 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
                   启用文档语义检索（需在高级设置配置向量服务）
                 </label>
                 <div style={{ color: 'var(--dsw-alias-label-tertiary,#6b7280)', lineHeight: '18px' }}>
-                  开启后即刻生效：目录内文档可直接被对话检索定位并支持序号溯源与全文精读；表格仅收录表头与摘要，数据统计与同比环比会自动走精确表格计算。
+                  {TABULAR_ASSETS_ENABLED
+                    ? '开启后即刻生效：目录内文档可直接被对话检索定位并支持序号溯源与全文精读；表格仅收录表头与摘要，数据统计与同比环比会自动走精确表格计算。'
+                    : '开启后即刻生效：目录内文档可直接被对话检索定位并支持序号溯源与全文精读。'}
                 </div>
                 {selected.knowledgeIndex?.enabled ? (
                   <div>
@@ -869,7 +875,7 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
               {selected.category === 'media' && selected.mediaType?.startsWith('video/') ? (
                 <video className="wd-assets-media" controls src={assetFileUrl(selected.space, selected.id)} />
               ) : null}
-              {selected.category === 'table' ? (
+              {TABULAR_ASSETS_ENABLED && selected.category === 'table' ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary,#4b5563)' }}>
                     在对话中点击输入框左下角「资料」按钮勾选此表格，即可直接做统计、筛选或同比/环比精确计算。

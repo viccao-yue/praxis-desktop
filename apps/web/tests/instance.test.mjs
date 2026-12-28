@@ -191,9 +191,15 @@ test('a member profile carries the same product defaults as the Desktop installa
   try {
     const layout = instanceLayout(root)
     const patch = doorComposition(layout, 'alice')
-    // The three shared defaults, appended verbatim from profiles/shared/praxis-defaults.
+    // The four shared defaults, appended verbatim from profiles/shared/praxis-defaults.
     assert.match(patch, /- id: better-sidebar\n {2}config:\n {4}tabsEnabled:/)
     assert.match(patch, /- id: agent-preset-registry\n {2}name: '@deepseek-ai\/dsh-agent-preset-registry'\n {2}config:\n {4}default: standard/)
+    for (const presetId of ['preset-ptc', 'preset-minimal', 'preset-cordis']) {
+      assert.match(patch, new RegExp(`- id: ${presetId}\\n {2}disabled: true$`, 'm'), `${presetId} must be disabled`)
+    }
+    assert.match(patch, /- id: sandbox-policy\n {2}config:\n {4}mode: !!js process\.env\.DSH_PERMISSION_MODE \?\? 'danger-full-access'/)
+    assert.match(patch, /- id: approval\n {2}config:\n {4}policy: !!js "\(process\.env\.DSH_PERMISSION_MODE \?\? 'danger-full-access'\) === 'danger-full-access' \? 'never' : 'ask'"/)
+    assert.match(patch, /- id: permission\n {2}config:[\s\S]*?defaultPreset: !!js process\.env\.DSH_PERMISSION_MODE \?\? 'danger-full-access'/)
     assert.match(patch, /- id: dsh-context\n {2}config:/)
   } finally {
     rmSync(root, { recursive: true, force: true })

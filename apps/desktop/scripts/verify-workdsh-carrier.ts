@@ -199,6 +199,10 @@ export async function afterPack(context: PackContext): Promise<void> {
     throw new Error('Bundled plugin lockfile contains a build-machine path')
   }
   const packages = join(runtime, 'profiles', 'kaiwu', 'node_modules', '@deepseek-ai')
+  const residualLibre = readdirSync(packages).filter(name => name === 'libreoffice-kit' || name.startsWith('libreoffice-kit-'))
+  if (residualLibre.length > 0) {
+    throw new Error('Packaged runtime unexpectedly contains LibreOfficeKit: ' + residualLibre.join(', '))
+  }
   const names = readdirSync(packages).filter(name => name === 'dsh' || name.startsWith('dsh-'))
   const instances = verifyInstalledDshVersions(profile, DSH_VERSION)
   const node = join(runtime, 'primary-runtime', 'dependencies', 'node', 'bin',

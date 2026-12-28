@@ -10,19 +10,15 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { readDerivedMarkdownSlice } from 'workdsh-asset-core';
+import { TABULAR_ASSETS_ENABLED } from 'workdsh-asset-core/formats';
 import type { TurnCitationStore } from './citation-compiler.js';
 import type { HandleRegistry, ResolvedAssetLocation } from './registry.js';
 import type { AssetSpace, UnifiedAssetService } from './storage.js';
 import { inspectResolvedTables, runTableExec } from './table-runtime.js';
 
-export const ASSET_TOOL_NAMES = [
-  'asset_read',
-  'asset_list',
-  'table_inspect',
-  'table_exec',
-  'asset_search',
-  'asset_promote',
-] as const;
+export const ASSET_TOOL_NAMES = TABULAR_ASSETS_ENABLED
+  ? (['asset_read', 'asset_list', 'table_inspect', 'table_exec', 'asset_search', 'asset_promote'] as const)
+  : (['asset_read', 'asset_list', 'asset_search', 'asset_promote'] as const);
 
 const NO_SELECTION_GUIDANCE =
   '当前对话未勾选任何资料空间的文件夹或文件。严禁猜测或越权检索未勾选的资料；你必须明确告知用户：当前会话尚未启用资料范围，请先点击输入框左下角的「资料」按钮，勾选需要使用的文件夹或文件（也可点亮右侧星标设为新会话默认），然后再继续提问。';
@@ -75,7 +71,9 @@ export function registerAssetTools(
   cacheRoot: string,
   service?: UnifiedAssetService,
   citationStore?: TurnCitationStore,
+  options?: { readonly enableTabular?: boolean },
 ): void {
+  const enableTabular = options?.enableTabular ?? service?.enableTabular ?? TABULAR_ASSETS_ENABLED;
   const resolveMany = async (handles: readonly string[], signal?: AbortSignal): Promise<ResolvedAssetLocation[]> => {
     const resolved: ResolvedAssetLocation[] = [];
     for (const h of handles) {
@@ -125,9 +123,9 @@ export function registerAssetTools(
             handle: loc.handle,
             name: loc.name,
             category: loc.meta.category,
-            error: loc.meta.category === 'table'
+            error: loc.meta.category === 'table' && enableTabular
               ? '表格类资料请使用 table_inspect 与 table_exec 读取和计算，勿按纯文本分页截取。'
-              : '基础多媒体原件暂不支持文本提取。',
+              : '该文件类型暂不支持文本提取。',
           };
         }
         const slice = await readDerivedMarkdownSlice(loc.cacheRoot, loc.sha256, offset, limit, loc.meta.kind);
@@ -176,116 +174,118 @@ export function registerAssetTools(
     }),
   );
 
-  ctx.tools.register(
-    defineTool({
-      name: 'table_inspect',
-      description: '查看一个或多个表格（.csv / .xlsx）的完整工作表列表、行列尺寸、合并单元格范围、公式缺失缓存警告、前 N 行 Excel 坐标样本与 SQLite 只读表名。支持会话临时表 sha256:... 与团队持久表 asset:team:... 混传。',
-      parameters: {
-        handles: {
-          type: 'array',
-          required: true,
-          items: { type: 'string' },
-          description: '表格句柄列表',
+  if (enableTabular) {
+    ctx.tools.register(
+      defineTool({
+        name: 'table_inspect',
+        description: '查看一个或多个表格（.csv / .xlsx）的完整工作表列表、行列尺寸、合并单元格范围、公式缺失缓存警告、前 N 行 Excel 坐标样本与 SQLite 只读表名。支持会话临时表 sha256:... 与团队持久表 asset:team:... 混传。',
+        parameters: {
+          handles: {
+            type: 'array',
+            required: true,
+            items: { type: 'string' },
+            description: '表格句柄列表',
+          },
         },
-      },
-      output: {
-        schema: { type: 'object', additionalProperties: true },
-        render: (_args, value) => [{ type: 'text' as const, text: JSON.stringify(value) }],
-        presentationMeta: (_args, value) => {
-          const v = value as { citations?: unknown[] } | undefined;
-          if (!v?.citations?.length) return null as any;
-          return toLosslessJson({ version: 2, count: v.citations.length, truncated: false, candidates: v.citations, sources: v.citations }) as any;
+        output: {
+          schema: { type: 'object', additionalProperties: true },
+          render: (_args, value) => [{ type: 'text' as const, text: JSON.stringify(value) }],
+          presentationMeta: (_args, value) => {
+            const v = value as { citations?: unknown[] } | undefined;
+            if (!v?.citations?.length) return null as any;
+            return toLosslessJson({ version: 2, count: v.citations.length, truncated: false, candidates: v.citations, sources: v.citations }) as any;
+          },
         },
-      },
-      async execute(args, execCtx): Promise<Record<string, never> | any> {
-        const handles = Array.isArray(args.handles) ? args.handles.map(String) : [];
-        if (handles.length === 0 || handles.length > 16) {
-          return { ok: false, error: 'handles 数量需在 1..16 之间。' };
-        }
-        const locations = await resolveMany(handles, execCtx.signal);
-        const inspected = inspectResolvedTables(locations);
-        const sessionId = execCtx.agent ? String(execCtx.agent.id) : undefined;
-        const toolCallId = (execCtx as { callId?: string }).callId;
-        const rawCitations = [];
-        for (const entry of inspected) {
-          const persistent = parsePersistentHandle(entry.handle);
-          if (!persistent) continue;
-          rawCitations.push({
-            space: persistent.space,
-            node_id: persistent.nodeId,
-            asset_handle: entry.handle,
-            kb_id: persistent.space,
-            document_id: persistent.nodeId,
-            document_name: entry.name,
-            chunk_id: `table:${persistent.space}:${persistent.nodeId}`,
-            location: entry.sheets.length ? `工作表：${entry.sheets.map((s) => s.name).join('、')}` : '表格原件',
-            excerpt: entry.sheets.map((s) => `${s.name}(${s.rowCount}行×${s.colCount}列)`).join('；'),
-            score: 1,
-            table_only_metadata: true,
+        async execute(args, execCtx): Promise<Record<string, never> | any> {
+          const handles = Array.isArray(args.handles) ? args.handles.map(String) : [];
+          if (handles.length === 0 || handles.length > 16) {
+            return { ok: false, error: 'handles 数量需在 1..16 之间。' };
+          }
+          const locations = await resolveMany(handles, execCtx.signal);
+          const inspected = inspectResolvedTables(locations);
+          const sessionId = execCtx.agent ? String(execCtx.agent.id) : undefined;
+          const toolCallId = (execCtx as { callId?: string }).callId;
+          const rawCitations = [];
+          for (const entry of inspected) {
+            const persistent = parsePersistentHandle(entry.handle);
+            if (!persistent) continue;
+            rawCitations.push({
+              space: persistent.space,
+              node_id: persistent.nodeId,
+              asset_handle: entry.handle,
+              kb_id: persistent.space,
+              document_id: persistent.nodeId,
+              document_name: entry.name,
+              chunk_id: `table:${persistent.space}:${persistent.nodeId}`,
+              location: entry.sheets.length ? `工作表：${entry.sheets.map((s) => s.name).join('、')}` : '表格原件',
+              excerpt: entry.sheets.map((s) => `${s.name}(${s.rowCount}行×${s.colCount}列)`).join('；'),
+              score: 1,
+              table_only_metadata: true,
+            });
+          }
+          const registered = sessionId && citationStore && rawCitations.length > 0
+            ? citationStore.registerToolCandidates(sessionId, toolCallId, rawCitations, (item) => item.chunk_id)
+            : [];
+          const handleByAsset = new Map(registered.map((c) => [c.asset_handle, `[^${c.handle}]`]));
+          return toLosslessJson({
+            ok: true,
+            tables: inspected.map((t) => ({
+              ...t,
+              ...(handleByAsset.has(t.handle) ? { citationHandle: handleByAsset.get(t.handle) } : {}),
+            })),
+            ...(registered.length > 0 ? { citations: registered } : {}),
           });
-        }
-        const registered = sessionId && citationStore && rawCitations.length > 0
-          ? citationStore.registerToolCandidates(sessionId, toolCallId, rawCitations, (item) => item.chunk_id)
-          : [];
-        const handleByAsset = new Map(registered.map((c) => [c.asset_handle, `[^${c.handle}]`]));
-        return toLosslessJson({
-          ok: true,
-          tables: inspected.map((t) => ({
-            ...t,
-            ...(handleByAsset.has(t.handle) ? { citationHandle: handleByAsset.get(t.handle) } : {}),
-          })),
-          ...(registered.length > 0 ? { citations: registered } : {}),
-        });
-      },
-    }),
-  );
+        },
+      }),
+    );
 
-  ctx.tools.register(
-    defineTool({
-      name: 'table_exec',
-      description: '在隔离只读子进程中执行短 async JS/TS 计算脚本（禁任意文件系统/网络访问，仅只读暴露传入 handles）。重要：sql()、sheet().rows()、sheet().expandMerged()、emitTable() 均为异步函数，必须使用 await！预装 API：① const rows = await sql("SELECT SUM(列名) AS total FROM t0.s0", params?) — 只读 SQLite，返回对象数组，支持 CTE 与 LAG/LEAD；表名必须写 FROM t0.s0 或 FROM "t0"."s0"，严禁写成 FROM "t0.s0"（大扁平表优先用 sql）；② const { rows } = await sheet(handleIdxOrAlias, sheetNameOrIdx?).rows(range?) 或 expandMerged(range?) — 第 1 参数为文件索引/别名/句柄（默认 0/"t0"），第 2 参数为工作表名或索引（默认 0；仅传 1 个文件时也支持 sheet("工作表名") 简写），返回 { sheetName, startRow, endRow, totalRows, colCount, hasMore, rows }，其中 rows 为二维数组且第 1 行在 rows[0]，单页上限 20000 行（超限传 "1:20000" 分页）；③ parseNum(cell) — 兼容数字、千分位、百分号与公式对象；④ await emitTable(tables) — 单次最多 5 次导出 .xlsx；⑤ handles — 元信息数组。支持临时表 × 团队历史持久表联合计算。',
-      parameters: {
-        handles: {
-          type: 'array',
-          required: true,
-          items: { type: 'string' },
-          description: '本次允许只读访问的表格句柄列表',
+    ctx.tools.register(
+      defineTool({
+        name: 'table_exec',
+        description: '在隔离只读子进程中执行短 async JS/TS 计算脚本（禁任意文件系统/网络访问，仅只读暴露传入 handles）。重要：sql()、sheet().rows()、sheet().expandMerged()、emitTable() 均为异步函数，必须使用 await！预装 API：① const rows = await sql("SELECT SUM(列名) AS total FROM t0.s0", params?) — 只读 SQLite，返回对象数组，支持 CTE 与 LAG/LEAD；表名必须写 FROM t0.s0 或 FROM "t0"."s0"，严禁写成 FROM "t0.s0"（大扁平表优先用 sql）；② const { rows } = await sheet(handleIdxOrAlias, sheetNameOrIdx?).rows(range?) 或 expandMerged(range?) — 第 1 参数为文件索引/别名/句柄（默认 0/"t0"），第 2 参数为工作表名或索引（默认 0；仅传 1 个文件时也支持 sheet("工作表名") 简写），返回 { sheetName, startRow, endRow, totalRows, colCount, hasMore, rows }，其中 rows 为二维数组且第 1 行在 rows[0]，单页上限 20000 行（超限传 "1:20000" 分页）；③ parseNum(cell) — 兼容数字、千分位、百分号与公式对象；④ await emitTable(tables) — 单次最多 5 次导出 .xlsx；⑤ handles — 元信息数组。支持临时表 × 团队历史持久表联合计算。',
+        parameters: {
+          handles: {
+            type: 'array',
+            required: true,
+            items: { type: 'string' },
+            description: '本次允许只读访问的表格句柄列表',
+          },
+          code: {
+            type: 'string',
+            required: true,
+            description: 'async 函数体 JS/TS 代码，使用 return 返回计算结果',
+          },
+          timeoutMs: {
+            type: 'integer',
+            description: '执行超时毫秒数，默认 10000，上限 30000',
+          },
         },
-        code: {
-          type: 'string',
-          required: true,
-          description: 'async 函数体 JS/TS 代码，使用 return 返回计算结果',
+        output: {
+          schema: { type: 'object', additionalProperties: true },
+          render: (_args, value) => [{ type: 'text' as const, text: JSON.stringify(value) }],
         },
-        timeoutMs: {
-          type: 'integer',
-          description: '执行超时毫秒数，默认 10000，上限 30000',
+        async execute(args, execCtx): Promise<Record<string, never> | any> {
+          const handles = Array.isArray(args.handles) ? args.handles.map(String) : [];
+          if (handles.length === 0 || handles.length > 16) {
+            return { ok: false, logs: [], artifacts: [], error: 'handles 数量需在 1..16 之间。', durationMs: 0 };
+          }
+          const code = String(args.code ?? '');
+          if (!code.trim() || code.length > 64_000) {
+            return { ok: false, logs: [], artifacts: [], error: 'code 不能为空且不得超过 64000 字符。', durationMs: 0 };
+          }
+          const timeoutMs = typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined;
+          const locations = await resolveMany(handles, execCtx.signal);
+          return toLosslessJson(await runTableExec({
+            locations,
+            code,
+            cacheRoot,
+            timeoutMs,
+            signal: execCtx.signal,
+          }));
         },
-      },
-      output: {
-        schema: { type: 'object', additionalProperties: true },
-        render: (_args, value) => [{ type: 'text' as const, text: JSON.stringify(value) }],
-      },
-      async execute(args, execCtx): Promise<Record<string, never> | any> {
-        const handles = Array.isArray(args.handles) ? args.handles.map(String) : [];
-        if (handles.length === 0 || handles.length > 16) {
-          return { ok: false, logs: [], artifacts: [], error: 'handles 数量需在 1..16 之间。', durationMs: 0 };
-        }
-        const code = String(args.code ?? '');
-        if (!code.trim() || code.length > 64_000) {
-          return { ok: false, logs: [], artifacts: [], error: 'code 不能为空且不得超过 64000 字符。', durationMs: 0 };
-        }
-        const timeoutMs = typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined;
-        const locations = await resolveMany(handles, execCtx.signal);
-        return toLosslessJson(await runTableExec({
-          locations,
-          code,
-          cacheRoot,
-          timeoutMs,
-          signal: execCtx.signal,
-        }));
-      },
-    }),
-  );
+      }),
+    );
+  }
 
   if (service) {
     ctx.tools.register(
@@ -352,7 +352,9 @@ export function registerAssetTools(
     ctx.tools.register(
       defineTool({
         name: 'asset_search',
-        description: '严格在当前会话已勾选的资料范围内检索（文档类支持 BM25 + 可选向量与 Rerank 混合召回），按原文章篇目聚合返回文档句柄（asset:<space>:<id>）、章节偏移（charOffset）与带短句柄（[^r1]）的定位片段。若当前会话未勾选任何资料，工具会拒绝检索并要求你告知用户先点击输入框左下角「资料」按钮勾选。简单事实可直接引用 [^r1] 作答（落定时自动编译为严格 [1]..[m]）；需要完整条款请调 asset_read({ handle, offset })；表格精确计算请调 table_inspect / table_exec。',
+        description: enableTabular
+          ? '严格在当前会话已勾选的资料范围内检索（文档类支持 BM25 + 可选向量与 Rerank 混合召回），按原文章篇目聚合返回文档句柄（asset:<space>:<id>）、章节偏移（charOffset）与带短句柄（[^r1]）的定位片段。若当前会话未勾选任何资料，工具会拒绝检索并要求你告知用户先点击输入框左下角「资料」按钮勾选。简单事实可直接引用 [^r1] 作答（落定时自动编译为严格 [1]..[m]）；需要完整条款请调 asset_read({ handle, offset })；表格精确计算请调 table_inspect / table_exec。'
+          : '严格在当前会话已勾选的资料范围内检索（文档类支持 BM25 + 可选向量与 Rerank 混合召回），按原文章篇目聚合返回文档句柄（asset:<space>:<id>）、章节偏移（charOffset）与带短句柄（[^r1]）的定位片段。若当前会话未勾选任何资料，工具会拒绝检索并要求你告知用户先点击输入框左下角「资料」按钮勾选。简单事实可直接引用 [^r1] 作答（落定时自动编译为严格 [1]..[m]）；需要完整条款请调 asset_read({ handle, offset })。',
         parameters: {
           text: { type: 'string', required: true, description: '检索词' },
           space: { type: 'string', enum: ['team', 'my'], description: '可选：限定空间 team 或 my' },
@@ -402,7 +404,7 @@ export function registerAssetTools(
             for (const [, list] of groups) {
               const first = list[0]!;
               const assetHandle = first.asset_handle ?? first.document_id;
-              const headerMeta = first.table_only_metadata
+              const headerMeta = enableTabular && first.table_only_metadata
                 ? `handle=${assetHandle} | 表格元信息（数值计算请调用 table_inspect / table_exec）`
                 : `handle=${assetHandle}${first.total_chars ? ` | 全文约 ${first.total_chars} 字符` : ''} | 需上下文请调 asset_read({ handle: "${assetHandle}", offset })`;
               const snippetLines = list.map((c) => {
@@ -534,7 +536,7 @@ export function registerAssetTools(
           space: { type: 'string', required: true, enum: ['team', 'my'], description: '目标空间' },
           parent_id: { type: 'string', description: '可选目标文件夹 ID' },
           name: { type: 'string', description: '可选保存名称（默认沿用原文件名）' },
-          description: { type: 'string', description: '可选描述（表格推荐填写）' },
+          description: { type: 'string', description: enableTabular ? '可选描述（表格推荐填写）' : '可选描述' },
         },
         output: {
           schema: { type: 'object', additionalProperties: true },

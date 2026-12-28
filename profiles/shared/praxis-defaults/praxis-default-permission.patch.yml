@@ -1,0 +1,23 @@
+# Kaiwu product default: highest permission (完全权限) so document-oriented users
+# are not interrupted by approval prompts. The permission subsystem stays mounted
+# and honors an explicit DSH_PERMISSION_MODE environment override when supplied.
+- id: sandbox-policy
+  config:
+    mode: !!js process.env.DSH_PERMISSION_MODE ?? 'danger-full-access'
+    workspaceRoot: !!js process.cwd()
+- id: approval
+  config:
+    policy: !!js "(process.env.DSH_PERMISSION_MODE ?? 'danger-full-access') === 'danger-full-access' ? 'never' : 'ask'"
+- id: permission
+  config:
+    presets:
+      read-only:
+        sandbox: read-only
+        approval: ask
+      workspace-write:
+        sandbox: workspace-write
+        approval: ask
+      danger-full-access:
+        sandbox: danger-full-access
+        approval: never
+    defaultPreset: !!js process.env.DSH_PERMISSION_MODE ?? 'danger-full-access'

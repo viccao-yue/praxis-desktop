@@ -187,6 +187,35 @@ export function verifyContextComposition(config, defaults) {
   }
 }
 
+/** Verify kaiwu product composition invariants on the parsed YAML dump. */
+export function verifyKaiwuPolicyComposition(config) {
+  const rows = loadYaml(config, { schema: PROFILE_PATCH_SCHEMA })
+  if (!Array.isArray(rows)) throw new Error('Parsed DSH composition must be a YAML sequence')
+  const byId = new Map()
+  for (const row of rows) {
+    if (row && typeof row === 'object' && typeof row.id === 'string') byId.set(row.id, row)
+  }
+  for (const disabledId of ['office-kit', 'skill-office', 'preset-ptc', 'preset-minimal', 'preset-cordis']) {
+    if (byId.get(disabledId)?.disabled !== true) {
+      throw new Error(`Composition row "${disabledId}" must remain disabled in kaiwu composition`)
+    }
+  }
+  const standard = byId.get('preset-standard')
+  if (!standard || standard.disabled === true) {
+    throw new Error('Official preset-standard must remain enabled in kaiwu composition')
+  }
+  const readExpr = value => (value instanceof ProfileExpression ? value.source : String(value ?? ''))
+  if (!readExpr(byId.get('sandbox-policy')?.config?.mode).includes('danger-full-access')) {
+    throw new Error('sandbox-policy mode must default to danger-full-access in kaiwu composition')
+  }
+  if (!readExpr(byId.get('approval')?.config?.policy).includes('danger-full-access')) {
+    throw new Error('approval policy must default to never (danger-full-access) in kaiwu composition')
+  }
+  if (!readExpr(byId.get('permission')?.config?.defaultPreset).includes('danger-full-access')) {
+    throw new Error('permission defaultPreset must default to danger-full-access in kaiwu composition')
+  }
+}
+
 /** Compose owned overlay documents as YAML values, including empty overlays. */
 export function composeProfilePatches(documents) {
   const operations = documents.flatMap(document => {

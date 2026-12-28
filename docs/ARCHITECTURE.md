@@ -12,8 +12,8 @@
 | [`packages/providers/*`](../packages/providers) | 身份 provider（local / oidc / enterprise）、`library-team`、`runtime-isolated`、`browser-session`。 |
 | [`packages/asset-core`](../packages/asset-core) · [`ui`](../packages/ui) · [`contracts`](../packages/contracts) · [`tooling`](../packages/tooling) · [`test-support`](../packages/test-support) | 单源资产解析内核（格式注册表/MIME/`accept`、BOM→UTF-8→GB18030 解码、`safeZip`、无损表格派生与只读 `node:sqlite` 镜像、`sha256` 不可变派生缓存）、组件与样式、契约、构建脚本、测试支撑。 |
 | [`packages/enterprise-connection`](../packages/enterprise-connection) | 企业登录与协作的 bundle（随包出厂，登录后才激活）。 |
-| `profiles/shared/` | **两端唯一真源**：`composition.json`、`pi-ai-catalog.json`、`praxis-defaults/` 四个默认补丁、官方客户端清单与 runtime overrides。 |
-| `scripts/praxis/` | 20 个官方包/社区包源码补丁（构建期应用到安装根，两端都吃到）。 |
+| `profiles/shared/` | **两端唯一真源**：`composition.json`、`pi-ai-catalog.json`、`praxis-defaults/` 五个默认补丁（侧边栏 / 仅标准模式 / 默认最高权限 / 上下文 / 记忆系统）、官方客户端清单与 runtime overrides。 |
+| `scripts/praxis/` | 21 个官方包/社区包源码补丁（构建期应用到安装根，两端都吃到；含永久禁用官方 `dsh-tool-office` 的 `patch-disable-tool-office.mjs`）。 |
 | [`scripts/`](../scripts) 根 | 门禁：layout、组合对账、catalog 漂移、DSH 版本对齐、桌面发布编排。 |
 
 ## 一次请求的路径（Web）
@@ -57,7 +57,9 @@ Loader 合成顺序（低 → 高）：**安装树 bundle 层 → 共享 profile
 
 门层永远最高，所以成员写不动自己的身份与组织模型——这是结构保证，不是藏按钮。前台**永不重写共享层**（首次创建与组合对账除外）；重写它一次就抹掉了全员设置、插件启停与 MCP 配置。
 
-`scripts/praxis/patch-*.mjs` 的 20 个补丁直接改安装根里的包源码，**两端都吃到**（不是 Desktop 独有）。每个补丁带字节级校验，遇到未知输入 fail closed，绝不猜。
+`scripts/praxis/patch-*.mjs` 的 21 个补丁直接改安装根里的包源码，**两端都吃到**（不是 Desktop 独有）。每个补丁带字节级校验，遇到未知输入 fail closed，绝不猜。此外，官方 `office-kit`（LibreOfficeKit 后端）、`skill-office` 与预设内 `tool-office` 因与 kaiwu 资料/公文链路冲突已永久禁用，构建与打包期一并剔除未使用的 `@deepseek-ai/libreoffice-kit*` 体积。
+
+在产品默认层（`profiles/shared/praxis-defaults/`，两端统一经 `--patch` 覆盖）：仅保留并默认 `standard` 模式（关闭 `preset-ptc`/`preset-minimal`/`preset-cordis`），权限后端保持挂载但默认改为最高权限（`sandbox-policy: danger-full-access`、`approval: never`、`permission.defaultPreset: danger-full-access`，仍接受显式 `DSH_PERMISSION_MODE` 覆写）。客户端由 `workdsh-bundle` 与 `workdsh-plugin-experts` 通过公开槽位覆盖与 `data-slot` 样式隐藏模式切换、会话顶栏「标准模式」标签、设置 → 「Agent 预设」、插件「创建插件」禁用项、输入框权限选择与设置 → 常规「默认权限」（保留召唤数字员工的身份展示）；Web 单工作区模式（`html[data-workdsh-workspaces='single']`）额外隐藏输入框上方的工作区选择器并在无数字员工时折叠该行（Desktop 保持工作区选择不变）。
 
 理由见 [B1-005](adr/batch1/B1-005：一份共享profile，每人一份门层.md)、[B1-010](adr/batch1/B1-010：补丁只许两处外框，未知字节即失败.md)。
 
@@ -69,7 +71,7 @@ Loader 合成顺序（低 → 高）：**安装树 bundle 层 → 共享 profile
 | --- | --- |
 | `workdsh-asset-core` | 全仓唯一格式注册表（文档 / 表格 / 基础多媒体原件）、MIME 与前端 `accept` 生成器；UTF-8 BOM → 严格 UTF-8 → `gb18030` 统一解码；`safeZip` 防炸弹与路径穿越；无损表格派生（`grid.meta.json` 保留合并区/公式缓存缺失标记 + 只读 `node:sqlite` 镜像，单页读取超限显性拒截断）；`sha256 + kind` 内容寻址不可变派生缓存（临时文件 + 原子 `rename`）与不限页宽的全文读取接口（供索引切分）。 |
 | `attachment-local` 顶替 | 仅经 `cordis.patch.yml` 按 row `id: attachment-local` 覆写官方附件存储（零修改官方源码）。原件 byte-for-byte 落盘，入站按 `sha256 + kind` 幂等自动派生：小文档内联 Markdown、大文档给目录摘要 + `asset_read` 分页读取、表格仅注入结构摘要与句柄，解析失败/加密/扫描件故障开放。 |
-| 双模表格计算 | 全局仅 `table_inspect(handles)` 与 `table_exec(handles, code)` 两个工具。JS/TS 短脚本在 `node --permission --disallow-code-generation-from-strings --no-warnings` 隔离进程运行（阻断任意 `fs`/网络/子进程/跨 realm `Function` 逃逸），`sql()` 由宿主侧只读 `:memory:` `node:sqlite` Worker 按白名单挂载镜像（`PRAGMA query_only = ON`、`setAuthorizer` 封死 `ATTACH`/`DETACH`/`PRAGMA`/写、`enableLoadExtension(false)`），支持受限 `emitTable()`（单次上限 5 个、定期清理）导出 `.xlsx` 以及会话临时表 × `team` 持久表联合计算；非扁平大表超单页上限显性报错提示显式分段 `range`，绝不静默截断。 |
+| 双模表格计算（当前门控关闭） | 完整实现保留，由 `workdsh-asset-core/formats` 单一编译期常量 `TABULAR_ASSETS_ENABLED`（当前 `false`）统一门控——关闭时对用户侧完全无痕（不暴露配置/开关/环境变量，`.csv`/`.xlsx` 不进白名单、会话直传不派生不注入、不注册 `table_inspect`/`table_exec`、隐藏 `table-preview`/导出路由与界面提示，单测显式传参保持双态全回归）。开启后暴露 `table_inspect(handles)` 与 `table_exec(handles, code)`：JS/TS 短脚本在 `node --permission --disallow-code-generation-from-strings --no-warnings` 隔离进程运行，`sql()` 由宿主侧只读 `:memory:` `node:sqlite` Worker 按白名单挂载镜像，支持受限 `emitTable()` 导出 `.xlsx` 与会话临时表 × `team` 持久表联查。 |
 | 空间维度（`my` / `team`） | `my` 落在成员私有 `<DSH_HOME>/assets/`（承载个人文件、草稿/修订、AI 交付物及会话级 `compiled-citations`/`selections`）；`team` 在 Web 端由门层经 `WORKDSH_ASSETS_SHARED_ROOT` 指向 `<instance>/shared/assets/`（无门层的 Desktop/单机回落 `<DSH_HOME>/assets-team/`），延续 [B2-001](adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md) 跨进程文件锁 + 原子替换与 [B2-004](adr/batch2/B2-004：文件夹是一等对象，路径是投影.md) 文件夹一等对象，节点模型预留 `grants` 扩展位。 |
 | 正交 `knowledgeIndex`、会话作用域与引用 | 任意目录可独立开启 `knowledgeIndex`（Okapi BM25 CJK bigram + 切分 + 可选文档向量与 Rerank；**仅文档类支持向量**，按 `modelFingerprint + dims` 守代际，表格绝不建向量）。聊天采用**强作用域隔离**：输入框左下角资产弹窗默认优先展示 `team`（团队共享），支持文件/文件夹平权多选复选框（本会话生效，绝不内插正文，上方以胶囊条展示可随时卸载）与右侧星标 `★`（新会话自动带入）；原生 `@` 触发器负责正文内点名插入原生引用标签。**0 项勾选时禁止跨库检索**，模型须告知用户先勾选；勾选 ≥ 1 项时服务端将 `asset_search` / `asset_list` 范围硬锁定在已选子树与文件内，单选小文档（≤ 12k 且总预算 ≤ 32k）由 `agent/pre-step` 直喂、大文档给大纲 + `asset_read`、表格给结构摘要走 `table_exec`。`asset_search` / `asset_read` / 持久表与直喂文档共用 `TurnCitationStore` 短句柄，`llm/stream` waterfall 实时编译为严格 `[1]..[m]` 并落盘至成员 `my` 侧车（零修改 `ui-chat`，`turnTail` + `assistant-actions` 同源消费）。 |
 | 存量升级 | M7 主运行时零双库兼容分支；M6 实例（`<instance>/shared/knowledge/` 含既有 `chunks` + `vectors`、`members/*/home/storages/workdsh_library/` + `library/objects/` 及实例其余完整文件）由独立只读源、幂等离线脚本 `scripts/migrate-m6-to-m7.mjs` 升级至可直接启动的全新 `<target>` 实例目录（支持 `--dry-run`、目标非空保护、缺失原件告警与核对报告）。 |

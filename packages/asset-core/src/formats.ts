@@ -8,6 +8,20 @@
 
 export type AssetCategory = 'document' | 'table' | 'media';
 
+/**
+ * Compile-time single source of truth gating all tabular asset capabilities
+ * (`.csv` / `.xlsx` upload, auto-derivation, table preview, `table_inspect` & `table_exec`).
+ *
+ * Flip to `true` and rebuild to release tabular/Excel capabilities.
+ * Intentionally NOT exposed via user settings, profile config, URL params, or env vars.
+ */
+export const TABULAR_ASSETS_ENABLED: boolean = false;
+
+export interface FormatGateOptions {
+  /** Override compile-time gate (intended strictly for automated tests and offline migration). */
+  readonly enableTabular?: boolean;
+}
+
 export type AssetKind =
   | 'markdown'
   | 'text'
@@ -36,7 +50,8 @@ export interface AssetFormatSpec {
   readonly label: string;
 }
 
-export const ASSET_FORMAT_REGISTRY: readonly AssetFormatSpec[] = Object.freeze([
+/** Complete format registry including compile-time gated tabular formats. */
+export const ALL_ASSET_FORMAT_REGISTRY: readonly AssetFormatSpec[] = Object.freeze([
   // Document formats
   { ext: '.md', kind: 'markdown', category: 'document', mediaType: 'text/markdown; charset=utf-8', parseable: true, label: 'Markdown' },
   { ext: '.markdown', kind: 'markdown', category: 'document', mediaType: 'text/markdown; charset=utf-8', parseable: true, label: 'Markdown' },
@@ -47,7 +62,7 @@ export const ASSET_FORMAT_REGISTRY: readonly AssetFormatSpec[] = Object.freeze([
   { ext: '.docx', kind: 'docx', category: 'document', mediaType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', parseable: true, label: 'Word' },
   { ext: '.pptx', kind: 'pptx', category: 'document', mediaType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', parseable: true, label: 'PowerPoint' },
 
-  // Tabular formats
+  // Tabular formats (gated by `TABULAR_ASSETS_ENABLED`)
   { ext: '.csv', kind: 'csv', category: 'table', mediaType: 'text/csv; charset=utf-8', parseable: true, label: 'CSV' },
   { ext: '.xlsx', kind: 'xlsx', category: 'table', mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', parseable: true, label: 'Excel' },
 
@@ -68,7 +83,14 @@ export const ASSET_FORMAT_REGISTRY: readonly AssetFormatSpec[] = Object.freeze([
   { ext: '.mov', kind: 'video', category: 'media', mediaType: 'video/quicktime', parseable: false, label: 'MOV' },
 ]);
 
-const BY_EXT: ReadonlyMap<string, AssetFormatSpec> = new Map(ASSET_FORMAT_REGISTRY.map(spec => [spec.ext, spec]));
+/** Active format registry exposed to product surfaces (respects `TABULAR_ASSETS_ENABLED`). */
+export const ASSET_FORMAT_REGISTRY: readonly AssetFormatSpec[] = Object.freeze(
+  TABULAR_ASSETS_ENABLED
+    ? [...ALL_ASSET_FORMAT_REGISTRY]
+    : ALL_ASSET_FORMAT_REGISTRY.filter(spec => spec.category !== 'table'),
+);
+
+const ALL_BY_EXT: ReadonlyMap<string, AssetFormatSpec> = new Map(ALL_ASSET_FORMAT_REGISTRY.map(spec => [spec.ext, spec]));
 
 export const DEFAULT_MEDIA_TYPES: Readonly<Record<AssetKind, string>> = Object.freeze({
   markdown: 'text/markdown',
@@ -127,37 +149,41 @@ export function extensionOf(fileNameOrExt: string): string {
   return dot > 0 ? base.slice(dot) : '';
 }
 
-export function extensionToSpec(fileNameOrExt: string): AssetFormatSpec | undefined {
-  return BY_EXT.get(extensionOf(fileNameOrExt));
+export function extensionToSpec(fileNameOrExt: string, options?: FormatGateOptions): AssetFormatSpec | undefined {
+  const spec = ALL_BY_EXT.get(extensionOf(fileNameOrExt));
+  if (!spec) return undefined;
+  const allowTabular = options?.enableTabular ?? TABULAR_ASSETS_ENABLED;
+  if (spec.category === 'table' && !allowTabular) return undefined;
+  return spec;
 }
 
-export function extensionToKind(fileNameOrExt: string): AssetKind | undefined {
-  return extensionToSpec(fileNameOrExt)?.kind;
+export function extensionToKind(fileNameOrExt: string, options?: FormatGateOptions): AssetKind | undefined {
+  return extensionToSpec(fileNameOrExt, options)?.kind;
 }
 
-export function extensionToIndexableKind(fileNameOrExt: string): IndexableAssetKind | undefined {
-  const spec = extensionToSpec(fileNameOrExt);
+export function extensionToIndexableKind(fileNameOrExt: string, options?: FormatGateOptions): IndexableAssetKind | undefined {
+  const spec = extensionToSpec(fileNameOrExt, options);
   return spec?.parseable ? (spec.kind as IndexableAssetKind) : undefined;
 }
 
-export function assetCategoryOf(fileNameOrExt: string): AssetCategory | undefined {
-  return extensionToSpec(fileNameOrExt)?.category;
+export function assetCategoryOf(fileNameOrExt: string, options?: FormatGateOptions): AssetCategory | undefined {
+  return extensionToSpec(fileNameOrExt, options)?.category;
 }
 
-export function isSupportedAssetExtension(fileNameOrExt: string): boolean {
-  return extensionToSpec(fileNameOrExt) !== undefined;
+export function isSupportedAssetExtension(fileNameOrExt: string, options?: FormatGateOptions): boolean {
+  return extensionToSpec(fileNameOrExt, options) !== undefined;
 }
 
-export function isIndexableExtension(fileNameOrExt: string): boolean {
-  return extensionToSpec(fileNameOrExt)?.parseable === true;
+export function isIndexableExtension(fileNameOrExt: string, options?: FormatGateOptions): boolean {
+  return extensionToSpec(fileNameOrExt, options)?.parseable === true;
 }
 
-export function isTabularExtension(fileNameOrExt: string): boolean {
-  return extensionToSpec(fileNameOrExt)?.category === 'table';
+export function isTabularExtension(fileNameOrExt: string, options?: FormatGateOptions): boolean {
+  return extensionToSpec(fileNameOrExt, options)?.category === 'table';
 }
 
 export function mediaTypeForFile(fileName: string): string {
-  return extensionToSpec(fileName)?.mediaType ?? 'application/octet-stream';
+  return ALL_BY_EXT.get(extensionOf(fileName))?.mediaType ?? 'application/octet-stream';
 }
 
 export function kindToMediaType(kind: AssetKind): string {
@@ -165,15 +191,29 @@ export function kindToMediaType(kind: AssetKind): string {
 }
 
 /** Generate HTML `<input type="file" accept="...">` string from the single registry. */
-export function buildUploadAccept(categories: readonly AssetCategory[] = ['document', 'table', 'media']): string {
+export function buildUploadAccept(
+  categories: readonly AssetCategory[] = ['document', 'table', 'media'],
+  options?: FormatGateOptions,
+): string {
   const allowed = new Set(categories);
-  return ASSET_FORMAT_REGISTRY.filter(spec => allowed.has(spec.category)).map(spec => spec.ext).join(',');
+  const allowTabular = options?.enableTabular ?? TABULAR_ASSETS_ENABLED;
+  return ALL_ASSET_FORMAT_REGISTRY
+    .filter(spec => allowed.has(spec.category) && (allowTabular || spec.category !== 'table'))
+    .map(spec => spec.ext)
+    .join(',');
 }
 
 /** Generate human-readable extension list for error messages and UI hints. */
-export function formatListLabel(categories: readonly AssetCategory[] = ['document', 'table']): string {
+export function formatListLabel(
+  categories: readonly AssetCategory[] = ['document', 'table'],
+  options?: FormatGateOptions,
+): string {
   const allowed = new Set(categories);
-  return ASSET_FORMAT_REGISTRY.filter(spec => allowed.has(spec.category)).map(spec => spec.ext).join(' / ');
+  const allowTabular = options?.enableTabular ?? TABULAR_ASSETS_ENABLED;
+  return ALL_ASSET_FORMAT_REGISTRY
+    .filter(spec => allowed.has(spec.category) && (allowTabular || spec.category !== 'table'))
+    .map(spec => spec.ext)
+    .join(' / ');
 }
 
 export function assetKindLabel(kind: AssetKind): string {

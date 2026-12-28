@@ -168,19 +168,22 @@ export async function deriveAndCacheAsset(params: {
   readonly bytes: Uint8Array;
   readonly signal?: AbortSignal;
   readonly tabularLimits?: Partial<typeof TABULAR_LIMITS>;
+  /** Override compile-time tabular gate (strictly for automated tests). */
+  readonly enableTabular?: boolean;
 }): Promise<DerivedAssetMeta> {
   const { cacheRoot, name, bytes, signal } = params;
+  const gate = { enableTabular: params.enableTabular };
   signal?.throwIfAborted();
   const byteLength = bytes.byteLength;
   const hex = normalizeSha256(params.sha256 ?? sha256Hex(bytes));
-  const kind = extensionToKind(name);
+  const kind = extensionToKind(name, gate);
   const cacheKind: AssetKind | 'unknown' = kind ?? 'unknown';
   const cached = await readDerivedMeta(cacheRoot, hex, cacheKind);
   if (cached && cached.kind === cacheKind && cached.status === 'ready') return cached;
 
   const dir = derivedAssetDir(cacheRoot, hex, cacheKind);
   await mkdir(dir, { recursive: true });
-  const category = assetCategoryOf(name);
+  const category = assetCategoryOf(name, gate);
   const mediaType = mediaTypeForFile(name);
   const createdAt = new Date().toISOString();
 
@@ -197,7 +200,7 @@ export async function deriveAndCacheAsset(params: {
       status: 'failed',
       errorCode: 'asset/unsupported-format',
       errorMessage: `暂不支持自动解析该文件格式（${name}）；原件已完整保留。`,
-      warnings: ['原件已保留，可下载或在受支持的本地工具中查看；如需老格式 .xls/.doc，当前环境暂不宣称双壳全支持。'],
+      warnings: ['原件已保留，可下载或在本地工具中查看。'],
       createdAt,
     };
     await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta));

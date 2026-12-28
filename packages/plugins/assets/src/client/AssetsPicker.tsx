@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { TABULAR_ASSETS_ENABLED } from 'workdsh-asset-core/formats';
 import type {
   AssetSelectionDetailDto,
   AssetSelectionRefDto,
@@ -54,7 +55,7 @@ const css = `
 
 function rowIcon(row: Pick<AssetTreeEntryDto, 'kind' | 'category' | 'mediaType'>): string {
   if (row.kind === 'folder') return '📁';
-  if (row.category === 'table') return '📊';
+  if (TABULAR_ASSETS_ENABLED && row.category === 'table') return '📊';
   if (row.category === 'media') {
     if (row.mediaType?.startsWith('image/')) return '🖼️';
     if (row.mediaType?.startsWith('audio/')) return '🎵';
