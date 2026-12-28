@@ -13,7 +13,7 @@
 | [`packages/asset-core`](../packages/asset-core) · [`ui`](../packages/ui) · [`contracts`](../packages/contracts) · [`tooling`](../packages/tooling) · [`test-support`](../packages/test-support) | 单源资产解析内核（格式注册表/MIME/`accept`、BOM→UTF-8→GB18030 解码、`safeZip`、无损表格派生与只读 `node:sqlite` 镜像、`sha256` 不可变派生缓存）、组件与样式、契约、构建脚本、测试支撑。 |
 | [`packages/enterprise-connection`](../packages/enterprise-connection) | 企业登录与协作的 bundle（随包出厂，登录后才激活）。 |
 | `profiles/shared/` | **两端唯一真源**：`composition.json`、`pi-ai-catalog.json`、`praxis-defaults/` 六个默认补丁（侧边栏 / 仅标准模式 / 默认最高权限 / 上下文 / 记忆系统 / 对话简洁展示）、官方客户端清单与 runtime overrides。 |
-| `scripts/praxis/` | 21 个官方包/社区包源码补丁（构建期应用到安装根，两端都吃到；含永久禁用官方 `dsh-tool-office` 的 `patch-disable-tool-office.mjs`）。 |
+| `scripts/praxis/` | 20 个官方包/社区包源码补丁（构建期应用到安装根，两端都吃到；含永久禁用官方 `dsh-tool-office` 的 `patch-disable-tool-office.mjs`；M10 已随 `dsh-ui-appearance` 清出 `patch-appearance-dark-dialog.mjs`）。 |
 | [`scripts/`](../scripts) 根 | 门禁：layout、组合对账、catalog 漂移、DSH 版本对齐、桌面发布编排。 |
 
 ## 一次请求的路径（Web）
@@ -38,13 +38,13 @@ flowchart LR
 
 ## 组合与安装根
 
-- **一份组合**：`profiles/shared/composition.json`（`schemaVersion 1`）= 官方 2 + 产品 7 + 社区目录 14 + extra 1 = **24 个成员 bundle**，另加 `desktopOnlyBundles` 的 `workdsh-enterprise-connection`（安装里共 25 个；M9 已彻底移除 `dsh-mineru` 与 `dsh-vision-plugin`）。**列表顺序即 patch 链顺序**，是契约的一部分。
-- **一份安装根**：`apps/desktop/build/workdsh-runtime/profiles/kaiwu`。Desktop 打包带上它，Web 用 `WEB_INSTALLATION` 指向它。成员 profile **零 dependencies**，靠官方的安装根锚点解析 bundle，所以 2 GB 级安装树一个字节都不复制。
-- **同步**：开发时只有 `pnpm run runtime`（`scripts/sync-runtime.mjs`）写安装根：按内容指纹只编、只打、只换改过的包，最后核对安装根里每个自有包都是当前源码打出的那个（14 个自有发布包）。发布候选走 `pnpm release:pack`，两者不共用发布目录。
-- **对账闸门**：`scripts/composition-parity.test.mjs` 断言组合与 Desktop 边界常量、与已建安装根、与 DSH 版本三者一致。它同时是「装上了但不在场」的事故防线。
-- 组织只能在 14 个社区目录包上做取舍（`SWITCHABLE_BUNDLES`）；官方组件与 kaiwu 产品是产品本身，要更小就构建更小安装根。
+- **一份组合**：`profiles/shared/composition.json`（`schemaVersion 1`）= 官方 2 + 产品 7 + 社区目录 12 + extra 0 = **21 个随包成员 bundle**，另加 `desktopOnlyBundles` 的 `workdsh-enterprise-connection`（安装根共 22 个；M9 已移除 `dsh-mineru`、`dsh-vision-plugin`，M10 已彻底清除桌面/浏览器自动化栈、`dsh-ui-appearance`、`dsh-playwright-browser` 与 `@deepseek-ai/dsh-experimental-auto-review`，并建立 `retiredBundles` 供存量实例升级自动摘除）。**列表顺序即 patch 链顺序**，是契约的一部分。
+- **分级与出厂长关（M10）**：`composition.json` 声明 `optionalBundles`（14 项：可选产品包 `workdsh-plugin-experts`、`workdsh-plugin-workbenches` + 全部 12 个社区目录包）、`defaultDisabledBundles`（10 项出厂长关）与 `optionalFeaturePacks`（`libtv-video`、`changqingyun-presets`，默认关闭，通过门层环境变量 `WORKDSH_ENABLED_OPTIONAL_SKILLS` / `WORKDSH_ENABLED_OPTIONAL_EXPERTS` 投影）。Web 默认开机仅运行 **11 个核心活跃 bundle**（官方 2 + 核心产品 5 + 默认启用社区 4：`dsh-better-sidebar`、`dsh-mnemon`、`dsh-context`、`dsh-session-cleaner`）。`<instance>/instance.json` 通过三态显式覆写字段 `bundleOverrides` / `featureOverrides` 记录管理员在 `/admin`「能力」页签的操作，未触碰项跟随新版出厂默认，管理员显式选择在高频发版升级时永久保留。
+- **一份安装根**：`apps/desktop/build/workdsh-runtime/profiles/kaiwu`。Desktop 打包带上它，Web 用 `WEB_INSTALLATION` 指向它。成员 profile **零 dependencies**，靠官方的安装根锚点解析 bundle，所以安装树一个字节都不复制。
+- **同步**：开发时只有 `pnpm run runtime`（`scripts/sync-runtime.mjs`）写安装根：按内容指纹只编、只打、只换改过的包，最后核对安装根里每个自有包都是当前源码打出的那个（13 个自有发布包）。发布候选走 `pnpm release:pack`，两者不共用发布目录。
+- **对账闸门**：`scripts/composition-parity.test.mjs` 断言组合（含 `optionalBundles` / `defaultDisabledBundles` / `retiredBundles`）与 Desktop 边界常量、与已建安装根、与 DSH 版本一致。它同时是「装上了但不在场」的事故防线。
 
-理由见 [B1-006](adr/batch1/B1-006：安装根优先解析，成员profile零依赖.md)、[B1-011](adr/batch1/B1-011：pnpm单工作区，禁用corepack.md)、[B1-012](adr/batch1/B1-012：组合单一来源加对账闸门.md)。
+理由见 [B1-006](adr/batch1/B1-006：安装根优先解析，成员profile零依赖.md)、[B1-011](adr/batch1/B1-011：pnpm单工作区，禁用corepack.md)、[B1-012](adr/batch1/B1-012：组合单一来源加对账闸门.md)、[B8-001](adr/batch8/B8-001：清出桌面与浏览器自动化、外观插件与实验自动审批，并建立退役包退场清单.md) ~ [B8-003](adr/batch8/B8-003：可选内置技能与专家模板的门层开关门控.md)。
 
 ## 补丁与三层叠加
 
@@ -58,7 +58,7 @@ Loader 合成顺序（低 → 高）：**安装树 bundle 层 → 共享 profile
 
 门层永远最高，所以成员写不动自己的身份与组织模型——这是结构保证，不是藏按钮。前台**永不重写共享层**（首次创建与组合对账除外）；重写它一次就抹掉了全员设置、插件启停与 MCP 配置。
 
-`scripts/praxis/patch-*.mjs` 的 21 个补丁直接改安装根里的包源码，**两端都吃到**（不是 Desktop 独有）。每个补丁带字节级校验，遇到未知输入 fail closed，绝不猜。此外，官方 `office-kit`（LibreOfficeKit 后端）、`skill-office` 与预设内 `tool-office` 因与 kaiwu 资料/公文链路冲突已永久禁用，构建与打包期一并剔除未使用的 `@deepseek-ai/libreoffice-kit*` 体积。
+`scripts/praxis/patch-*.mjs` 的 20 个补丁直接改安装根里的包源码，**两端都吃到**（不是 Desktop 独有）。每个补丁带字节级校验，遇到未知输入 fail closed，绝不猜。此外，官方 `office-kit`（LibreOfficeKit 后端）、`skill-office` 与预设内 `tool-office` 因与 kaiwu 资料/公文链路冲突已永久禁用，构建与打包期一并剔除未使用的 `@deepseek-ai/libreoffice-kit*` 体积。
 
 在产品默认层（`profiles/shared/praxis-defaults/`，两端统一消费）：仅保留并默认 `standard` 模式（关闭 `preset-ptc`/`preset-minimal`/`preset-cordis`），权限后端保持挂载但默认改为最高权限（`sandbox-policy: danger-full-access`、`approval: never`、`permission.defaultPreset: danger-full-access`，仍接受显式 `DSH_PERMISSION_MODE` 覆写），并在可写层一次性播种 `ui-chat` 对话展示默认「简洁」（`transcriptView: compact`、`performanceUsage: compact`，成员在设置中修改后仍持久生效）。客户端由 `workdsh-bundle` 与 `workdsh-plugin-experts` 通过公开槽位覆盖与 `data-slot` 样式隐藏模式切换、会话顶栏「标准模式」标签、设置 → 「Agent 预设」、插件「创建插件」禁用项、输入框权限选择与设置 → 常规「默认权限」（保留召唤数字员工的身份展示）；同时默认隐藏主对话区次级视图标签栏（轨迹/上下文/编队/记忆系统，右上角 `conversation.session.header.utilities` 放切换按钮，收起时自动回切「对话」）、在设置左栏插入「`···` 更多」项默认折叠全部第三方插件设置页，并将全局左栏「插件广场」收进「更多」菜单、「资料」更名为「资料与知识库」；Web 单工作区模式（`html[data-workdsh-workspaces='single']`）额外隐藏输入框上方的工作区选择器并在无数字员工时折叠该行（Desktop 保持工作区选择不变）。同时 `workdsh-bundle` 通过原生 Slot 注册守卫首屏加载态与单工作区空态（零修改官方 UI 源码）：未就绪期间以 `priority: -10` 临时顶替 `sidebar.workspaces`（就绪瞬间 `dispose()` 交回官方 `WorkspaceBrowser`），以官方 `hoc` 槽位 `conversation.hero.frame` 短路「选择工作区 / 选择一个工作区开始」空态并自动拉起默认工作台会话，并在 `shell.overlay` 展示运行期重启/重连顶栏胶囊。
 

@@ -8,7 +8,12 @@ import type { KvTable } from '@deepseek-ai/dsh-storage-domain';
 import type { SessionCreateRequest, SessionCreateValue } from '@deepseek-ai/dsh-api-session-controller';
 import { expertPresetDir, readExpertPreset, registerExpertPreset, releaseExpertPresets, resolveAgentsHome, retainExpertPresetLifetime } from '../runtime/preset-compiler.js';
 import { withDefaultAvatar } from '../domain/default-avatars.js';
-import { DEFAULT_TEMPLATE_ORDER } from '../domain/templates.js';
+import {
+  DEFAULT_TEMPLATE_ORDER,
+  OPTIONAL_DEFAULT_TEMPLATE_IDS,
+  activeDefaultTemplates,
+  parseEnabledOptionalExperts,
+} from '../domain/templates.js';
 import {
   EXPERT_LIMITS,
   ExpertsError,
@@ -61,7 +66,6 @@ import { ConfirmationStore } from '../runtime/confirmation.js';
 import { TtlStore } from '../runtime/plans.js';
 import { definitionDigest, normalizeDefinition, validateDefinition, teamDefinitionSchema } from '../domain/definition.js';
 import { codePointLength, digestOf, shortDigest, sha256 } from '../domain/digest.js';
-import { DEFAULT_TEMPLATES } from '../domain/templates.js';
 import { assertUploadWithinLimit, buildExport, preflightPackage } from './portability.js';
 
 /**
@@ -201,7 +205,11 @@ function sanitizeFileName(fileName: string): string {
 
 declare module '@deepseek-ai/cordis' { interface Context { workdshConnectors: ConnectorManagementService; } }
 
-export interface ExpertsManagerOptions { agentsHome?: string; includeDefaultSkillRoots?: boolean; }
+export interface ExpertsManagerOptions {
+  agentsHome?: string;
+  includeDefaultSkillRoots?: boolean;
+  enabledOptionalExperts?: ReadonlySet<string> | readonly string[];
+}
 
 export class ExpertsManager extends Service implements ExpertsService {
   static inject = [
@@ -218,6 +226,7 @@ export class ExpertsManager extends Service implements ExpertsService {
   private mutationTail: Promise<void> = Promise.resolve();
   private seeding?: Promise<void>;
   private defaultRepairDone = false;
+  private readonly enabledOptionalExperts: ReadonlySet<string>;
 
   private readonly confirmations = new ConfirmationStore();
   private readonly executionPlans = new TtlStore<ExecutionPlan>(PLAN_TTL_MS);
@@ -236,6 +245,9 @@ export class ExpertsManager extends Service implements ExpertsService {
     const agentsHome = resolveAgentsHome(options.agentsHome);
     this.agentsHome = agentsHome;
     this.includeDefaultSkillRoots = options.includeDefaultSkillRoots;
+    this.enabledOptionalExperts = options.enabledOptionalExperts !== undefined
+      ? new Set(options.enabledOptionalExperts)
+      : parseEnabledOptionalExperts();
     this.stagingRoot = join(agentsHome, '.workdsh-state', 'experts', 'staging');
   }
 
@@ -403,11 +415,12 @@ export class ExpertsManager extends Service implements ExpertsService {
    * snapshots and portraits. Retry while a declared Skill is not yet installed.
    */
   private async ensureSeeded(actor: ActorContext, signal?: AbortSignal): Promise<void> {
-    const missing = DEFAULT_TEMPLATES.some((template) => !this.expertsTable().get(keys.expert(template.id)));
+    const activeTemplates = activeDefaultTemplates(this.enabledOptionalExperts);
+    const missing = activeTemplates.some((template) => !this.expertsTable().get(keys.expert(template.id)));
     if (!missing && this.defaultRepairDone) return;
     if (!this.seeding) {
       this.seeding = this.enqueue(async () => {
-        for (const template of DEFAULT_TEMPLATES) {
+        for (const template of activeTemplates) {
           if (this.expertsTable().get(keys.expert(template.id))) continue;
           try {
             await this.seedTemplate(actor, template.id, template.definition, signal);
@@ -416,7 +429,7 @@ export class ExpertsManager extends Service implements ExpertsService {
           }
         }
         let healthy = true;
-        for (const template of DEFAULT_TEMPLATES) {
+        for (const template of activeTemplates) {
           if (!this.expertsTable().get(keys.expert(template.id))) { healthy = false; continue; }
           try {
             await this.repairDefaultSkillLock(actor, template.id, template.definition, signal);
@@ -527,7 +540,7 @@ export class ExpertsManager extends Service implements ExpertsService {
 
   /** Write the shipped portrait onto an already seeded default without changing its preset id. */
   private async refreshDefaultAvatars(): Promise<void> {
-    for (const template of DEFAULT_TEMPLATES) {
+    for (const template of activeDefaultTemplates(this.enabledOptionalExperts)) {
       const expert = this.expertsTable().get(keys.expert(template.id));
       if (!expert || expert.origin !== 'default') continue;
       const desired = withDefaultAvatar(template.id, template.definition);
@@ -712,6 +725,9 @@ export class ExpertsManager extends Service implements ExpertsService {
 
   /** A row is visible when it shares the actor's organization and is personal-owned by the actor. */
   private isVisible(actor: ActorContext, expert: Expert): boolean {
+    if (expert.origin === 'default' && OPTIONAL_DEFAULT_TEMPLATE_IDS.has(expert.id) && !this.enabledOptionalExperts.has(expert.id)) {
+      return false;
+    }
     if (actor.organizationId !== expert.owner.organizationId) return false;
     return actor.principalId === expert.owner.ownerPrincipalId || expert.owner.scope !== 'personal';
   }

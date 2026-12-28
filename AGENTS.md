@@ -17,7 +17,7 @@
 9. **模型与凭据只在 `/admin`**：组织一份 `models.yml` + `credentials.yaml`，经门层投影；DSH 侧的模型配置面对所有角色关闭。
 10. **一个成员一个工作区**：前台拒 `workspace/create`。门只绑 loopback，不要为「方便访问」把 `--bind` 改成对外地址。
 11. **直接调 `pnpm`，永不使用 `corepack`**：`COREPACK_ROOT` 残留会让被它启动的生命周期脚本重入版本校验并失败。
-12. **组合是单一真源**：`profiles/shared/composition.json` 的列表顺序即 patch 链顺序；改它要过 `check:composition`。组织只能在社区目录包上取舍。
+12. **组合是单一真源**：`profiles/shared/composition.json` 的列表顺序即 patch 链顺序；改它要过 `check:composition`。组织可在 `optionalBundles`（可选产品包与社区目录包）与 `optionalFeaturePacks` 上按需启停（默认长关项由管理员在 `/admin` 启用）。
 13. **验收必须是真的**：界面改动用真实浏览器确认；打包改动用真正的打包运行时跑一遍；构建通过、断言通过、`curl 200` 都不算验收。有未完成的验收项要明说，不得把候选版本宣称已完成。
 14. **文档的事实源顺序**：当前代码 > `ARCHITECTURE.md` > 最新有效批次 ADR > `proj/`。计划无权覆盖事实；发现不一致就修平其中之一，不许两边都留着。
 

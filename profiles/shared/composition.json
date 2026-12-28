@@ -3,10 +3,16 @@
   "dshVersion": "0.2.2-rc.5",
   "note": [
     "The one bundle composition both shells ship: official bundles, then the kaiwu product",
-    "features, then the community catalog, then the non-kaiwu personal extras.",
+    "features, then the community catalog, then any extra bundles.",
     "Desktop materializes it as its immutable installation; Web points one installation",
     "anchor at the same set and gives every member a writable profile with no dependencies",
     "of its own. Order is the patch-chain order, so it is part of the contract.",
+    "`optionalBundles` lists every bundle an organization administrator may toggle in /admin.",
+    "`defaultDisabledBundles` is the subset of `optionalBundles` shipped in the installation",
+    "root but disabled by default until explicitly enabled by an administrator (B8-002).",
+    "`retiredBundles` lists previously shipped bundles removed from the product so existing",
+    "Web instances prune them automatically on upgrade instead of treating them as user-installed.",
+    "`optionalFeaturePacks` gates optional built-in skills and default expert templates (B8-003).",
     "`desktopOnlyBundles` are carried by Desktop and deliberately absent from Web:",
     "workdsh-enterprise-connection is the Desktop personal-mode entry to enterprise login,",
     "and Web has its own front-door identity instead.",
@@ -27,13 +33,11 @@
   "catalogPackages": {
     "@cocofhu/skillhub": "0.2.16",
     "dshmarket": "1.66.8",
-    "dsh-ui-appearance": "0.1.23",
     "dsh-better-sidebar": "0.28.0",
     "@xmanrui/dsh-im": "5.4.0",
     "dsh-mnemon": "0.5.47",
     "dsh-remotion": "0.7.0",
     "dsh-comfyui": "0.5.5",
-    "dsh-playwright-browser": "0.1.3",
     "@bittersmilezzz/dsh-asr-voice": "0.4.7",
     "dsh-free-search": "0.9.31",
     "dsh-context": "0.85.1",
@@ -43,6 +47,71 @@
   "catalogInstallSpecs": {
     "dsh-session-cleaner": "github:jackxiao17/dsh-session-cleaner#v0.7.9"
   },
-  "extraBundles": ["@deepseek-ai/dsh-experimental-auto-review"],
-  "desktopOnlyBundles": ["workdsh-enterprise-connection"]
+  "extraBundles": [],
+  "desktopOnlyBundles": ["workdsh-enterprise-connection"],
+  "optionalBundles": [
+    "workdsh-plugin-experts",
+    "workdsh-plugin-workbenches",
+    "@cocofhu/skillhub",
+    "dshmarket",
+    "dsh-better-sidebar",
+    "@xmanrui/dsh-im",
+    "dsh-mnemon",
+    "dsh-remotion",
+    "dsh-comfyui",
+    "@bittersmilezzz/dsh-asr-voice",
+    "dsh-free-search",
+    "dsh-context",
+    "dsh-connect-workbuddy",
+    "dsh-session-cleaner"
+  ],
+  "defaultDisabledBundles": [
+    "workdsh-plugin-experts",
+    "workdsh-plugin-workbenches",
+    "@cocofhu/skillhub",
+    "dshmarket",
+    "@xmanrui/dsh-im",
+    "dsh-remotion",
+    "dsh-comfyui",
+    "@bittersmilezzz/dsh-asr-voice",
+    "dsh-free-search",
+    "dsh-connect-workbuddy"
+  ],
+  "retiredBundles": [
+    "@deepseek-ai/dsh-experimental-auto-review",
+    "dsh-ui-appearance",
+    "dsh-playwright-browser",
+    "dsh-mineru",
+    "dsh-vision-plugin",
+    "dsh-drawai",
+    "workdsh-plugin-library",
+    "workdsh-plugin-knowledge"
+  ],
+  "optionalFeaturePacks": {
+    "libtv-video": {
+      "title": "LibLib.tv 生图/生视频技能",
+      "description": "启用内置 libtv-skill（调用外部 liblib.tv 生成与编辑图片/视频）。",
+      "defaultEnabled": false,
+      "tags": ["需外网", "生图/生视频"],
+      "skills": ["libtv-skill"],
+      "experts": []
+    },
+    "changqingyun-presets": {
+      "title": "常青云内置业务套件",
+      "description": "启用常青云产品讲解、KuberCon 容器云部署/运维与报销整理内置技能，以及启用「数字员工」时的 3 个常青云默认顾问模板。",
+      "defaultEnabled": false,
+      "tags": ["内置模板", "按需开启"],
+      "skills": [
+        "changqingyun-product-intro",
+        "expense-invoices",
+        "kubercon-deploy",
+        "kubercon-kubectl"
+      ],
+      "experts": [
+        "changqingyun-product-advisor",
+        "expense-reimbursement-advisor",
+        "changqingyun-container-advisor"
+      ]
+    }
+  }
 }

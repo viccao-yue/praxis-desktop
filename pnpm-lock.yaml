@@ -103,21 +103,6 @@ importers:
 
   packages/bundle:
     dependencies:
-      '@deepseek-ai/dsh-browser-use':
-        specifier: 0.2.2-rc.5
-        version: 0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-brand@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0))
-      '@deepseek-ai/dsh-computer-use':
-        specifier: 0.2.2-rc.5
-        version: 0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-brand@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0))
-      '@deepseek-ai/dsh-experimental-auto-review':
-        specifier: 0.2.2-rc.5
-        version: 0.2.2-rc.5(32edcdc53cc8d90b16d9db1e150e9295)
-      '@deepseek-ai/dsh-experimental-browser-use-playwright-mcp':
-        specifier: 0.2.2-rc.5
-        version: 0.2.2-rc.5(4d7c64d4520748d88fc71e2611e88104)
-      '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native':
-        specifier: 0.2.2-rc.5
-        version: 0.2.2-rc.5(d15d57bfa08b0b984e5b07794e0e8f94)
       yaml:
         specifier: 2.9.0
         version: 2.9.0
@@ -2371,16 +2356,6 @@ packages:
     peerDependencies:
       '@deepseek-ai/cordis': ~4.1.0
 
-  '@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.2.2-rc.5':
-    resolution: {integrity: sha512-TIj07mpdLw040M8ZM0yZ2kWgJH4vk/1CzoCxMRBoazu5wwSBT9btIRNLJgZL3+HPwpTqIGiplZvwYt5ZjrAcdw==}
-    peerDependencies:
-      '@deepseek-ai/cordis': ~4.1.0
-      '@deepseek-ai/dsh-agent': 0.2.2-rc.5
-      '@deepseek-ai/dsh-browser-use': 0.2.2-rc.5
-      '@deepseek-ai/dsh-system-prompt': 0.2.2-rc.5
-      '@deepseek-ai/dsh-tools': 0.2.2-rc.5
-      '@deepseek-ai/dsh-working-directory': 0.2.2-rc.5
-
   '@deepseek-ai/dsh-experimental-browser-use-runtime@0.2.2-rc.5':
     resolution: {integrity: sha512-vQET+79eBEjWpHH5U+OlpRlasrObvcuW6I907xYYN1aQ2yR85XtzmcmXXZ0ahc1xGBzK7MGLvBKjtq/+WzDpjg==}
     peerDependencies:
@@ -2418,14 +2393,6 @@ packages:
     resolution: {integrity: sha512-1tND8JaOvFusw87VNn57BzsWHvTRY+vs9qpohjN9pyDQPxWNzeH7MKAxlzmEnT4KK5/BIJHQVBuDbGh4tYdmIw==}
     peerDependencies:
       '@deepseek-ai/cordis': ~4.1.0
-
-  '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.2.2-rc.5':
-    resolution: {integrity: sha512-8Hs1FOUd2xwYK89ckGV444hC9+6sgI5A9Mk5TFfhtpNkT5sOBTWbBU9jkrGinNC2L2aLQgFnQp+Vk8oIbw71+g==}
-    peerDependencies:
-      '@deepseek-ai/cordis': ~4.1.0
-      '@deepseek-ai/dsh-computer-use': 0.2.2-rc.5
-      '@deepseek-ai/dsh-system-prompt': 0.2.2-rc.5
-      '@deepseek-ai/dsh-tools': 0.2.2-rc.5
 
   '@deepseek-ai/dsh-experimental-cot-translation-bundle@0.2.2-rc.5':
     resolution: {integrity: sha512-zZUfiGytIsUEZ4oEdKJk5DV3jDF7ke4bhs82rr1JrDk4TKo2vw0wByggWICkdo4MY8L/7HM0WWxR5zzg1G2oNg==}
@@ -5441,41 +5408,6 @@ packages:
     resolution: {integrity: sha512-4BAffykYOgO+5nzBWYwE3W90sBgLJoUPRWWcL8wlyiM8IB8ipJz3UMJ9KXQd1RKQXpKp8Tutn80HZtWsu2u76w==}
     engines: {node: '>=10'}
 
-  '@trycua/cua-driver-darwin-arm64@0.28.0':
-    resolution: {integrity: sha512-T6xvOlCph5uropetrH6tNTvg5ipN9FUzV1n28gNJ1LYoNT3fsqnQUpCRMavlAui/zYkyMqCMaBUqBcfZLA+SnA==}
-    cpu: [arm64]
-    os: [darwin]
-
-  '@trycua/cua-driver-darwin-x64@0.28.0':
-    resolution: {integrity: sha512-8lBtyiTfMOGmEklNY4GHu5SedfxYbg43FjLpPUmKLSVF98+opyQ1bsyI7A7VlfUBW4hdwEBDLtzZnpZqepN9ZA==}
-    cpu: [x64]
-    os: [darwin]
-
-  '@trycua/cua-driver-linux-arm64-gnu@0.28.0':
-    resolution: {integrity: sha512-/sDRM2vUQUA5FY3y3VAOxe0I5U1UHfhDUY3EfvGhASrHteefMVh+Wo8teebcto5TgVjiw4P41YdoTFBFWR3w4g==}
-    cpu: [arm64]
-    os: [linux]
-    libc: [glibc]
-
-  '@trycua/cua-driver-linux-x64-gnu@0.28.0':
-    resolution: {integrity: sha512-2rEldOcNy+CT7re2pnIEfMW1c4wCoaLqhv8hoqBRK5gHn3UJTJPaxvo35tKSuIJAAQ/GMawCHCl9WvjY+W2ysw==}
-    cpu: [x64]
-    os: [linux]
-    libc: [glibc]
-
-  '@trycua/cua-driver-win32-arm64-msvc@0.28.0':
-    resolution: {integrity: sha512-7cbX5v7xyCdGK3KuwPbMKlIuIUjKkKFuGgdPsCl7qZHLv+PQC5f7FrDFl8hFG3YNKvjoyan5ufus0AoTCcmp5w==}
-    cpu: [arm64]
-    os: [win32]
-
-  '@trycua/cua-driver-win32-x64-msvc@0.28.0':
-    resolution: {integrity: sha512-tTWcGIGUCZ/k+mbcdh/4VmehsELp12M/tUj59XQSW97lFwrMSSIUypZ84LAEO+CEBdK9NQBRKO2pMBTH6aakEQ==}
-    cpu: [x64]
-    os: [win32]
-
-  '@trycua/cua-driver@0.28.0':
-    resolution: {integrity: sha512-n3ArFsQ9RzNQIiYpHJEjTGLIPPpnqXDJRp0sevRcrRThAG3H2Fh/gWooEb9k4ba3rNSAohUoPiG/EbdKLF1WRw==}
-
   '@tybys/wasm-util@0.10.5':
     resolution: {integrity: sha512-dOGOPxlaNV+G046mZzN+9C0dAcQZeSKcXiVaM0TYy/LM4ttTmgSBDxYfovcYI8Em3+eAbiAYpvWLOv8+ZVRJKA==}
 
@@ -5540,56 +5472,6 @@ packages:
 
   '@types/semver@7.7.1':
     resolution: {integrity: sha512-FmgJfu+MOcQ370SD0ev7EI8TlCAfKYU+B4m5T3yXc1CiRN94g/SZPtsCkk506aUDtlMnFZvasDwHHUcZUEaYuA==}
-
-  '@ubjs/core@0.31.0-3':
-    resolution: {integrity: sha512-39XrJgUZ2VVb561sSnkXPhczNoeBsNiSRArecsV0JE7CJq69ajFkcn9/tBAUS2NpgHkLIDU+z6Ks2+1wXnboxg==}
-
-  '@ubjs/node-darwin-arm64@0.31.0-3':
-    resolution: {integrity: sha512-GGQVPLkVo4Gc8qVLW4IGvS8bjl8eHXyeP4a97ntGmsAdXwE5gsS29o8xUEFROjhwHKD+9sgVeblCSWVG3CpHsw==}
-    cpu: [arm64]
-    os: [darwin]
-
-  '@ubjs/node-darwin-x64@0.31.0-3':
-    resolution: {integrity: sha512-2sc47u4XFYOsbmP5EW+Gx8m/yGrYnfFDFQm6+kz7goSWTNg84eEiz3COs9HKJDVuNJ5Khv5XipTO8CFadMLXCw==}
-    cpu: [x64]
-    os: [darwin]
-
-  '@ubjs/node-linux-arm64-gnu@0.31.0-3':
-    resolution: {integrity: sha512-YStVXhYz/5jvlWf/p4fhiVT72unYAbGugifFC9QmO/+hnroQDAQ5t8SARbsc15G4olMcamdIB+GETiUB7gmaYg==}
-    cpu: [arm64]
-    os: [linux]
-    libc: [glibc]
-
-  '@ubjs/node-linux-arm64-musl@0.31.0-3':
-    resolution: {integrity: sha512-Izp4nvfy/LmibzFowAztkoDOksCR2fb2zl6fh1ojR1HEsg0rAGruxtI8d3fn8DI0lBXwqmn6SF///oD4mFNJPQ==}
-    cpu: [arm64]
-    os: [linux]
-    libc: [musl]
-
-  '@ubjs/node-linux-x64-gnu@0.31.0-3':
-    resolution: {integrity: sha512-Xdm21blyg5U/kW6s7OMvgrr8coGTkUlt26DVR9x8gKISif+E3YwdEskbFScWqystAiJnfjw7xHEc8UMu0Qlz7Q==}
-    cpu: [x64]
-    os: [linux]
-    libc: [glibc]
-
-  '@ubjs/node-linux-x64-musl@0.31.0-3':
-    resolution: {integrity: sha512-fFQ9BWS6i2LUH9SJgD9oEiKXXo/say59vHy7usFe1t7C2xvwvP34f5SuxXmWP9R8fHyA0aC4kIZ+TTwyHSv1Kw==}
-    cpu: [x64]
-    os: [linux]
-    libc: [musl]
-
-  '@ubjs/node-win32-arm64-msvc@0.31.0-3':
-    resolution: {integrity: sha512-ID6rSz1NmPsWTNBBNAw4OnJ5Dj8pcbtNJtdPB3OxcGigLBd/e0x7buhSI7os6Mo5iYtEdCynBRQHFJwub5XSPg==}
-    cpu: [arm64]
-    os: [win32]
-
-  '@ubjs/node-win32-x64-msvc@0.31.0-3':
-    resolution: {integrity: sha512-wevs+Y+szwcCUT8IJFbB4/1nfxyRv/51l8oG7FGUPWD1xLPyuHfJBG27C+PDeC7KRzes/2n6aLo4DGZbr/LYTw==}
-    cpu: [x64]
-    os: [win32]
-
-  '@ubjs/node@0.31.0-3':
-    resolution: {integrity: sha512-qNMpi2LICNwxGXZyRF8fSDBSpbezyZbEsydrbiMPJOmtOWr4tmZIEl7jkWGHVGShoBvHfFo4eHp5B4UVP928Cg==}
 
   '@vitest/expect@4.1.8':
     resolution: {integrity: sha512-h3nDO677RDLEGlBxyQ5CW8RlMThSKSRLUePLOx09gNIWRL40edgA1GCZSZgf1W55MFAG6/Sw14KeaAnqv0NKdQ==}
@@ -9993,20 +9875,6 @@ snapshots:
     transitivePeerDependencies:
       - '@deepseek-ai/dsh-skill'
 
-  '@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.2.2-rc.5(4d7c64d4520748d88fc71e2611e88104)':
-    dependencies:
-      '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
-      '@deepseek-ai/dsh-agent': 0.2.2-rc.5(0ed64d44925d0c713f38f0da8dc986ac)
-      '@deepseek-ai/dsh-browser-use': 0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-brand@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0))
-      '@deepseek-ai/dsh-experimental-browser-use-runtime': 0.2.2-rc.5(4d7c64d4520748d88fc71e2611e88104)
-      '@deepseek-ai/dsh-system-prompt': 0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-llm@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-error@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)))(@deepseek-ai/dsh-scope@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0))
-      '@deepseek-ai/dsh-tools': 0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-agent@0.2.2-rc.5(0ed64d44925d0c713f38f0da8dc986ac))(@deepseek-ai/dsh-llm@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-error@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)))(@deepseek-ai/dsh-scope@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-session@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-error@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-scope@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)))(@deepseek-ai/dsh-system-prompt@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-llm@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-error@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)))(@deepseek-ai/dsh-scope@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)))(@deepseek-ai/dsh-user-approval@0.2.2-rc.5(3b5da5a163d911e06a2cca6f415e2b64))
-      '@deepseek-ai/dsh-working-directory': 0.2.2-rc.5(ba8ad73bb7623f42a353e55cbebc081d)
-      '@playwright/mcp': 0.0.80
-    transitivePeerDependencies:
-      - '@deepseek-ai/dsh-mcp-client'
-      - '@deepseek-ai/dsh-scope'
-
   '@deepseek-ai/dsh-experimental-browser-use-runtime@0.2.2-rc.5(4d7c64d4520748d88fc71e2611e88104)':
     dependencies:
       '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
@@ -10070,25 +9938,6 @@ snapshots:
   '@deepseek-ai/dsh-experimental-client-ui-voice-input@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)':
     dependencies:
       '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
-
-  '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.2.2-rc.5(d15d57bfa08b0b984e5b07794e0e8f94)':
-    dependencies:
-      '@deepseek-ai/cordis': 4.1.0(@deepseek-ai/cordis-plugin-include@1.1.0)(@deepseek-ai/cordis-plugin-loader@1.1.0)
-      '@deepseek-ai/dsh-computer-use': 0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-brand@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0))
-      '@deepseek-ai/dsh-mcp-client': 0.2.2-rc.5(8d8be0b795e487b284dc18cb04e09599)
-      '@deepseek-ai/dsh-system-prompt': 0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-llm@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-error@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)))(@deepseek-ai/dsh-scope@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0))
-      '@deepseek-ai/dsh-tools': 0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-agent@0.2.2-rc.5(0ed64d44925d0c713f38f0da8dc986ac))(@deepseek-ai/dsh-llm@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-error@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)))(@deepseek-ai/dsh-scope@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-session@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-error@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0))(@deepseek-ai/dsh-scope@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)))(@deepseek-ai/dsh-system-prompt@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-llm@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)(@deepseek-ai/dsh-error@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)))(@deepseek-ai/dsh-scope@0.2.2-rc.5(@deepseek-ai/cordis@4.1.0)))(@deepseek-ai/dsh-user-approval@0.2.2-rc.5(3b5da5a163d911e06a2cca6f415e2b64))
-      '@deepseek-ai/schemastery': 3.19.0
-      '@trycua/cua-driver': 0.28.0
-      zod: 4.6.6
-    transitivePeerDependencies:
-      - '@deepseek-ai/dsh-attachment'
-      - '@deepseek-ai/dsh-credentials'
-      - '@deepseek-ai/dsh-llm'
-      - '@deepseek-ai/dsh-mcp-resources'
-      - '@deepseek-ai/dsh-scope'
-      - '@deepseek-ai/dsh-subprocess'
-      - '@deepseek-ai/dsh-timeout'
 
   '@deepseek-ai/dsh-experimental-cot-translation-bundle@0.2.2-rc.5(bbf7553c94358f04ad49e61ced3a1c2a)':
     dependencies:
@@ -14631,36 +14480,6 @@ snapshots:
     dependencies:
       defer-to-connect: 2.0.1
 
-  '@trycua/cua-driver-darwin-arm64@0.28.0':
-    optional: true
-
-  '@trycua/cua-driver-darwin-x64@0.28.0':
-    optional: true
-
-  '@trycua/cua-driver-linux-arm64-gnu@0.28.0':
-    optional: true
-
-  '@trycua/cua-driver-linux-x64-gnu@0.28.0':
-    optional: true
-
-  '@trycua/cua-driver-win32-arm64-msvc@0.28.0':
-    optional: true
-
-  '@trycua/cua-driver-win32-x64-msvc@0.28.0':
-    optional: true
-
-  '@trycua/cua-driver@0.28.0':
-    dependencies:
-      '@ubjs/core': 0.31.0-3
-      '@ubjs/node': 0.31.0-3
-    optionalDependencies:
-      '@trycua/cua-driver-darwin-arm64': 0.28.0
-      '@trycua/cua-driver-darwin-x64': 0.28.0
-      '@trycua/cua-driver-linux-arm64-gnu': 0.28.0
-      '@trycua/cua-driver-linux-x64-gnu': 0.28.0
-      '@trycua/cua-driver-win32-arm64-msvc': 0.28.0
-      '@trycua/cua-driver-win32-x64-msvc': 0.28.0
-
   '@tybys/wasm-util@0.10.5':
     dependencies:
       tslib: 2.9.1
@@ -14733,43 +14552,6 @@ snapshots:
   '@types/retry@0.12.0': {}
 
   '@types/semver@7.7.1': {}
-
-  '@ubjs/core@0.31.0-3': {}
-
-  '@ubjs/node-darwin-arm64@0.31.0-3':
-    optional: true
-
-  '@ubjs/node-darwin-x64@0.31.0-3':
-    optional: true
-
-  '@ubjs/node-linux-arm64-gnu@0.31.0-3':
-    optional: true
-
-  '@ubjs/node-linux-arm64-musl@0.31.0-3':
-    optional: true
-
-  '@ubjs/node-linux-x64-gnu@0.31.0-3':
-    optional: true
-
-  '@ubjs/node-linux-x64-musl@0.31.0-3':
-    optional: true
-
-  '@ubjs/node-win32-arm64-msvc@0.31.0-3':
-    optional: true
-
-  '@ubjs/node-win32-x64-msvc@0.31.0-3':
-    optional: true
-
-  '@ubjs/node@0.31.0-3':
-    optionalDependencies:
-      '@ubjs/node-darwin-arm64': 0.31.0-3
-      '@ubjs/node-darwin-x64': 0.31.0-3
-      '@ubjs/node-linux-arm64-gnu': 0.31.0-3
-      '@ubjs/node-linux-arm64-musl': 0.31.0-3
-      '@ubjs/node-linux-x64-gnu': 0.31.0-3
-      '@ubjs/node-linux-x64-musl': 0.31.0-3
-      '@ubjs/node-win32-arm64-msvc': 0.31.0-3
-      '@ubjs/node-win32-x64-msvc': 0.31.0-3
 
   '@vitest/expect@4.1.8':
     dependencies:

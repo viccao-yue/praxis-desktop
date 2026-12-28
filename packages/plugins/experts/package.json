@@ -25,6 +25,7 @@
     "locale/*.json"
   ],
   "scripts": {
+    "test": "pnpm run build && node --test tests/*.test.mjs",
     "build": "pnpm --filter workdsh-contracts build && pnpm --filter workdsh-ui build && node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json && node ../../../packages/tooling/scripts/build-experts.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

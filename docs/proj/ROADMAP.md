@@ -219,7 +219,7 @@
 
 ---
 
-## M10：政企交付组合瘦身、出厂长关与管理员三态能力开关、可选内置技能/模板门控：进行中
+## M10：政企交付组合瘦身、出厂长关与管理员三态能力开关、可选内置技能/模板门控：Web 端开发、单测与真实浏览器实测已完成（Desktop GUI 人工手点待测）
 
 依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-005](../adr/batch1/B1-005：一份共享profile，每人一份门层.md) · [B1-012](../adr/batch1/B1-012：组合单一来源加对账闸门.md) · [B6-002](../adr/batch6/B6-002：Web组织管理模型变更显式二次确认与Host重启告知.md) · [B8-001](../adr/batch8/B8-001：清出桌面与浏览器自动化、外观插件与实验自动审批，并建立退役包退场清单.md) · [B8-002](../adr/batch8/B8-002：组合分级（必装、可切换、出厂长关）与管理员三态显式覆写模型.md) · [B8-003](../adr/batch8/B8-003：可选内置技能与专家模板的门层开关门控.md)
 
@@ -231,9 +231,9 @@
 - **可选内置技能/专家门控与协同空间解耦**：将 `libtv-skill`（`libtv-video`）与常青云内部 4 项技能 + 3 个专家模板（`changqingyun-presets`）改为默认关闭的可选内置套件，经门层环境变量 `WORKDSH_ENABLED_OPTIONAL_SKILLS` / `WORKDSH_ENABLED_OPTIONAL_EXPERTS` 控制；修复 `workdsh-plugin-projects` 在 `workdsh-plugin-experts` 关闭时 `Promise.all` 崩溃问题，实现优雅降级。
 
 验收：
-- `pnpm run build:packages`、`pnpm run typecheck:packages`、`WORKDSH_PREPARE_FULL=1 pnpm run runtime`、`pnpm run check` 全绿，已删包与补丁全仓 0 残留。
-- 单元测试覆盖三态覆写、老实例 `disabledBundles` 兼容与退役包退场、可选技能/专家环境变量门控、协同空间无专家降级。
-- **Web 端真实 Chromium 实测**：默认开机 `/health` 报告 11 个活跃 bundle、界面干净无长关入口、协同空间在无专家时 0 报错；`/admin`「能力」页签开关 `workdsh-plugin-experts` 与 `changqingyun-presets` 触发重启弹窗并准确生效/关闭，0 `pageerror`。
+- `WORKDSH_PREPARE_FULL=1 pnpm run runtime`（13 个自有发布包一致，已删 Playwright/外观/浏览器栈 0 残留）、`pnpm run check`（退出 0：`check:composition` 4/4、`check:web-dsh-alignment` 360、`workdsh-web` 140/140、Desktop Vitest 195/195 + node:test 26/26）及 `workdsh-bundle` 23/23、`workdsh-plugin-skills` 2/2、`workdsh-plugin-experts` 2/2 全部通过。
+- **本机 Web 端真实 Chromium（`1440×900`）实测通过（0 `pageerror`）**：首次启动 `/health` 报 **11 个活跃 bundle**（成员 Host 冷启动 **4.5–4.9 s**），首页洁净无长关项、技能接口默认仅含通用技能、协同空间在无专家下创建与 `+` 菜单 0 报错；`/admin`「能力」页签开启 `workdsh-plugin-experts` + `changqingyun-presets` 后弹窗实时跟踪轮换就绪（`39400→39401→39402`，**4.7–5.3 s**）并立即可见 6 个数字员工与常青云 4 技能（`libtv-skill` 仍关）；点击「恢复出厂默认」轮换至 `39403` 并回退至 11 个活跃 bundle。
+- **待完成验收（未宣称全端完成）**：Desktop Electron GUI 人工手点确认与远端存量实例滚动升级演练。
 - 收口三件套：`batch8/` ADR、`docs/ARCHITECTURE.md`、[m10.md](m10.md) 与本文同步完成。
 
 ---

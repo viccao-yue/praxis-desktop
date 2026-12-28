@@ -192,7 +192,7 @@ export async function afterPack(context: PackContext): Promise<void> {
   const patch = readFileSync(join(profile, 'cordis.patch.yml'), 'utf8')
   verifyDefaultComposition(patch)
   for (const name of release.packages.map(item => item.name).filter(name => !productPackages.has(name) && !ENTERPRISE_PACKAGES.includes(name))) {
-    if (['workdsh-contracts', 'workdsh-ui', 'workdsh-provider-browser-session'].includes(name)) continue // inserted by the bundle patch
+    if (['workdsh-contracts', 'workdsh-ui'].includes(name)) continue // library packages without host rows
     if (!patch.includes(`name: ${name}`)) throw new Error(`Internal kaiwu service is missing from Profile patch: ${name}`)
   }
   if (/file:(?:\/|[a-z]:)/iu.test(lockfile)) {

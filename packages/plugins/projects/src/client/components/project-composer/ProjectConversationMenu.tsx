@@ -8,7 +8,12 @@ import { ProjectMenu, type ProjectMenuKind, type ProjectMenuItem } from './Proje
 
 export async function projectApi<T>(path:string,endpoint:string,payload:unknown):Promise<T>{
   const response=await fetch(path,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({endpoint,payload})});
-  const result=await response.json();if(!response.ok||!result.ok)throw new Error(result.error?.message??'操作失败，请重试');return result.value as T;
+  const result=await response.json().catch(()=>({})) as {ok?:boolean;value?:T;error?:{message?:string}};
+  if(!response.ok||!result.ok){
+    if(response.status===404&&path==='/api/workdsh-experts')throw new Error('数字员工插件当前未启用，请联系管理员在组织管理 → 能力中开启。');
+    throw new Error(result.error?.message??'操作失败，请重试');
+  }
+  return result.value as T;
 }
 type Props=PropsRuntime<'conversation.input.overlay'>&{
   management:ProjectClient;

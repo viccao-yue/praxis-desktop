@@ -724,36 +724,63 @@ test('a member cannot read or write the organization model policy', async () => 
   }
 })
 
-test('the resource valve removes a catalog package for everyone, and nothing else', async () => {
+test('tri-state capabilities control optional bundles and feature packs with admin-only access', async () => {
   const instance = await bootstrapped()
   try {
     const before = await instance.owner.get('/admin/capabilities')
     assert.equal(before.status, 200)
-    assert.ok(before.body.effective.bundles.includes('dsh-comfyui'))
-    assert.ok(before.body.switchable.includes('dsh-comfyui'), 'the client is told what it may switch off')
-    // Recorded when the organization was created, so a later drift is comparable.
+    // Default-disabled bundles stay off out of the box; default-on bundles are active.
+    assert.equal(before.body.effective.bundles.includes('dsh-comfyui'), false)
+    assert.equal(before.body.effective.bundles.includes('workdsh-plugin-experts'), false)
+    assert.equal(before.body.effective.bundles.includes('dsh-context'), true)
+    assert.ok(before.body.switchable.includes('dsh-comfyui'))
+    assert.ok(before.body.switchable.includes('workdsh-plugin-experts'))
+    assert.equal(before.body.featurePacks.every(pack => pack.enabled === false), true)
     assert.equal(before.body.recorded.dshVersion, before.body.effective.dshVersion)
+    assert.deepEqual(before.body.drift, [])
 
-    const off = await instance.owner.put('/admin/capabilities', { disabledBundles: ['dsh-comfyui'] })
-    assert.equal(off.status, 200)
-    assert.equal(off.body.effective.bundles.includes('dsh-comfyui'), false)
-    assert.deepEqual(off.body.drift, ['dsh-comfyui'])
+    // Admin enables default-off product bundle & optional feature pack via tri-state overrides.
+    const enabled = await instance.owner.put('/admin/capabilities', {
+      bundleOverrides: { 'workdsh-plugin-experts': 'enabled', 'dsh-context': 'disabled' },
+      featureOverrides: { 'changqingyun-presets': 'enabled' },
+    })
+    assert.equal(enabled.status, 200)
+    assert.equal(enabled.body.effective.bundles.includes('workdsh-plugin-experts'), true)
+    assert.equal(enabled.body.effective.bundles.includes('dsh-context'), false)
+    assert.deepEqual(enabled.body.drift, ['dsh-context'])
+    assert.equal(readRoster(instance.layout).bundleOverrides['workdsh-plugin-experts'], 'enabled')
+    assert.equal(readRoster(instance.layout).featureOverrides['changqingyun-presets'], 'enabled')
+    assert.equal(enabled.body.featurePacks.find(p => p.id === 'changqingyun-presets').enabled, true)
+
+    // Resetting restores factory defaults cleanly.
+    const reset = await instance.owner.put('/admin/capabilities', { resetDefaults: true })
+    assert.equal(reset.status, 200)
+    assert.equal(reset.body.effective.bundles.includes('workdsh-plugin-experts'), false)
+    assert.equal(reset.body.effective.bundles.includes('dsh-context'), true)
+    assert.equal(reset.body.featurePacks.every(pack => pack.enabled === false), true)
+
+    // Legacy `{ disabledBundles }` shape still works for backward compatibility.
+    const legacy = await instance.owner.put('/admin/capabilities', { disabledBundles: ['dsh-comfyui'] })
+    assert.equal(legacy.status, 200)
+    assert.equal(legacy.body.effective.bundles.includes('dsh-comfyui'), false)
     assert.equal(readRoster(instance.layout).disabledBundles.includes('dsh-comfyui'), true)
 
-    // An official bundle is the product, not a resource valve.
-    assert.equal((await instance.owner.put('/admin/capabilities', { disabledBundles: ['@deepseek-ai/dsh-base'] })).status, 400)
-    // And a nonsense name is refused rather than silently ignored.
+    // Mandatory official & core product bundles cannot be switched off.
+    assert.equal((await instance.owner.put('/admin/capabilities', { bundleOverrides: { '@deepseek-ai/dsh-base': 'disabled' } })).status, 400)
+    assert.equal((await instance.owner.put('/admin/capabilities', { bundleOverrides: { 'workdsh-plugin-assets': 'disabled' } })).status, 400)
+    assert.equal((await instance.owner.put('/admin/capabilities', { featureOverrides: { 'unknown-pack': 'enabled' } })).status, 400)
     assert.equal((await instance.owner.put('/admin/capabilities', { disabledBundles: ['not-a-package'] })).status, 400)
 
     await instance.carol.post('/login', { memberId: 'carol', secret: 'carol-secret' })
     assert.equal((await instance.carol.get('/admin/capabilities')).status, 403)
-    assert.equal((await instance.carol.put('/admin/capabilities', { disabledBundles: [] })).status, 403)
+    assert.equal((await instance.carol.put('/admin/capabilities', { resetDefaults: true })).status, 403)
 
     // The console is a client of this API, so the panel has to be in the page it serves.
     const consolePage = await instance.owner.get('/admin')
     assert.equal(consolePage.status, 200)
     assert.match(consolePage.body, /data-tab="capabilities"/)
     assert.match(consolePage.body, /id="capabilityRows"/)
+    assert.match(consolePage.body, /id="capabilityReset"/)
   } finally {
     await instance.close()
   }

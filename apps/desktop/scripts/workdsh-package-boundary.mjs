@@ -18,9 +18,7 @@ export const ENTERPRISE_PACKAGES = Object.freeze([
 ])
 
 /** Non-workdsh bundles activated for the default personal Profile. */
-export const PERSONAL_DEFAULT_EXTRA_BUNDLES = Object.freeze([
-  '@deepseek-ai/dsh-experimental-auto-review',
-])
+export const PERSONAL_DEFAULT_EXTRA_BUNDLES = Object.freeze([])
 
 // Keep the already shipped community catalog integrations on the same Profile.
 export const CATALOG_PACKAGES = Object.freeze({
@@ -28,7 +26,6 @@ export const CATALOG_PACKAGES = Object.freeze({
   dshmarket: '1.66.8',
   // Praxis plugins that shipped preinstalled. Versions track DSH 0.2.1;
   // the 0.1.7 pins no longer resolve on this runtime.
-  'dsh-ui-appearance': '0.1.23',
   'dsh-better-sidebar': '0.28.0',
   '@xmanrui/dsh-im': '5.4.0',
   // Praxis: layered memory + self-evolving skills (replaces dsh-living-memory).
@@ -38,9 +35,6 @@ export const CATALOG_PACKAGES = Object.freeze({
   'dsh-remotion': '0.7.0',
   // https://www.npmjs.com/package/dsh-comfyui
   'dsh-comfyui': '0.5.5',
-  // Native browser_* tools for personal and enterprise Profiles.
-  // https://www.npmjs.com/package/dsh-playwright-browser — verified on DSH 0.2.2-rc.5
-  'dsh-playwright-browser': '0.1.3',
   // Praxis: conversation mic → 语音输入（浏览器 Web Speech / 云端 ASR）。
   // https://www.npmjs.com/package/@bittersmilezzz/dsh-asr-voice
   // https://github.com/bitterSmilezzz/dsh-asr-voice — peer range ^0.2.0-rc.2
@@ -82,7 +76,6 @@ export const RELEASE_PACKAGES = Object.freeze([
   'workdsh-contracts',
   'workdsh-ui',
   'workdsh-provider-identity-local',
-  'workdsh-provider-browser-session',
   'workdsh-plugin-audit',
   'workdsh-plugin-access',
   'workdsh-plugin-assets',
@@ -99,7 +92,6 @@ export const PACKAGE_DIRECTORIES = Object.freeze({
   'workdsh-contracts': './contracts',
   'workdsh-ui': './ui',
   'workdsh-provider-identity-local': './providers/identity-local',
-  'workdsh-provider-browser-session': './providers/browser-session',
   'workdsh-plugin-audit': './plugins/audit',
   'workdsh-plugin-access': './plugins/access',
   'workdsh-plugin-assets': './plugins/assets',

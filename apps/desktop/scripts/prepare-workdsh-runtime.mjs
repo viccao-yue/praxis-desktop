@@ -28,7 +28,6 @@ import { patchHidePluginsSidebarAt } from '../../../scripts/praxis/patch-hide-pl
 import { patchHideImSidebarAt } from '../../../scripts/praxis/patch-hide-im-sidebar.mjs'
 import { patchComfyuiSidebarAt } from '../../../scripts/praxis/patch-comfyui-sidebar.mjs'
 import { patchUnpinRemotionAt } from '../../../scripts/praxis/patch-unpin-remotion.mjs'
-import { patchAppearanceDarkDialogAt } from '../../../scripts/praxis/patch-appearance-dark-dialog.mjs'
 import { patchRemotionNativeAt } from '../../../scripts/praxis/patch-remotion-native.mjs'
 import { patchRemotionJobAt } from '../../../scripts/praxis/patch-remotion-job.mjs'
 import { patchRemotionJobBarAt } from '../../../scripts/praxis/patch-remotion-job-bar.mjs'
@@ -203,10 +202,13 @@ function verifyInstalled() {
   if (residualLibre.length > 0) {
     throw new Error('Unused LibreOfficeKit payload still present in runtime: ' + residualLibre.join(', '))
   }
-  for (const id of ['skillhub', 'dsh-market', 'playwright-browser', 'dsh-asr-voice', 'web-search-free', 'mnemon']) {
+  for (const id of ['skillhub', 'dsh-market', 'dsh-asr-voice', 'web-search-free', 'mnemon']) {
     if (!config.stdout.includes('id: ' + id)) throw new Error('Missing community catalog integration: ' + id)
   }
   if (config.stdout.includes('id: living-memory')) throw new Error('dsh-living-memory must not remain in the default composition')
+  for (const retired of ['dsh-ui-appearance', 'dsh-playwright-browser', '@deepseek-ai/dsh-experimental-auto-review', '@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-browser-use']) {
+    if (config.stdout.includes(retired)) throw new Error('Retired package must not remain in the default composition: ' + retired)
+  }
   // Praxis: hide contact/signin; unsigned click opens settings.
   patchAccountMenuAt(profile)
   // Praxis: hide the waiting-for-browser login modal; browser flow continues.
@@ -229,9 +231,6 @@ function verifyInstalled() {
   patchComfyuiSidebarAt(profile)
   // Praxis: Remotion & ComfyUI live under 更多, not the primary sidebar pin list.
   patchUnpinRemotionAt(profile)
-  // Praxis: settings dialog must follow 深色模式. The appearance plugin's light
-  // #root rule otherwise keeps the dialog white while its text goes light.
-  patchAppearanceDarkDialogAt(profile)
   // Praxis: Remotion uses the same title, button and tab treatment as the other pages.
   patchRemotionNativeAt(profile)
   // Praxis: remotion job queries use the task id, not the project id.
@@ -419,7 +418,7 @@ if (!prepared) {
       '@deepseek-ai/dsh-plugin-manager': DSH_VERSION, '@deepseek-ai/dsh-agent-loop': DSH_VERSION,
       '@deepseek-ai/dsh-agent-preset-registry': DSH_VERSION, '@deepseek-ai/dsh-scope': DSH_VERSION,
       '@deepseek-ai/dsh-tool-workspace-dependencies': DSH_VERSION, '@deepseek-ai/dsh-skill-office': DSH_VERSION,
-      '@deepseek-ai/cordis-plugin-group': '1.0.4', '@deepseek-ai/dsh-experimental-auto-review': DSH_VERSION,
+      '@deepseek-ai/cordis-plugin-group': '1.0.4',
       // Windows-safe roots: NSIS may flatten pnpm junctions so nested importers
       // can no longer see siblings under .pnpm/node_modules.
       'js-yaml': PROFILE_ROOT_JS_YAML,

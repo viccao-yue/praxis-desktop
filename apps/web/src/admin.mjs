@@ -48,7 +48,12 @@ import {
 } from './roster.mjs'
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { capabilityReport, SWITCHABLE_BUNDLES } from './instance.mjs'
+import {
+  OPTIONAL_FEATURE_PACKS,
+  SWITCHABLE_BUNDLES,
+  capabilityReport,
+  effectiveBundleOverrides,
+} from './instance.mjs'
 import { REPOSITORY_ROOT } from './composition.mjs'
 import {
   clearBreaker,
@@ -473,12 +478,8 @@ export function createAdminApi(options) {
   }
 
   /**
-   * What this organization runs, and which catalog packages it switched off.
-   *
-   * The valve is not a permission: it removes a resource-hungry community plugin
-   * from every member's composition so a small machine can carry the product. It is
-   * deliberately limited to the catalog — the official bundles and the kaiwu
-   * features are the product, and a deployment that wants less builds less.
+   * What this organization runs, which optional bundles/feature packs are enabled,
+   * and which are explicitly overridden by an administrator (B8-002 / B8-003).
    */
   const readCapabilities = actor => {
     assertAdministrator(actor)
@@ -489,21 +490,101 @@ export function createAdminApi(options) {
     assertAdministrator(actor)
     const body = await readJson(request)
     if (!body.ok) throw controlError('invalid-input', body.error)
-    const requested = body.value?.disabledBundles
-    if (requested !== undefined && (!Array.isArray(requested) || requested.some(name => typeof name !== 'string' || !name))) {
-      throw controlError('invalid-input', 'disabledBundles must be a list of package names')
+    const payload = body.value && typeof body.value === 'object' && !Array.isArray(body.value) ? body.value : {}
+    const current = rosterNow()
+    const next = { ...current }
+    const packIds = Object.keys(OPTIONAL_FEATURE_PACKS)
+
+    if (payload.resetDefaults === true) {
+      delete next.disabledBundles
+      delete next.bundleOverrides
+      delete next.featureOverrides
+    } else {
+      // Tri-state explicit overrides (`bundleOverrides` / `featureOverrides`).
+      const hasNewOverrides = payload.bundleOverrides !== undefined || payload.featureOverrides !== undefined
+      if (hasNewOverrides) {
+        if (payload.bundleOverrides !== undefined) {
+          if (payload.bundleOverrides === null || typeof payload.bundleOverrides !== 'object' || Array.isArray(payload.bundleOverrides)) {
+            throw controlError('invalid-input', 'bundleOverrides must be an object')
+          }
+          const merged = { ...effectiveBundleOverrides(current) }
+          // Drop legacy entries that are no longer switchable when rewriting overrides.
+          for (const key of Object.keys(merged)) {
+            if (!SWITCHABLE_BUNDLES.includes(key)) delete merged[key]
+          }
+          for (const [name, state] of Object.entries(payload.bundleOverrides)) {
+            if (!SWITCHABLE_BUNDLES.includes(name)) {
+              throw controlError('invalid-input', `not a switchable package: ${name}`)
+            }
+            if (state === null || state === 'default') delete merged[name]
+            else if (state === 'enabled' || state === 'disabled') merged[name] = state
+            else throw controlError('invalid-input', `invalid override state for ${name}: ${String(state)}`)
+          }
+          delete next.disabledBundles
+          if (Object.keys(merged).length === 0) delete next.bundleOverrides
+          else next.bundleOverrides = merged
+        }
+        if (payload.featureOverrides !== undefined) {
+          if (payload.featureOverrides === null || typeof payload.featureOverrides !== 'object' || Array.isArray(payload.featureOverrides)) {
+            throw controlError('invalid-input', 'featureOverrides must be an object')
+          }
+          const merged = { ...(current.featureOverrides ?? {}) }
+          for (const [id, state] of Object.entries(payload.featureOverrides)) {
+            if (!packIds.includes(id)) {
+              throw controlError('invalid-input', `not a switchable feature pack: ${id}`)
+            }
+            if (state === null || state === 'default') delete merged[id]
+            else if (state === 'enabled' || state === 'disabled') merged[id] = state
+            else throw controlError('invalid-input', `invalid override state for ${id}: ${String(state)}`)
+          }
+          if (Object.keys(merged).length === 0) delete next.featureOverrides
+          else next.featureOverrides = merged
+        }
+      } else {
+        // Legacy API compatibility: `{ disabledBundles: string[] }` treats the omitted
+        // switchable bundles as explicitly enabled and listed ones as explicitly disabled.
+        const requested = payload.disabledBundles
+        if (requested !== undefined && (!Array.isArray(requested) || requested.some(name => typeof name !== 'string' || !name))) {
+          throw controlError('invalid-input', 'disabledBundles must be a list of package names')
+        }
+        const unknown = (requested ?? []).filter(name => !SWITCHABLE_BUNDLES.includes(name))
+        if (unknown.length > 0) throw controlError('invalid-input', `not a switchable package: ${unknown.join(', ')}`)
+        const disabled = [...new Set(requested ?? [])]
+        const disabledSet = new Set(disabled)
+        const overrides = {}
+        for (const name of SWITCHABLE_BUNDLES) {
+          overrides[name] = disabledSet.has(name) ? 'disabled' : 'enabled'
+        }
+        if (disabled.length === 0) delete next.disabledBundles
+        else next.disabledBundles = disabled
+        next.bundleOverrides = overrides
+      }
     }
-    const unknown = (requested ?? []).filter(name => !SWITCHABLE_BUNDLES.includes(name))
-    if (unknown.length > 0) throw controlError('invalid-input', `not a switchable package: ${unknown.join(', ')}`)
-    const next = { ...rosterNow() }
-    const disabled = [...new Set(requested ?? [])]
-    if (disabled.length === 0) delete next.disabledBundles
-    else next.disabledBundles = disabled
+
     writeRoster(layout, next)
+    const actorHadHost = supervisor.status().some(host => host.member === actor.id && host.ready)
     const replaced = supervisor.invalidate()
-    audit.record(actor.id, 'capabilities.switch', { disabled })
-    log('capabilities', { disabled, replaced })
-    return { status: 200, body: { ...capabilityReport(layout), hostsReplaced: replaced } }
+    if (replaced > 0 && actorHadHost && typeof supervisor.warmup === 'function') {
+      void supervisor.warmup(actor.id)
+    }
+    audit.record(actor.id, 'capabilities.switch', {
+      ...(payload.resetDefaults === true ? { resetDefaults: true } : {}),
+      bundleOverrides: next.bundleOverrides ?? {},
+      featureOverrides: next.featureOverrides ?? {},
+    })
+    log('capabilities', {
+      bundleOverrides: next.bundleOverrides ?? {},
+      featureOverrides: next.featureOverrides ?? {},
+      replaced,
+    })
+    return {
+      status: 200,
+      body: {
+        ...capabilityReport(layout),
+        hostsReplaced: replaced,
+        memberHostRestarting: replaced > 0 && actorHadHost,
+      },
+    }
   }
 
   const listAudit = (actor, url) => {    assertAdministrator(actor)

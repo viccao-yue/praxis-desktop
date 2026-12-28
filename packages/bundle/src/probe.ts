@@ -1,10 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-client-connection';
 import type {} from '@deepseek-ai/dsh-tools';
-import type {} from '@deepseek-ai/dsh-agent';
-import type {} from '@deepseek-ai/dsh-attachment';
 import type {} from '@deepseek-ai/dsh-system-prompt';
-import { registerBrowserView } from './browser-view.js';
 import { registerDiagramRuntime } from './diagram/runtime.js';
 
 /** Product diagnostics only. Feature packages are installed as separate Profile layers. */
@@ -42,15 +39,7 @@ export function apply(ctx: Context, config: ProbeConfig = {}): void {
     ),
   });
   ctx.effect(() => unregisterShell, 'workdsh.shell.fetch');
-  ctx.inject(['agents', 'attachments'], (scope) => {
-    registerBrowserView(scope);
-  });
   registerDiagramRuntime(ctx);
-  ctx.effect(() => ctx.systemPrompt.section({
-    name: 'kaiwu:browser-in-sidebar',
-    order: ctx.systemPrompt.getSectionOrder('TOOL_REPORT'),
-    text: 'For website browsing and page interaction in 开物Praxis, use the available Playwright MCP browser tools. They keep the live Agent Session page visible and operable in the right sidebar. Use native computer control for other desktop apps, or when the user explicitly asks to operate an existing external browser. Do not launch a separate visible system browser for an ordinary website task.',
-  }), 'workdsh.browser-view.prompt');
   ctx.effect(() => ctx.systemPrompt.section({
     name: 'kaiwu:flowchart-mermaid',
     order: ctx.systemPrompt.getSectionOrder('TOOL_REPORT'),

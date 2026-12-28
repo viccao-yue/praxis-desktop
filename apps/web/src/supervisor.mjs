@@ -16,7 +16,14 @@ import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { contentRevision } from 'workdsh-instance'
-import { doorComposition, instanceBundles, prepareMemberInstance, sharedProfileOf } from './instance.mjs'
+import {
+  doorComposition,
+  enabledOptionalExperts,
+  enabledOptionalSkills,
+  instanceBundles,
+  prepareMemberInstance,
+  sharedProfileOf,
+} from './instance.mjs'
 import { writeMemberHostLauncher } from './launcher.mjs'
 import { recoverFromFailedBoot, rememberWorkingComposition, toggleSignatureOf } from './plugins.mjs'
 
@@ -52,6 +59,9 @@ export function memberHostEnv(layout, home, baseEnv = process.env, extras = {}) 
     // `team` shared derived cache is passed separately via `WORKDSH_ASSETS_TEAM_CACHE_ROOT` (B7-003).
     WORKDSH_ASSETS_CACHE_ROOT: join(home, 'assets-cache'),
     WORKDSH_ASSETS_TEAM_CACHE_ROOT: layout.assetsCache,
+    // Optional built-in skill & expert preset gates projected by the front door (B8-003).
+    WORKDSH_ENABLED_OPTIONAL_SKILLS: enabledOptionalSkills(layout).join(','),
+    WORKDSH_ENABLED_OPTIONAL_EXPERTS: enabledOptionalExperts(layout).join(','),
     ...(extras?.ocrProxyUrl ? { WORKDSH_OCR_PROXY_URL: extras.ocrProxyUrl } : {}),
     ...(extras?.ocrProxyToken ? { WORKDSH_OCR_PROXY_TOKEN: extras.ocrProxyToken } : {}),
   }
@@ -153,9 +163,10 @@ export function createSupervisor(options) {
   }
   const revisionOf = memberId =>
     contentRevision(
-      // The bundles an organization actually runs, so switching one off is a
-      // deployment change like any other.
+      // The bundles and optional built-in feature packs an organization runs, so
+      // toggling any of them in `/admin` immediately triggers Host rotation.
       instanceBundles(layout).join('\n'),
+      `skills=${enabledOptionalSkills(layout).join(',')}\nexperts=${enabledOptionalExperts(layout).join(',')}`,
       doorComposition(layout, memberId),
       `${installation.anchor}\n${lockText()}`,
       sharedProfileText(sharedProfileOf(layout)),

@@ -26,8 +26,24 @@ nav button{background:none;border:1px solid transparent;border-bottom:none;borde
 nav button[aria-selected=true]{color:#e9edf5;border-color:#2a3040;background:#151924}
 main{padding:1.2rem 1.4rem 4rem;max-width:64rem}
 section{display:none}
-#capabilityRows{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:.3rem .9rem;margin:.6rem 0}
-.capability{display:flex;gap:.5rem;align-items:center;font-size:.88rem;color:#c7d0e0}
+#capabilityRows{display:flex;flex-direction:column;gap:1rem;margin:.8rem 0}
+.cap-group{border:1px solid #222839;border-radius:12px;padding:.85rem 1rem;background:#121722}
+.cap-group h3{margin:0 0 .2rem;font-size:.9rem;color:#e9edf5}
+.cap-group .cap-group-hint{margin:0 0 .7rem;font-size:.8rem;color:#7d8798}
+.cap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:.55rem .8rem}
+label.cap-item{display:flex;flex-direction:row;gap:.65rem;align-items:flex-start;padding:.6rem .75rem;border:1px solid #1e2433;border-radius:9px;background:#0f131d;cursor:pointer;transition:border-color .15s}
+label.cap-item:hover{border-color:#34405c}
+label.cap-item input[type=checkbox]{width:auto;min-width:auto;margin:.22rem 0 0;cursor:pointer;flex:none}
+.cap-body{display:flex;flex-direction:column;gap:.18rem;min-width:0;flex:1}
+.cap-head{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem;font-size:.86rem;color:#e9edf5;font-weight:500}
+.cap-id{font-family:ui-monospace,Consolas,monospace;font-size:.73rem;color:#6f7b91;word-break:break-all}
+.cap-desc{font-size:.78rem;color:#93a0b8;line-height:1.45}
+.cap-tags{display:flex;flex-wrap:wrap;gap:.25rem;margin-top:.15rem}
+.cap-tag{font-size:.7rem;padding:.02rem .4rem;border-radius:999px;border:1px solid #2a3040;color:#8fa0bc;background:#151a27}
+.cap-tag.warn{color:#ffd479;border-color:#4a3d1d;background:#241c07}
+.cap-tag.default-off{color:#9ca6b8;border-color:#2a3040;background:#161b26}
+.cap-tag.override{color:#8fb6ff;border-color:#20304f;background:#0d1626}
+.cap-toolbar{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap;margin:.2rem 0 .6rem}
 section[data-active=true]{display:block}
 table{width:100%;border-collapse:collapse;font-size:.9rem}
 th,td{text-align:left;padding:.5rem .6rem;border-bottom:1px solid #1d2230;vertical-align:middle}
@@ -543,34 +559,113 @@ function renderAudit(entries) {
   })
 }
 
-function renderCapabilities() {
-  const capabilities = state.capabilities
-  const running = capabilities.effective.bundles
-  byId('capabilitySummary').textContent = '运行中 ' + running.length + ' 个插件包 · DSH ' + capabilities.effective.dshVersion
-    + (capabilities.drift.length > 0 ? ' · 与创建时记录不一致：' + capabilities.drift.join('、') : ' · 与创建时记录一致')
-  const host = byId('capabilityRows')
-  host.replaceChildren()
-  const off = capabilities.switchable.filter(name => running.indexOf(name) < 0)
-  if (capabilities.switchable.length === 0) {
-    host.append(el('p', { className: 'hint' }, '这套部署没有可关闭的社区插件。'))
-    return
-  }
-  capabilities.switchable.forEach(function (name) {
-    const box = el('input', { type: 'checkbox' })
-    box.checked = running.indexOf(name) >= 0
-    box.onchange = function () { return toggleBundle(name, box.checked) }
-    host.append(el('label', { className: 'capability' }, box, el('span', {}, name)))
+function renderCapabilityCard(item, onToggle) {
+  const box = el('input', { type: 'checkbox' })
+  box.checked = Boolean(item.enabled)
+  box.onchange = function () { return onToggle(item, box.checked, box) }
+  const tags = []
+  ;(item.tags || []).forEach(function (t) {
+    const isWarn = /外网|外部|桥接|HTTPS/.test(t)
+    tags.push(el('span', { className: 'cap-tag' + (isWarn ? ' warn' : '') }, t))
   })
-  if (off.length > 0) host.append(el('p', { className: 'hint' }, '已关闭：' + off.join('、')))
+  tags.push(el('span', { className: 'cap-tag default-off' }, item.defaultEnabled ? '出厂默认启用' : '出厂默认关闭'))
+  if (item.source === 'override') {
+    tags.push(el('span', { className: 'cap-tag override' }, '管理员已覆盖'))
+  }
+  return el('label', { className: 'cap-item', 'data-cap-id': item.name || item.id },
+    box,
+    el('span', { className: 'cap-body' },
+      el('span', { className: 'cap-head' }, item.title || item.name || item.id),
+      el('span', { className: 'cap-id' }, item.name || item.id),
+      item.description ? el('span', { className: 'cap-desc' }, item.description) : null,
+      el('span', { className: 'cap-tags' }, tags)))
 }
 
-async function toggleBundle(name, enabled) {
-  const disabled = state.capabilities.switchable.filter(function (candidate) {
-    return candidate === name ? !enabled : state.capabilities.effective.bundles.indexOf(candidate) < 0
-  })
-  await act(function () {
-    return api('/admin/capabilities', { method: 'PUT', body: JSON.stringify({ disabledBundles: disabled }) })
-  }, enabled ? '已启用 ' + name : '已关闭 ' + name + '，成员 Host 将重启')
+function renderCapabilities() {
+  const capabilities = state.capabilities
+  if (!capabilities) return
+  const running = capabilities.effective.bundles || []
+  const totalShipped = capabilities.totalShippedBundles || running.length
+  const mandatoryCount = (capabilities.mandatoryBundles || []).length
+  const hasOverrides = Object.keys(capabilities.bundleOverrides || {}).length > 0
+    || Object.keys(capabilities.featureOverrides || {}).length > 0
+  byId('capabilitySummary').textContent = '运行中 ' + running.length + ' / ' + totalShipped + ' 个预装插件包（核心必装 ' + mandatoryCount + ' 个） · DSH ' + capabilities.effective.dshVersion
+    + (capabilities.drift && capabilities.drift.length > 0 ? ' · 与创建时记录差异：' + capabilities.drift.join('、') : ' · 状态正常')
+  const resetBtn = byId('capabilityReset')
+  if (resetBtn) resetBtn.disabled = !hasOverrides
+  const host = byId('capabilityRows')
+  host.replaceChildren()
+  const bundles = capabilities.bundles || []
+  const productBundles = bundles.filter(function (b) { return b.category === 'product' })
+  const communityBundles = bundles.filter(function (b) { return b.category !== 'product' })
+  const featurePacks = capabilities.featurePacks || []
+
+  if (productBundles.length > 0) {
+    host.append(el('div', { className: 'cap-group' },
+      el('h3', {}, '可选产品能力'),
+      el('p', { className: 'cap-group-hint' }, '随安装包携带、出厂默认关闭；管理员启用后全组织立即可用，后续升级发版保留管理员选择。'),
+      el('div', { className: 'cap-grid' }, productBundles.map(function (item) {
+        return renderCapabilityCard(item, toggleBundle)
+      }))))
+  }
+
+  if (featurePacks.length > 0) {
+    host.append(el('div', { className: 'cap-group' },
+      el('h3', {}, '可选内置技能与模板套件'),
+      el('p', { className: 'cap-group-hint' }, '控制是否向成员暴露特定内置技能与默认数字员工模板（默认关闭，保护政企现场洁净度）。'),
+      el('div', { className: 'cap-grid' }, featurePacks.map(function (pack) {
+        return renderCapabilityCard(pack, toggleFeaturePack)
+      }))))
+  }
+
+  if (communityBundles.length > 0) {
+    host.append(el('div', { className: 'cap-group' },
+      el('h3', {}, '社区扩展插件'),
+      el('p', { className: 'cap-group-hint' }, '关闭后成员 Host 不加载该包（零内存、零入口、零外网请求）；需要时可随时重新启用。'),
+      el('div', { className: 'cap-grid' }, communityBundles.map(function (item) {
+        return renderCapabilityCard(item, toggleBundle)
+      }))))
+  }
+}
+
+async function applyCapabilityMutation(payload, label, checkbox) {
+  errorBox.textContent = ''
+  if (checkbox) checkbox.disabled = true
+  try {
+    const baseline = await readCurrentHostBaseline()
+    const result = await api('/admin/capabilities', { method: 'PUT', body: JSON.stringify(payload) })
+    await refresh()
+    const replaced = Number(result && result.hostsReplaced || 0)
+    if (replaced > 0) {
+      notifyOuterShellRestarting(label, replaced)
+      showRestartModal({
+        actionLabel: label,
+        changeKind: '能力与插件配置',
+        hostsReplaced: replaced,
+        memberRestarting: Boolean(result.memberHostRestarting || (baseline && baseline.hadHost)),
+        baseline: baseline,
+      })
+    } else {
+      toast(label + '（已保存，将在成员下次进入时生效）')
+    }
+  } catch (error) {
+    errorBox.textContent = error && error.message ? error.message : String(error)
+    await refresh().catch(function () {})
+  } finally {
+    if (checkbox) checkbox.disabled = false
+  }
+}
+
+async function toggleBundle(item, enabled, checkbox) {
+  const stateValue = enabled ? 'enabled' : 'disabled'
+  const label = (enabled ? '已启用「' : '已关闭「') + (item.title || item.name) + '」'
+  await applyCapabilityMutation({ bundleOverrides: { [item.name]: stateValue } }, label, checkbox)
+}
+
+async function toggleFeaturePack(pack, enabled, checkbox) {
+  const stateValue = enabled ? 'enabled' : 'disabled'
+  const label = (enabled ? '已启用套件「' : '已关闭套件「') + (pack.title || pack.id) + '」'
+  await applyCapabilityMutation({ featureOverrides: { [pack.id]: stateValue } }, label, checkbox)
 }
 
 async function refresh() {
@@ -887,18 +982,19 @@ function showRestartModal(options) {
   const hostsReplaced = Number(options.hostsReplaced || 0)
   const memberRestarting = options.memberRestarting === true
   const baseline = options.baseline || null
+  const changeKind = options.changeKind || '模型配置'
   const dialog = document.createElement('dialog')
   dialog.className = 'modal'
   dialog.setAttribute('data-admin-modal', 'host-restart')
 
   const title = el('p', { className: 'modal-title' }, '服务正在重启')
   const summary = el('p', { className: 'modal-line' },
-    (options.actionLabel || '模型配置已更新') + '。模型配置变更会立即重启受影响的 ' + hostsReplaced + ' 个在线工作台服务（通常需要约 15–40 秒），期间正在进行的对话会短暂中断并自动重连。')
+    (options.actionLabel || (changeKind + '已更新')) + '。' + changeKind + '变更会立即重启受影响的 ' + hostsReplaced + ' 个在线工作台服务（通常需要约 15–40 秒），期间正在进行的对话会短暂中断并自动重连。')
   const extraNode = options.extraNote ? el('div', { className: 'modal-warn' }, options.extraNote) : null
   const spinner = el('span', { className: 'modal-spinner', 'aria-hidden': 'true' })
   const statusText = el('span', {}, memberRestarting
     ? '正在重启当前工作台服务，请稍候…'
-    : '已触发在线成员的工作台服务重启，对方页面将在重连后自动加载最新模型配置。')
+    : '已触发在线成员的工作台服务重启，对方页面将在重连后自动加载最新' + changeKind + '。')
   const statusBox = el('div', { className: 'modal-status', 'data-state': memberRestarting ? 'restarting' : 'ready', role: 'status' }, spinner, statusText)
   const closeBtn = el('button', { className: 'act primary', type: 'button', onClick: function () { dialog.close() } }, '知道了')
 
@@ -962,7 +1058,7 @@ function showRestartModal(options) {
           if (changed) {
             title.textContent = '服务已重启就绪'
             statusBox.dataset.state = 'ready'
-            statusText.textContent = '当前工作台服务已重启完成（耗时约 ' + elapsedSec + ' 秒），现在可以正常使用最新模型配置。'
+            statusText.textContent = '当前工作台服务已重启完成（耗时约 ' + elapsedSec + ' 秒），现在可以正常使用最新' + changeKind + '。'
             return
           }
           statusText.textContent = '正在等待旧工作台排空并重启（已等待 ' + elapsedSec + ' 秒）…'
@@ -1268,6 +1364,11 @@ byId('pluginClearBreaker').addEventListener('click', function () {
   }, '熔断记录已清除，下一次启动失败会再自动回滚一次')
 })
 
+byId('capabilityReset').addEventListener('click', function () {
+  if (!window.confirm('恢复全部插件与内置套件为出厂默认状态？已运行的成员 Host 将重启生效。')) return
+  void applyCapabilityMutation({ resetDefaults: true }, '已恢复全部能力为出厂默认')
+})
+
 byId('ocrForm').addEventListener('submit', async function (event) {
   event.preventDefault()
   const statusEl = byId('ocrTestResult')
@@ -1459,9 +1560,12 @@ const SHELL = (member, organization) => `<!doctype html>
   </section>
 
   <section data-tab="capabilities">
-    <h2>插件能力</h2>
-    <p class="hint">这套能力由部署提供，组织只能关掉其中占资源较重的社区插件；官方组件与开物功能不在此列，它们属于产品本身。关闭或启用后，成员 Host 会在空闲时被替换。</p>
-    <p class="hint" id="capabilitySummary"></p>
+    <h2>能力与插件开关</h2>
+    <p class="hint">核心底座与资料/公文/技能/连接器/协同空间始终保持启用；下方为随包携带的可选产品能力、内置技能/模板套件与社区扩展插件。<strong>默认关闭项只有在管理员亲自启用后才会加载</strong>；凡管理员手动切换过的项，后续升级新版镜像时均永久保留。</p>
+    <div class="cap-toolbar">
+      <p class="hint" id="capabilitySummary" style="margin:0"></p>
+      <button class="act" type="button" id="capabilityReset" disabled>恢复出厂默认</button>
+    </div>
     <div id="capabilityRows"></div>
   </section>
 

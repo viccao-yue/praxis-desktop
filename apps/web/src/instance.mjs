@@ -46,15 +46,24 @@ import {
   writeProfilePatch,
 } from 'workdsh-instance'
 import { assertMemberId, findMember, readRoster } from './roster.mjs'
-import { COMPOSITION, MEMBER_BUNDLES, REPOSITORY_ROOT } from './composition.mjs'
+import {
+  BUNDLE_METADATA,
+  COMPOSITION,
+  DEFAULT_DISABLED_BUNDLES,
+  MEMBER_BUNDLES,
+  OPTIONAL_BUNDLES,
+  OPTIONAL_FEATURE_PACKS,
+  REPOSITORY_ROOT,
+  RETIRED_BUNDLES,
+} from './composition.mjs'
 import {
   memberNeedsWorkspacePathRepair,
   repairMemberWorkspacePaths,
 } from '../../../scripts/migration/repair-workspace-paths.mjs'
 
 export { assertMemberId }
-/** The shared composition every member host boots; Desktop ships the same one. */
-export { MEMBER_BUNDLES }
+/** All bundles shipped for Web member hosts (before defaults/overrides). */
+export { MEMBER_BUNDLES, DEFAULT_DISABLED_BUNDLES, RETIRED_BUNDLES, OPTIONAL_FEATURE_PACKS }
 /** Profile name the loader reports for the shared profile. */
 export const PROFILE_NAME = 'web'
 
@@ -128,43 +137,139 @@ function sharedDefault(file) {
 }
 
 /**
- * The bundles an organization may switch off to save resources.
+ * The bundles an organization administrator may switch on or off (B8-002).
  *
- * Only the community catalog is switchable: the official bundles and the kaiwu
- * product features are the product, not a resource valve. A deployment that wants a
- * smaller composition builds a smaller installation.
+ * Includes optional product features (e.g. `workdsh-plugin-experts`,
+ * `workdsh-plugin-workbenches`) and all community catalog packages; official DSH
+ * core and mandatory kaiwu product bundles remain always-on.
  */
-export const SWITCHABLE_BUNDLES = Object.freeze(Object.keys(COMPOSITION.catalogPackages))
+export const SWITCHABLE_BUNDLES = Object.freeze([...OPTIONAL_BUNDLES])
+
+/**
+ * Merge legacy `disabledBundles` and tri-state `bundleOverrides` into one map.
+ * Explicit `bundleOverrides` always wins over legacy `disabledBundles`.
+ */
+export function effectiveBundleOverrides(roster) {
+  const map = {}
+  for (const name of roster?.disabledBundles ?? []) map[name] = 'disabled'
+  for (const [name, state] of Object.entries(roster?.bundleOverrides ?? {})) map[name] = state
+  return map
+}
+
+/** Whether a bundle is enabled under tri-state rules: explicit override > factory default. */
+export function isBundleEnabled(roster, name) {
+  if (!MEMBER_BUNDLES.includes(name)) return false
+  if (!SWITCHABLE_BUNDLES.includes(name)) return true
+  const overrides = effectiveBundleOverrides(roster)
+  if (overrides[name] === 'enabled') return true
+  if (overrides[name] === 'disabled') return false
+  return !DEFAULT_DISABLED_BUNDLES.includes(name)
+}
 
 /**
  * The bundle list one member host boots right now.
  *
- * The organization's `disabledBundles` are intersected with the switchable set, so a
- * typo in the roster cannot remove an official bundle, and the requested list stays
- * visible next to the effective one in `/health`.
+ * Explicit administrator overrides always take precedence over `defaultDisabledBundles`,
+ * while untouched entries automatically track the image's factory defaults across upgrades.
  */
 export function instanceBundles(layout) {
-  const requested = readRoster(layout).disabledBundles ?? []
-  const off = new Set(requested.filter(name => SWITCHABLE_BUNDLES.includes(name)))
-  if (off.size === 0) return [...MEMBER_BUNDLES]
-  return MEMBER_BUNDLES.filter(name => !off.has(name))
+  const roster = readRoster(layout)
+  return MEMBER_BUNDLES.filter(name => isBundleEnabled(roster, name))
 }
 
-/** What the deployment provides and what the organization switched off, for the ops surface. */
+/** Evaluate every optional built-in skill / expert preset pack (B8-003). */
+export function effectiveFeaturePacks(roster) {
+  const overrides = roster?.featureOverrides ?? {}
+  return Object.values(OPTIONAL_FEATURE_PACKS).map(pack => {
+    const override = overrides[pack.id] ?? null
+    const enabled = override === 'enabled' ? true : override === 'disabled' ? false : pack.defaultEnabled === true
+    return {
+      id: pack.id,
+      title: pack.title,
+      description: pack.description,
+      tags: [...pack.tags],
+      skills: [...pack.skills],
+      experts: [...pack.experts],
+      defaultEnabled: pack.defaultEnabled === true,
+      enabled,
+      override,
+      source: override !== null ? 'override' : 'default',
+    }
+  })
+}
+
+/** Sorted list of optional built-in skill names currently enabled for this instance. */
+export function enabledOptionalSkills(layout) {
+  const skills = new Set()
+  for (const pack of effectiveFeaturePacks(readRoster(layout))) {
+    if (!pack.enabled) continue
+    for (const skill of pack.skills) skills.add(skill)
+  }
+  return [...skills].sort()
+}
+
+/** Sorted list of optional built-in default expert ids currently enabled for this instance. */
+export function enabledOptionalExperts(layout) {
+  const experts = new Set()
+  for (const pack of effectiveFeaturePacks(readRoster(layout))) {
+    if (!pack.enabled) continue
+    for (const expertId of pack.experts) experts.add(expertId)
+  }
+  return [...experts].sort()
+}
+
+/** What the deployment provides, what is default-off, and what the admin overrode. */
 export function capabilityReport(layout) {
   const roster = readRoster(layout)
-  const requested = roster.disabledBundles ?? []
-  const live = instanceBundles(layout)
+  const overrides = effectiveBundleOverrides(roster)
+  const live = MEMBER_BUNDLES.filter(name => isBundleEnabled(roster, name))
   const recorded = roster.capabilities?.bundles
+  const retiredSet = new Set(RETIRED_BUNDLES)
+  const defaultDisabledSet = new Set(DEFAULT_DISABLED_BUNDLES)
+  const bundles = SWITCHABLE_BUNDLES.map(name => {
+    const meta = BUNDLE_METADATA[name] ?? {
+      title: name,
+      description: '',
+      category: COMPOSITION.productBundles.includes(name) ? 'product' : 'community',
+      tags: [],
+    }
+    const defaultEnabled = !defaultDisabledSet.has(name)
+    const override = overrides[name] ?? null
+    const enabled = override === 'enabled' ? true : override === 'disabled' ? false : defaultEnabled
+    return {
+      name,
+      title: meta.title,
+      description: meta.description,
+      category: meta.category,
+      tags: [...meta.tags],
+      defaultEnabled,
+      enabled,
+      override,
+      source: override !== null ? 'override' : 'default',
+    }
+  })
+  const featurePacks = effectiveFeaturePacks(roster)
+  const ignored = Object.keys(overrides).filter(name => !SWITCHABLE_BUNDLES.includes(name) && !retiredSet.has(name))
   return {
     recorded: roster.capabilities ?? null,
     effective: { dshVersion: COMPOSITION.dshVersion, bundles: live },
-    // What an administrator may switch off, so a client never has to hard-code it.
+    // What an administrator may switch on/off, so a client never has to hard-code it.
     switchable: [...SWITCHABLE_BUNDLES],
-    // Names that were asked for but are not switchable: a typo, or a real feature
-    // somebody tried to remove. Either way it must be visible, not silently ignored.
-    ignored: requested.filter(name => !SWITCHABLE_BUNDLES.includes(name)),
-    drift: recorded === undefined ? [] : recorded.filter(name => !live.includes(name)),
+    defaultDisabled: [...DEFAULT_DISABLED_BUNDLES],
+    retired: [...RETIRED_BUNDLES],
+    bundleOverrides: Object.fromEntries(
+      Object.entries(overrides).filter(([name]) => SWITCHABLE_BUNDLES.includes(name)),
+    ),
+    featureOverrides: { ...(roster.featureOverrides ?? {}) },
+    bundles,
+    featurePacks,
+    totalShippedBundles: MEMBER_BUNDLES.length,
+    mandatoryBundles: MEMBER_BUNDLES.filter(name => !SWITCHABLE_BUNDLES.includes(name)),
+    // Names that were asked for but are neither switchable nor retired: a typo, or a
+    // mandatory feature somebody tried to remove. Stay visible instead of silent.
+    ignored,
+    // Retired bundles dropped across upgrades are pruned automatically and do not count as drift.
+    drift: recorded === undefined ? [] : recorded.filter(name => !live.includes(name) && !retiredSet.has(name)),
   }
 }
 
@@ -384,9 +489,11 @@ export function ensureSharedProfile(layout) {
     writeProfileManifest(directory, { name: `dsh-profile-${PROFILE_NAME}`, bundles: base })
     writeProfilePatch(directory, SHARED_PROFILE_PATCH)
   } else {
-    // Keep what members installed: a bundle the organization's composition does not
-    // name is theirs, not a typo to be pruned on the next boot.
-    const installed = (existing.dsh?.profile?.bundles ?? []).filter(name => !MEMBER_BUNDLES.includes(name))
+    // Keep what members installed: a bundle outside our managed and retired lists is
+    // theirs, not a typo to be pruned; retired product/catalog bundles are pruned cleanly
+    // so upgrading an existing instance never leaves broken skippedBundles behind (B8-001).
+    const managedOrRetired = new Set([...MEMBER_BUNDLES, ...RETIRED_BUNDLES])
+    const installed = (existing.dsh?.profile?.bundles ?? []).filter(name => !managedOrRetired.has(name))
     const next = [...base, ...installed]
     const current = existing.dsh?.profile?.bundles ?? []
     if (current.length !== next.length || current.some((name, index) => name !== next[index])) {
