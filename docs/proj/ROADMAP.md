@@ -192,9 +192,30 @@
 
 ---
 
-## 后续方向（M9+，按需排期）
+## M9：统一前置解析与离线 OCR 管线、门层优先级排队与识别中心：已立项（待实施）
 
-M9 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不要直接进代码。
+依据：[B5-001](../adr/batch5/B5-001：统一资产空间与解析内核，顶替attachment-local.md) · [B7-001](../adr/batch7/B7-001：统一前置解析与离线OCR管线，收编会话图片与扫描PDF并清出mineru与vision插件.md) · [B7-002](../adr/batch7/B7-002：对话同步就绪等待、纯文本模型图片直通与分级上下文交付.md) · [B7-003](../adr/batch7/B7-003：组织级OCR配置、门层跨成员优先级排队代理与成员私有识别中心.md)
+
+目标：以「系统侧确定性前置解析、尽量不让中小模型碰裸文件与裸像素」为核心原则，在 `workdsh-asset-core` + `workdsh-plugin-assets` 统一管线中深度集成离线 `PaddleOCR-VL` 版面解析，收编对话图片/扫描 PDF 与资料库图片/扫描 PDF，清出不适用于内网的 `dsh-mineru` 与重复的 `dsh-vision-plugin`，并在 Web 门层提供跨成员三级优先级排队代理与侧边栏「更多 → OCR 识别」成员私有中心。任务拆解与验收口径见 [m9.md](m9.md)。
+
+范围：
+- **清出冗余/出网社区包**：从 `profiles/shared/composition.json`、安装根边界与补丁链移除 `dsh-mineru` 与 `dsh-vision-plugin`（社区目录 16 → 14）。
+- **统一前置解析与 `PaddleOCR-VL` 深度适配**：PDF 走 `pdfjs-dist` 逐页健康度体检 → 扫描页/乱码页按需升级 OCR（支持局部切片与超大文件分批）；光栅图片经 `PaddleOCR-VL` 版面解析并依据真实布局块精确分类（`text_dominant` / `mixed` / `visual`）；`KaiwuAttachmentStore` 覆写 `saveImage` / `saveImages` 在上传瞬间即后台 P0 预热；内置纯 JS `.docx` 本地导出器。
+- **同步就绪等待、纯文本模型图片直通与分级预算**：对话发送在 `agent/pre-step` 同步等附件解析/OCR 完成（带显式中文进度与中止）；`llm/stream` 瀑布改写图片块使纯文本 `Qwen3.8-27B` 无缝读文字图且未来多模态模型默认剥离文本图视觉 token；全格式统一收紧至单文件 `≤ 12k` / 单轮 `≤ 24k` 直喂、超限走大纲 + `asset_read` 并禁止模型跑 shell 裸读。
+- **「资料与知识库」全量后台低优自动 OCR**：上传扫描 PDF 与图片毫秒级返回、后台 P2 自动 OCR，含有效文字的图片纳入 BM25 + 向量检索与 `[1]..[m]` 原图溯源，无字图落 `no_text` 不污染索引。
+- **组织级 `/admin/ocr` 配置与门层跨成员优先级排队代理**：`<instance>/ocr.yml` 仅在 `/admin` 管理（默认启用、热生效零 Host 重启、凭据走引用、故障开放），前台门提供令牌鉴权的 loopback 内部代理实施 `P0 对话 > P1 面板手动 > P2 知识库批量` 调度与同 `sha256` 动态提权去重；拆分私聊与团队共享派生缓存。
+- **侧边栏「更多 → OCR 识别」面板**：成员私有历史（`<DSH_HOME>/assets/ocr-history.json`）、左右对照原件与 Markdown、复制/导出 `.md` 与 `.docx`、带印章/图表开关重跑、独立拖拽识别、一键沉淀至「资料与知识库」。
+
+验收：
+- `pnpm run check`、`check:composition`、`check:desktop-dsh-alignment`、`check:web-dsh-alignment` 与新增内核/门层排队/插件单测全绿；`dsh-mineru` 与 `dsh-vision-plugin` 全仓 0 残留。
+- **真实浏览器 + `10.10.1.61` 真 `PaddleOCR-VL`（`:8118`）+ 真 `Qwen3.8-27B` 全链路实测**：`/admin/ocr` 配置与连通测试 0 重启生效；纯文本 `Qwen3.8-27B` 聊天贴截图与传扫描 PDF 同步等 OCR 完精准作答（0 `image omitted`、0 shell 裸读）；无字图如实告知；资料库扫描 PDF 与截图后台 OCR 后可检索且 `[1]` 溯源预览原件；「更多 → OCR 识别」面板历史隔离、左右对照、`.md`/`.docx` 导出、重跑与一键沉淀全通；P0 对话实测插队 P2 批量入库。
+- 收口三件套：`batch7/` ADR、更新 `docs/ARCHITECTURE.md`、更新 [m9.md](m9.md) 与本文标记状态（诚实标注未覆盖项）。
+
+---
+
+## 后续方向（M10+，按需排期）
+
+M10 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不要直接进代码。
 
 候选方向，按依赖顺序：
 
