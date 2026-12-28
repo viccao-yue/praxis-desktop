@@ -58,7 +58,7 @@ kaiwu praxis-neo macOS 一键推送与远程迁移启动脚本
   --port <port>       SSH 端口（默认 22）
   --user <user>       SSH 登录账号（默认 root）
   --remote-dir <dir>  远端文件存放目录（默认 /home/kaiwu-release-m10）
-  --mode <mode>       执行模式：m6 | m6-dry | legacy | legacy-dry | upload-only
+  --mode <mode>       执行模式：m6 | m6-dry | legacy | legacy-dry | fix-ctx | upload-only
   --skip-local-hash   跳过本机 U 盘发送前的 SHA-256 检查（远端仍会强制校验）
   -h, --help          显示帮助
 EOF
@@ -120,6 +120,7 @@ IMAGE_NAME="$(basename "$IMAGE_TAR")"
 SHA_FILE="${IMAGE_TAR}.sha256"
 M6_SCRIPT="${SCRIPT_DIR}/m6-to-m10.sh"
 LEGACY_SCRIPT="${SCRIPT_DIR}/legacy-to-m10.sh"
+FIX_CTX_SCRIPT="${SCRIPT_DIR}/fix-vllm-context.sh"
 
 [ -f "$SHA_FILE" ]      || die "缺少校验文件：${SHA_FILE}"
 [ -f "$M6_SCRIPT" ]     || die "缺少主力升级脚本：${M6_SCRIPT}"
@@ -133,6 +134,7 @@ info "镜像包   : ${IMAGE_NAME} ($(du -h "$IMAGE_TAR" | awk '{print $1}'))"
 info "校验文件 : $(basename "$SHA_FILE") (${EXPECTED_SHA:0:16}...)"
 info "主力脚本 : m6-to-m10.sh"
 info "备用脚本 : legacy-to-m10.sh"
+[ -f "$FIX_CTX_SCRIPT" ] && info "配平脚本 : fix-vllm-context.sh"
 
 if [ "$SKIP_LOCAL_HASH" -eq 0 ]; then
   info "正在校验 U 盘本地镜像完整性（几秒钟）..."
@@ -170,13 +172,15 @@ if [ -z "$RUN_MODE" ]; then
   info "  [3] Legacy (/home/kaiwu) -> M10 备用两段迁移向导"
   info "  [4] Legacy (/home/kaiwu) -> M10 只读扫描（--dry-run）"
   info "  [5] 仅上传全部文件并做远端 SHA-256 校验，暂不执行脚本"
-  MODE_CHOICE="$(ask_default "请输入序号 1-5" "1")"
+  info "  [6] vLLM 与开物上下文/自动压缩配平向导（fix-vllm-context.sh：备份 / 提高+修复 / 只修复）"
+  MODE_CHOICE="$(ask_default "请输入序号 1-6" "1")"
   case "$MODE_CHOICE" in
     1) RUN_MODE="m6" ;;
     2) RUN_MODE="m6-dry" ;;
     3) RUN_MODE="legacy" ;;
     4) RUN_MODE="legacy-dry" ;;
     5) RUN_MODE="upload-only" ;;
+    6) RUN_MODE="fix-ctx" ;;
     *) die "无效序号：${MODE_CHOICE}" ;;
   esac
 fi
@@ -316,12 +320,16 @@ if [ "$NEED_UPLOAD_TAR" -eq 1 ]; then
 fi
 
 info "正在上传校验文件与升级脚本..."
-rscp "$SHA_FILE" "$M6_SCRIPT" "$LEGACY_SCRIPT" "${SSH_TARGET}:${REMOTE_DIR}/"
+if [ -f "$FIX_CTX_SCRIPT" ]; then
+  rscp "$SHA_FILE" "$M6_SCRIPT" "$LEGACY_SCRIPT" "$FIX_CTX_SCRIPT" "${SSH_TARGET}:${REMOTE_DIR}/"
+else
+  rscp "$SHA_FILE" "$M6_SCRIPT" "$LEGACY_SCRIPT" "${SSH_TARGET}:${REMOTE_DIR}/"
+fi
 
 info "正在远端执行 SHA-256 完整性校验并赋权..."
-rssh "cd '${REMOTE_DIR}' && sha256sum -c '$(basename "$SHA_FILE")' && chmod +x m6-to-m10.sh legacy-to-m10.sh" \
+rssh "cd '${REMOTE_DIR}' && sha256sum -c '$(basename "$SHA_FILE")' && chmod +x m6-to-m10.sh legacy-to-m10.sh && ( [ -f fix-vllm-context.sh ] && chmod +x fix-vllm-context.sh || true )" \
   || die "远端 SHA-256 校验失败！传输可能损坏，请重试。"
-ok "全部 4 个文件已安全就位并通过远端 SHA-256 校验！"
+ok "全部交付文件已安全就位并通过远端 SHA-256 校验！"
 
 if [ "$RUN_MODE" = "upload-only" ]; then
   h1 "✔ 文件推送与远端校验已完成！"
@@ -337,6 +345,7 @@ case "$RUN_MODE" in
   m6-dry)     REMOTE_CMD="bash m6-to-m10.sh --dry-run" ;;
   legacy)     REMOTE_CMD="bash legacy-to-m10.sh" ;;
   legacy-dry) REMOTE_CMD="bash legacy-to-m10.sh --dry-run" ;;
+  fix-ctx)    REMOTE_CMD="bash fix-vllm-context.sh" ;;
   *) die "未知模式：${RUN_MODE}" ;;
 esac
 

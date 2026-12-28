@@ -26,6 +26,9 @@ bash legacy-to-m10.sh
 # 场景 5（Mac 电脑远程一键推送并启动迁移）：插入 U 盘后在 Mac 终端输入服务器 IP/账号/密码一步到位
 bash mac-deploy.sh
 
+# 场景 6（vLLM × 开物上下文与自动压缩配平）：体检 + 仅备份 / 尝试提高 vLLM 并修复 / 只修复开物配置
+bash fix-vllm-context.sh
+
 # 日常运维（upgrade 只传业务镜像 kaiwu-praxis-web-v<版本>-linux-x64.tar.gz；升级前先备份，详见指南 7.2）
 ./deploy.sh status | logs | stop | start | restart | rotate-owner | upgrade <业务镜像.tar.gz>
 ```
