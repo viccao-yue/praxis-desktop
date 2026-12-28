@@ -452,3 +452,26 @@ it.each(['pnpm@10.34.5', 'yarn@4.18.0', undefined])('keeps a user-owned package 
   expect(materializeRuntimeProfile(source, home).changed).toBe(false)
   expect(JSON.parse(readFileSync(manifest, 'utf8')).packageManager).toBe(custom)
 })
+
+it('seeds compact ui-chat defaults once into the Home patch and preserves user overrides', () => {
+  const { source, home } = fixture()
+  writeFileSync(
+    join(source, 'praxis-default-chat.patch.yml'),
+    readFileSync(new URL('../../../profiles/shared/praxis-defaults/praxis-default-chat.patch.yml', import.meta.url)),
+  )
+  const { profile } = materializeRuntimeProfile(source, home)
+  const patchPath = join(profile, 'cordis.patch.yml')
+  const rows = load(readFileSync(patchPath, 'utf8')) as Array<{ id?: string; config?: Record<string, unknown> }>
+  const chatRow = rows.find(row => row?.id === 'ui-chat')
+  expect(chatRow?.config).toEqual({ transcriptView: 'compact', performanceUsage: 'compact' })
+
+  // User switches back to detailed in Settings: next materialize must NOT overwrite it.
+  const edited = readFileSync(patchPath, 'utf8').replace('transcriptView: compact', 'transcriptView: detailed')
+  writeFileSync(patchPath, edited)
+  materializeRuntimeProfile(source, home)
+  const after = load(readFileSync(patchPath, 'utf8')) as Array<{ id?: string; config?: Record<string, unknown> }>
+  expect(after.find(row => row?.id === 'ui-chat')?.config).toEqual({
+    transcriptView: 'detailed',
+    performanceUsage: 'compact',
+  })
+})

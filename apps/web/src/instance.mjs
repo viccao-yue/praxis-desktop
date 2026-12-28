@@ -115,6 +115,7 @@ export const SHARED_DEFAULT_FILES = Object.freeze([
  */
 export const SEEDED_DEFAULT_FILES = Object.freeze([
   'praxis-default-mnemon.patch.yml',
+  'praxis-default-chat.patch.yml',
 ])
 
 /** Read one shared default patch, refusing a missing file rather than silently dropping it. */

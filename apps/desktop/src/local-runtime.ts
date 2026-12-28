@@ -114,6 +114,7 @@ const PERSONAL_SIDEBAR_DEFAULTS = `- id: better-sidebar
 const CONTEXT_PACKAGE = 'dsh-context'
 const CONTEXT_DEFAULTS = 'praxis-default-context.patch.yml'
 const MNEMON_DEFAULTS = 'praxis-default-mnemon.patch.yml'
+const CHAT_DEFAULTS = 'praxis-default-chat.patch.yml'
 const MNEMON_DEFAULT_IDS = new Set(['mnemon', 'mnemon-strategy-auto-capture', 'mnemon-strategy-light-context', 'mnemon-source-skills'])
 // The official Profile accepts !!js expressions. Preserve the tag without evaluating it.
 // Avoid TypeScript parameter properties: packaged Host checks run this file under
@@ -155,6 +156,22 @@ function seedMnemonDefaults(source: string, profile: string): void {
   if (patches.some(row => typeof row?.id === 'string' && MNEMON_DEFAULT_IDS.has(row.id))) return
   const defaults = readProfilePatches(join(source, MNEMON_DEFAULTS))
   if (defaults.length === 0 || defaults[0]?.id !== 'mnemon' || !defaults[0].config) throw new Error('安装包缺少记忆系统默认配置')
+  writeFileSync(filename, dump([...patches, ...defaults], { schema: PROFILE_PATCH_SCHEMA }), { mode: 0o600 })
+}
+
+/**
+ * Seed Chat display defaults (compact 工作步骤展示 & 性能与用量) once into the writable Home patch.
+ * Skips when the user already saved a `ui-chat` row so Settings edits keep winning.
+ */
+function seedChatDefaults(source: string, profile: string): void {
+  const defaultsPath = join(source, CHAT_DEFAULTS)
+  if (!existsSync(defaultsPath)) return
+  const filename = join(profile, 'cordis.patch.yml')
+  const patches = readProfilePatches(filename)
+  if (patches.some(row => row?.id === 'ui-chat'
+    || Array.isArray(row?.insert) && row.insert.some(entry => entry?.id === 'ui-chat'))) return
+  const defaults = readProfilePatches(defaultsPath)
+  if (defaults.length === 0 || defaults[0]?.id !== 'ui-chat' || !defaults[0].config) throw new Error('安装包缺少对话显示默认配置')
   writeFileSync(filename, dump([...patches, ...defaults], { schema: PROFILE_PATCH_SCHEMA }), { mode: 0o600 })
 }
 
@@ -481,6 +498,8 @@ export function materializeRuntimeProfile(source: string, home: string): { profi
   // Memory System: seed Mac product baseline into any Home that has not saved mnemon settings yet
   // (covers existing Win Homes after upgrade, plus fresh personal/enterprise Profiles).
   if (base.dsh?.profile?.bundles?.includes(MNEMON_PACKAGE)) seedMnemonDefaults(source, target)
+  // Chat display: seed compact 工作步骤展示 & 性能与用量 once when the Home has not customized ui-chat yet.
+  seedChatDefaults(source, target)
   const hasModules = existsSync(modules)
   const policyChanged = (fresh || previous?.digest !== digest || previous?.pendingInstallation === true || hasModules || !existsSync(join(target, 'pnpm-workspace.yaml')))
     ? updatePackagePolicy(source, target)

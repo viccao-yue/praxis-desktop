@@ -102,7 +102,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() =>
     slots.inject('sidebar.panellist', () =>
       slots.register(
-        { name: 'sidebar.panellist', id: 'workdsh-assets', label: '资料', order: 35 },
+        { name: 'sidebar.panellist', id: 'workdsh-assets', label: '资料与知识库', order: 35 },
         AssetsNavIcon,
       ),
     ),

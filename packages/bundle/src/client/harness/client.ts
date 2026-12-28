@@ -20,6 +20,8 @@ import { installIdentityCard, installOrgAdmin } from './org-admin.js';
 import { installDoorRecovery } from './door-recovery.js';
 import { installSingleWorkspace } from './single-workspace.js';
 import { installWorkbenchReadiness } from './workbench-readiness.js';
+import { installConversationTabsToggle } from './conversation-tabs-toggle.js';
+import { installSettingsMoreToggle } from './settings-more-toggle.js';
 import { installDiagramFence } from '../components/DiagramFence.js';
 
 declare module '@deepseek-ai/cordis' {
@@ -211,6 +213,10 @@ export function apply(ctx: Context): void {
   installSingleWorkspace();
   // Both shells: native Slot loading gate for sidebar & main hero, plus restart/reconnect banner.
   installWorkbenchReadiness(ctx);
+  // Both shells: hide conversation secondary view tabs (轨迹/上下文/编队/记忆系统) by default with header toggle.
+  installConversationTabsToggle(ctx);
+  // Both shells: collapse third-party Settings nav sections behind a "··· 更多" toggle by default.
+  installSettingsMoreToggle(ctx);
   // Web only: detect front-door restart/session expiry during disconnect and redirect or reconnect cleanly.
   installDoorRecovery(ctx);
   // Inline Mermaid diagram rendering for ```mermaid-ref and ```mermaid fences.

@@ -111,15 +111,21 @@ test('the Memory System default is seeded once into the shared profile, then mem
     const seeded = readFileSync(join(directory, 'cordis.patch.yml'), 'utf8')
     assert.match(seeded, /^- id: mnemon$/m, 'the Memory System starts configured, not at factory state')
     assert.match(seeded, /^- id: mnemon-strategy-auto-capture$/m)
+    assert.match(seeded, /^- id: ui-chat$/m, 'Chat display defaults start at compact 工作步骤展示 & 性能与用量')
+    assert.match(seeded, /transcriptView: compact/)
+    assert.match(seeded, /performanceUsage: compact/)
 
     // A member tunes it in Settings. The next boot must not put the default back:
     // these rows are theirs, which is also why they are not in the door layer.
-    const edited = seeded.replace('writeEnabled: true', 'writeEnabled: false')
+    const edited = seeded
+      .replace('writeEnabled: true', 'writeEnabled: false')
+      .replace('transcriptView: compact', 'transcriptView: detailed')
     assert.notEqual(edited, seeded)
     writeFileSync(join(directory, 'cordis.patch.yml'), edited)
     prepareMemberInstance(layout, 'alice')
     assert.equal(readFileSync(join(directory, 'cordis.patch.yml'), 'utf8'), edited)
     assert.equal(doorComposition(layout, 'alice').includes('mnemon'), false, 'an org-enforced door row would override the member')
+    assert.equal(doorComposition(layout, 'alice').includes('ui-chat'), false, 'ui-chat must stay user-overridable in Settings')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

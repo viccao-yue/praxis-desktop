@@ -12,7 +12,7 @@
 | [`packages/providers/*`](../packages/providers) | 身份 provider（local / oidc / enterprise）、`library-team`、`runtime-isolated`、`browser-session`。 |
 | [`packages/asset-core`](../packages/asset-core) · [`ui`](../packages/ui) · [`contracts`](../packages/contracts) · [`tooling`](../packages/tooling) · [`test-support`](../packages/test-support) | 单源资产解析内核（格式注册表/MIME/`accept`、BOM→UTF-8→GB18030 解码、`safeZip`、无损表格派生与只读 `node:sqlite` 镜像、`sha256` 不可变派生缓存）、组件与样式、契约、构建脚本、测试支撑。 |
 | [`packages/enterprise-connection`](../packages/enterprise-connection) | 企业登录与协作的 bundle（随包出厂，登录后才激活）。 |
-| `profiles/shared/` | **两端唯一真源**：`composition.json`、`pi-ai-catalog.json`、`praxis-defaults/` 五个默认补丁（侧边栏 / 仅标准模式 / 默认最高权限 / 上下文 / 记忆系统）、官方客户端清单与 runtime overrides。 |
+| `profiles/shared/` | **两端唯一真源**：`composition.json`、`pi-ai-catalog.json`、`praxis-defaults/` 六个默认补丁（侧边栏 / 仅标准模式 / 默认最高权限 / 上下文 / 记忆系统 / 对话简洁展示）、官方客户端清单与 runtime overrides。 |
 | `scripts/praxis/` | 21 个官方包/社区包源码补丁（构建期应用到安装根，两端都吃到；含永久禁用官方 `dsh-tool-office` 的 `patch-disable-tool-office.mjs`）。 |
 | [`scripts/`](../scripts) 根 | 门禁：layout、组合对账、catalog 漂移、DSH 版本对齐、桌面发布编排。 |
 
@@ -60,7 +60,7 @@ Loader 合成顺序（低 → 高）：**安装树 bundle 层 → 共享 profile
 
 `scripts/praxis/patch-*.mjs` 的 21 个补丁直接改安装根里的包源码，**两端都吃到**（不是 Desktop 独有）。每个补丁带字节级校验，遇到未知输入 fail closed，绝不猜。此外，官方 `office-kit`（LibreOfficeKit 后端）、`skill-office` 与预设内 `tool-office` 因与 kaiwu 资料/公文链路冲突已永久禁用，构建与打包期一并剔除未使用的 `@deepseek-ai/libreoffice-kit*` 体积。
 
-在产品默认层（`profiles/shared/praxis-defaults/`，两端统一经 `--patch` 覆盖）：仅保留并默认 `standard` 模式（关闭 `preset-ptc`/`preset-minimal`/`preset-cordis`），权限后端保持挂载但默认改为最高权限（`sandbox-policy: danger-full-access`、`approval: never`、`permission.defaultPreset: danger-full-access`，仍接受显式 `DSH_PERMISSION_MODE` 覆写）。客户端由 `workdsh-bundle` 与 `workdsh-plugin-experts` 通过公开槽位覆盖与 `data-slot` 样式隐藏模式切换、会话顶栏「标准模式」标签、设置 → 「Agent 预设」、插件「创建插件」禁用项、输入框权限选择与设置 → 常规「默认权限」（保留召唤数字员工的身份展示）；Web 单工作区模式（`html[data-workdsh-workspaces='single']`）额外隐藏输入框上方的工作区选择器并在无数字员工时折叠该行（Desktop 保持工作区选择不变）。同时 `workdsh-bundle` 通过原生 Slot 注册守卫首屏加载态与单工作区空态（零修改官方 UI 源码）：未就绪期间以 `priority: -10` 临时顶替 `sidebar.workspaces`（就绪瞬间 `dispose()` 交回官方 `WorkspaceBrowser`），以官方 `hoc` 槽位 `conversation.hero.frame` 短路「选择工作区 / 选择一个工作区开始」空态并自动拉起默认工作台会话，并在 `shell.overlay` 展示运行期重启/重连顶栏胶囊。
+在产品默认层（`profiles/shared/praxis-defaults/`，两端统一消费）：仅保留并默认 `standard` 模式（关闭 `preset-ptc`/`preset-minimal`/`preset-cordis`），权限后端保持挂载但默认改为最高权限（`sandbox-policy: danger-full-access`、`approval: never`、`permission.defaultPreset: danger-full-access`，仍接受显式 `DSH_PERMISSION_MODE` 覆写），并在可写层一次性播种 `ui-chat` 对话展示默认「简洁」（`transcriptView: compact`、`performanceUsage: compact`，成员在设置中修改后仍持久生效）。客户端由 `workdsh-bundle` 与 `workdsh-plugin-experts` 通过公开槽位覆盖与 `data-slot` 样式隐藏模式切换、会话顶栏「标准模式」标签、设置 → 「Agent 预设」、插件「创建插件」禁用项、输入框权限选择与设置 → 常规「默认权限」（保留召唤数字员工的身份展示）；同时默认隐藏主对话区次级视图标签栏（轨迹/上下文/编队/记忆系统，右上角 `conversation.session.header.utilities` 放切换按钮，收起时自动回切「对话」）、在设置左栏插入「`···` 更多」项默认折叠全部第三方插件设置页，并将全局左栏「插件广场」收进「更多」菜单、「资料」更名为「资料与知识库」；Web 单工作区模式（`html[data-workdsh-workspaces='single']`）额外隐藏输入框上方的工作区选择器并在无数字员工时折叠该行（Desktop 保持工作区选择不变）。同时 `workdsh-bundle` 通过原生 Slot 注册守卫首屏加载态与单工作区空态（零修改官方 UI 源码）：未就绪期间以 `priority: -10` 临时顶替 `sidebar.workspaces`（就绪瞬间 `dispose()` 交回官方 `WorkspaceBrowser`），以官方 `hoc` 槽位 `conversation.hero.frame` 短路「选择工作区 / 选择一个工作区开始」空态并自动拉起默认工作台会话，并在 `shell.overlay` 展示运行期重启/重连顶栏胶囊。
 
 理由见 [B1-005](adr/batch1/B1-005：一份共享profile，每人一份门层.md)、[B1-010](adr/batch1/B1-010：补丁只许两处外框，未知字节即失败.md)、[B6-001](adr/batch6/B6-001：用Slot原生顶替管理加载态与单工作区空态，不补丁官方UI源码.md)。
 

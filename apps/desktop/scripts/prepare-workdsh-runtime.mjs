@@ -48,6 +48,8 @@ const contextDefaults = readFileSync(join(sharedDefaults, contextDefaultsFile), 
 // ships them, and the Home seeds them once. Web seeds the identical rows.
 const mnemonDefaultsFile = 'praxis-default-mnemon.patch.yml'
 const mnemonDefaults = readFileSync(join(sharedDefaults, mnemonDefaultsFile), 'utf8')
+const chatDefaultsFile = 'praxis-default-chat.patch.yml'
+const chatDefaults = readFileSync(join(sharedDefaults, chatDefaultsFile), 'utf8')
 const output = join(desktopRoot, 'build/workdsh-runtime')
 const profile = join(output, 'profiles/kaiwu')
 const legacyProfile = join(output, 'profiles/workdsh')
@@ -285,7 +287,11 @@ function materializeComposition() {
   // instances it runs, not in how one is written.
   materializeProfile(profile, {
     patch: composeProfilePatches(patches),
-    extraFiles: { [contextDefaultsFile]: contextDefaults, [mnemonDefaultsFile]: mnemonDefaults },
+    extraFiles: {
+      [contextDefaultsFile]: contextDefaults,
+      [mnemonDefaultsFile]: mnemonDefaults,
+      [chatDefaultsFile]: chatDefaults,
+    },
     overwrite: true,
   })
 }
