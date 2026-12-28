@@ -17,6 +17,12 @@ systemctl stop kaiwu-team || true
 ./deploy.sh migrate --source /home/kaiwu/dsh-home --agents-home /home/kaiwu/.agents
 ./deploy.sh --replace-old-nginx
 
+# 场景 3：现网 M6 一键跨代升级至 M10（全景只读盘点过目拍板 -> 停 M6 -> 冷备 + ROLLBACK.sh -> 迁移 -> 上 80）
+bash m6-to-m10.sh
+
+# 场景 4（备用）：从最老版 Legacy (/home/kaiwu) 两段直通升级至 M10（含交互向导与损益告知）
+bash legacy-to-m10.sh
+
 # 日常运维（upgrade 只传业务镜像 kaiwu-praxis-web-v<版本>-linux-x64.tar.gz；升级前先备份，详见指南 7.2）
 ./deploy.sh status | logs | stop | start | restart | rotate-owner | upgrade <业务镜像.tar.gz>
 ```
