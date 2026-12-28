@@ -312,11 +312,24 @@ export function createAdminApi(options) {
       throw controlError('invalid-input', String(error?.message ?? error))
     }
     // Immediately, not at the next idle sweep: the member's page is already open, so
-    // waiting would mean "I saved a model and nothing happened".
+    // waiting would mean "I saved a model and nothing happened". Warm up the acting
+    // administrator's own host right after its stale process drains so the restart
+    // progress modal and outer shell reconnect without waiting for backoff timers.
+    const actorHadHost = supervisor.status().some(host => host.member === actor.id && host.ready)
     const replaced = supervisor.invalidate()
+    if (replaced > 0 && actorHadHost && typeof supervisor.warmup === 'function') {
+      void supervisor.warmup(actor.id)
+    }
     audit.record(actor.id, 'model.policy', { routes: Object.keys(policy.providers), defaultModel: policy.defaultModel })
     log('model-policy', { routes: Object.keys(policy.providers), replaced })
-    return { status: 200, body: { ...modelView(), hostsReplaced: replaced } }
+    return {
+      status: 200,
+      body: {
+        ...modelView(),
+        hostsReplaced: replaced,
+        memberHostRestarting: replaced > 0 && actorHadHost,
+      },
+    }
   }
 
   const setModelCredential = async (actor, request) => {

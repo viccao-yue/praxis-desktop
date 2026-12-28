@@ -134,6 +134,8 @@ test('no host is reported before one is started', () => {
   try {
     const { supervisor } = supervisorFor(root)
     assert.deepEqual(supervisor.status(), [])
+    assert.equal(supervisor.isReady('alice'), false)
+    assert.deepEqual(supervisor.memberState('alice'), { phase: 'stopped' })
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

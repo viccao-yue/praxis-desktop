@@ -9,8 +9,17 @@
 
 export interface WhoamiHostSummary {
   readonly member?: string
+  readonly port?: number
+  readonly revision?: string
   readonly ready?: boolean
   readonly stale?: boolean
+}
+
+export interface WhoamiHostState {
+  readonly phase?: 'ready' | 'starting' | 'restarting' | 'stopped' | 'error'
+  readonly port?: number
+  readonly revision?: string
+  readonly error?: string
 }
 
 export interface WhoamiBody {
@@ -22,6 +31,7 @@ export interface WhoamiBody {
   readonly workspaces?: string
   readonly passwordChangeRequired?: boolean
   readonly hosts?: readonly WhoamiHostSummary[]
+  readonly hostState?: WhoamiHostState
 }
 
 let frontDoorPromise: Promise<boolean> | undefined

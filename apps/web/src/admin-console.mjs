@@ -57,10 +57,23 @@ p.hint{color:#7d8798;font-size:.82rem;margin:.2rem 0 .8rem}
 .card dt{color:#7d8798}
 .card dd{margin:0;word-break:break-all}
 .card .row{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.7rem}
-dialog.otp{border:1px solid #2a3040;border-radius:14px;background:#151924;color:#e9edf5;padding:1.2rem 1.3rem;min-width:min(88vw,22rem);max-width:32rem}
-dialog.otp::backdrop{background:#0009}
-.otp-title{margin:0 0 .6rem;font-weight:600}
-.otp-line{margin:.2rem 0;font-size:.85rem;color:#93a0b8}
+dialog.otp,dialog.modal{border:1px solid #2a3040;border-radius:14px;background:#151924;color:#e9edf5;padding:1.25rem 1.35rem;min-width:min(88vw,22rem);max-width:32rem;box-shadow:0 20px 56px rgba(0,0,0,.5)}
+dialog.otp::backdrop,dialog.modal::backdrop{background:#0009}
+.otp-title,.modal-title{margin:0 0 .65rem;font-size:1rem;font-weight:600}
+.otp-line,.modal-line{margin:.3rem 0;font-size:.86rem;color:#c7d0e0;line-height:1.55}
+.modal-detail{margin:.6rem 0;padding:.65rem .8rem;border:1px solid #222839;border-radius:9px;background:#0f1115;font-size:.83rem;color:#93a0b8}
+.modal-detail div{margin:.18rem 0;word-break:break-all}
+.modal-warn{margin:.65rem 0;padding:.6rem .8rem;border:1px solid #593b14;border-radius:9px;background:#241908;color:#ffd479;font-size:.83rem;line-height:1.5}
+.modal-danger-note{margin:.65rem 0;padding:.6rem .8rem;border:1px solid #5a2424;border-radius:9px;background:#260f10;color:#ffb4b4;font-size:.83rem;line-height:1.5}
+.modal-status{display:flex;align-items:center;gap:.55rem;margin:.75rem 0 .2rem;padding:.65rem .8rem;border:1px solid #222839;border-radius:9px;background:#0f1115;font-size:.84rem;color:#cfd8ea}
+.modal-status[data-state=ready]{border-color:#1d4a33;background:#0c2117;color:#8fe0b0}
+.modal-status[data-state=error]{border-color:#5a2424;background:#260f10;color:#ffb4b4}
+.modal-spinner{width:14px;height:14px;border-radius:50%;border:2px solid #3c73e044;border-top-color:#6ca0ff;flex:none;animation:admin-spin .85s linear infinite}
+.modal-status[data-state=ready] .modal-spinner,.modal-status[data-state=error] .modal-spinner{display:none}
+@keyframes admin-spin{to{transform:rotate(360deg)}}
+.modal-actions{display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem}
+button.act.danger-solid{background:#b4232c;border-color:#b4232c;color:#fff}
+button.act.danger-solid:hover{background:#cc2c36;border-color:#cc2c36}
 code.otp-code{display:block;margin:.7rem 0;padding:.6rem .8rem;border:1px solid #2a3040;border-radius:9px;background:#0f1115;font:600 1.05rem/1.4 ui-monospace,Consolas,monospace;letter-spacing:.06em;user-select:all}
 /* Route mode: two seat-shaped buttons, one form underneath. */
 .segmented{display:inline-flex;gap:.2rem;padding:.2rem;margin:.4rem 0 .2rem;border:1px solid #222839;border-radius:10px;background:#0f1115}
@@ -282,12 +295,10 @@ function providerCard(provider) {
   if (keyed) {
     row.append(el('button', {
       className: 'act danger',
-      onClick: () => act(function () {
-        return api('/admin/models/credential?route=' + encodeURIComponent(provider.route), { method: 'DELETE' })
-      }, '密钥已清除'),
+      onClick: () => clearKey(provider),
     }, '清除密钥'))
   }
-  row.append(el('button', { className: 'act', onClick: () => removeProvider(provider) }, '移除提供商'))
+  row.append(el('button', { className: 'act danger', onClick: () => removeProvider(provider) }, '移除提供商'))
 
   const extras = []
   if (provider.compat && Object.keys(provider.compat).length > 0) extras.push('compat')
@@ -733,6 +744,206 @@ async function removeMember(member) {
   }, '已删除')
 }
 
+function confirmModal(options) {
+  return new Promise(function (resolve) {
+    const dialog = document.createElement('dialog')
+    dialog.className = 'modal'
+    dialog.setAttribute('data-admin-modal', options.kind || 'confirm')
+    let settled = false
+    const finish = function (accepted) {
+      if (settled) return
+      settled = true
+      dialog.close()
+      dialog.remove()
+      resolve(accepted)
+    }
+    dialog.append(el('p', { className: 'modal-title' }, options.title))
+    ;(options.lines || []).forEach(function (line) {
+      if (line) dialog.append(el('p', { className: 'modal-line' }, line))
+    })
+    if (options.details && options.details.length > 0) {
+      dialog.append(el('div', { className: 'modal-detail' }, options.details.map(function (item) {
+        return el('div', {}, item)
+      })))
+    }
+    if (options.warning) {
+      dialog.append(el('div', { className: 'modal-warn' }, options.warning))
+    }
+    if (options.dangerNote) {
+      dialog.append(el('div', { className: 'modal-danger-note' }, options.dangerNote))
+    }
+    const cancelBtn = el('button', { className: 'act', type: 'button', onClick: function () { finish(false) } }, options.cancelLabel || '取消')
+    const confirmBtn = el('button', {
+      className: options.danger ? 'act danger-solid' : 'act primary',
+      type: 'button',
+      onClick: function () { finish(true) },
+    }, options.confirmLabel || '确认')
+    dialog.append(el('div', { className: 'modal-actions' }, cancelBtn, confirmBtn))
+    document.body.append(dialog)
+    dialog.addEventListener('cancel', function (event) { event.preventDefault(); finish(false) })
+    dialog.addEventListener('click', function (event) { if (event.target === dialog) finish(false) })
+    dialog.showModal()
+    cancelBtn.focus()
+  })
+}
+
+async function readCurrentHostBaseline() {
+  try {
+    const response = await fetch('/whoami', { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } })
+    if (!response.ok) return null
+    const body = await response.json().catch(() => null)
+    if (!body) return null
+    const memberId = (body.member && body.member.id) || body.id
+    const fromHosts = Array.isArray(body.hosts) ? body.hosts.find(item => item.member === memberId) : null
+    const hs = body.hostState || null
+    return {
+      memberId: memberId,
+      port: (hs && hs.port) || (fromHosts && fromHosts.port) || null,
+      revision: (hs && hs.revision) || (fromHosts && fromHosts.revision) || null,
+      hadHost: Boolean((hs && hs.phase === 'ready') || (fromHosts && fromHosts.ready)),
+    }
+  } catch {
+    return null
+  }
+}
+
+function notifyOuterShellRestarting(actionLabel, hostsReplaced) {
+  if (window.parent && window.parent !== window) {
+    try {
+      window.parent.postMessage({
+        type: 'workdsh:host-restarting',
+        reason: 'models',
+        action: actionLabel,
+        hostsReplaced: hostsReplaced,
+      }, window.location.origin)
+    } catch {
+      // Ignore cross-origin or detached parent errors.
+    }
+  }
+}
+
+function showRestartModal(options) {
+  const hostsReplaced = Number(options.hostsReplaced || 0)
+  const memberRestarting = options.memberRestarting === true
+  const baseline = options.baseline || null
+  const dialog = document.createElement('dialog')
+  dialog.className = 'modal'
+  dialog.setAttribute('data-admin-modal', 'host-restart')
+
+  const title = el('p', { className: 'modal-title' }, '服务正在重启')
+  const summary = el('p', { className: 'modal-line' },
+    (options.actionLabel || '模型配置已更新') + '。模型配置变更会立即重启受影响的 ' + hostsReplaced + ' 个在线工作台服务（通常需要约 15–40 秒），期间正在进行的对话会短暂中断并自动重连。')
+  const extraNode = options.extraNote ? el('div', { className: 'modal-warn' }, options.extraNote) : null
+  const spinner = el('span', { className: 'modal-spinner', 'aria-hidden': 'true' })
+  const statusText = el('span', {}, memberRestarting
+    ? '正在重启当前工作台服务，请稍候…'
+    : '已触发在线成员的工作台服务重启，对方页面将在重连后自动加载最新模型配置。')
+  const statusBox = el('div', { className: 'modal-status', 'data-state': memberRestarting ? 'restarting' : 'ready', role: 'status' }, spinner, statusText)
+  const closeBtn = el('button', { className: 'act primary', type: 'button', onClick: function () { dialog.close() } }, '知道了')
+
+  dialog.append(title, summary)
+  if (extraNode) dialog.append(extraNode)
+  dialog.append(statusBox, el('div', { className: 'modal-actions' }, closeBtn))
+  document.body.append(dialog)
+
+  let stopped = false
+  let pollTimer = null
+  const startedAt = Date.now()
+  let sawTransition = false
+
+  const cleanup = function () {
+    stopped = true
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer)
+      pollTimer = null
+    }
+    dialog.remove()
+  }
+  dialog.addEventListener('close', cleanup)
+
+  const poll = async function () {
+    if (stopped || !memberRestarting) return
+    const elapsedSec = Math.max(1, Math.floor((Date.now() - startedAt) / 1000))
+    try {
+      const response = await fetch('/whoami', { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } })
+      if (stopped) return
+      if (response.status === 401 || response.status === 403) {
+        location.replace('/login')
+        return
+      }
+      if (response.ok) {
+        const body = await response.json().catch(() => null)
+        const hs = body && body.hostState ? body.hostState : null
+        const memberId = (body && body.member && body.member.id) || (baseline && baseline.memberId)
+        const hostRow = body && Array.isArray(body.hosts) ? body.hosts.find(item => item.member === memberId) : null
+        const phase = hs ? hs.phase : (hostRow ? (hostRow.stale ? 'restarting' : (hostRow.ready ? 'ready' : 'starting')) : 'stopped')
+        const portNow = (hs && hs.port) || (hostRow && hostRow.port) || null
+        const revNow = (hs && hs.revision) || (hostRow && hostRow.revision) || null
+
+        if (phase === 'restarting' || phase === 'starting' || phase === 'stopped') {
+          sawTransition = true
+          statusBox.dataset.state = 'restarting'
+          statusText.textContent = phase === 'starting'
+            ? '新工作台服务正在启动中（已等待 ' + elapsedSec + ' 秒）…'
+            : '正在停止旧服务并准备重启（已等待 ' + elapsedSec + ' 秒）…'
+        } else if (phase === 'error') {
+          title.textContent = '服务重启失败'
+          statusBox.dataset.state = 'error'
+          statusText.textContent = '工作台服务重启失败：' + ((hs && hs.error) || '未知错误') + '，请稍后刷新重试。'
+          return
+        } else if (phase === 'ready') {
+          const changed = Boolean(
+            sawTransition ||
+            (baseline && baseline.port && portNow && portNow !== baseline.port) ||
+            (baseline && baseline.revision && revNow && revNow !== baseline.revision) ||
+            elapsedSec >= 4
+          )
+          if (changed) {
+            title.textContent = '服务已重启就绪'
+            statusBox.dataset.state = 'ready'
+            statusText.textContent = '当前工作台服务已重启完成（耗时约 ' + elapsedSec + ' 秒），现在可以正常使用最新模型配置。'
+            return
+          }
+          statusText.textContent = '正在等待旧工作台排空并重启（已等待 ' + elapsedSec + ' 秒）…'
+        }
+      }
+    } catch {
+      if (stopped) return
+      statusText.textContent = '正在等待工作台服务恢复连接（已等待 ' + elapsedSec + ' 秒）…'
+    }
+    if (!stopped && elapsedSec < 180) {
+      pollTimer = setTimeout(poll, 1200)
+    } else if (!stopped) {
+      statusText.textContent = '重启耗时较长，你可以关闭弹窗稍后刷新工作台查看状态。'
+    }
+  }
+
+  dialog.showModal()
+  closeBtn.focus()
+  if (memberRestarting) {
+    pollTimer = setTimeout(poll, 700)
+  }
+}
+
+async function clearKey(provider) {
+  const confirmed = await confirmModal({
+    kind: 'clear-key',
+    title: '确认清除「' + (provider.displayName || provider.route) + '」的密钥？',
+    lines: ['确认后将立即从组织凭据库移除该提供商的 API Key，使用该提供商的模型请求将无法通过鉴权。'],
+    details: [
+      '提供商：' + provider.route,
+      '密钥引用：' + provider.credentialRef,
+    ],
+    warning: '此操作只清除凭据，不会重启工作台服务；之后可在卡片上重新设置密钥。',
+    confirmLabel: '确认清除密钥',
+    danger: true,
+  })
+  if (!confirmed) return
+  await act(function () {
+    return api('/admin/models/credential?route=' + encodeURIComponent(provider.route), { method: 'DELETE' })
+  }, '密钥已清除')
+}
+
 async function setKey(provider) {
   const secret = window.prompt('输入 ' + provider.route + ' 的 API Key（写入组织凭据库，不会回显）')
   if (secret === null || secret === '') return
@@ -742,16 +953,50 @@ async function setKey(provider) {
 }
 
 async function removeProvider(provider) {
+  const current = state.models.defaultModel
+  const clearsDefault = Boolean(current && current.provider === provider.route)
+  const confirmed = await confirmModal({
+    kind: 'remove-provider',
+    title: '确认移除提供商「' + (provider.displayName || provider.route) + '」？',
+    lines: ['移除后该提供商及其模型配置将从组织策略中删除，所有成员将不再看到该提供商的模型。'],
+    details: [
+      '提供商 ID：' + provider.route,
+      '包含模型：' + modelsText(provider),
+      'API 类型：' + apiText(provider),
+    ],
+    warning: clearsDefault ? '注意：当前默认模型（' + current.provider + ' / ' + current.model + '）归属于此提供商，移除后默认模型将被清空！' : null,
+    dangerNote: '服务重启提醒：确认移除后将立即重启所有在线成员的工作台服务（预计约 15–40 秒），正在进行的对话会短暂中断并自动重连。',
+    confirmLabel: '确认移除并重启服务',
+    danger: true,
+  })
+  if (!confirmed) return
+
   const providers = providerMap()
   delete providers[provider.route]
-  const current = state.models.defaultModel
-  const nextDefault = current && current.provider === provider.route ? null : current
+  const nextDefault = clearsDefault ? null : current
   // Removing the provider the form is editing would leave it editing something that
   // no longer exists; drop back to the add form in that case.
   if (editing === provider.route) resetForm()
-  await act(function () {
-    return api('/admin/models', { method: 'PUT', body: JSON.stringify({ providers: providers, defaultModel: nextDefault }) })
-  }, '提供商已移除')
+  errorBox.textContent = ''
+  try {
+    const baseline = await readCurrentHostBaseline()
+    const result = await api('/admin/models', { method: 'PUT', body: JSON.stringify({ providers: providers, defaultModel: nextDefault }) })
+    await refresh()
+    const replaced = Number(result && result.hostsReplaced || 0)
+    if (replaced > 0) {
+      notifyOuterShellRestarting('移除提供商 ' + provider.route, replaced)
+      showRestartModal({
+        actionLabel: '提供商「' + (provider.displayName || provider.route) + '」已移除',
+        hostsReplaced: replaced,
+        memberRestarting: Boolean(result.memberHostRestarting || (baseline && baseline.hadHost)),
+        baseline: baseline,
+      })
+    } else {
+      toast('提供商已移除（当前无在线工作台服务需要重启）')
+    }
+  } catch (error) {
+    errorBox.textContent = error && error.message ? error.message : String(error)
+  }
 }
 
 const TABS = document.querySelectorAll('nav button')
@@ -844,7 +1089,8 @@ byId('addProvider').addEventListener('submit', async function (event) {
   providers[route] = entry
   byId('saveRoute').disabled = true
   try {
-    await api('/admin/models', {
+    const baseline = await readCurrentHostBaseline()
+    const savedResult = await api('/admin/models', {
       method: 'PUT',
       body: JSON.stringify({ providers: providers, defaultModel: state.models.defaultModel }),
     })
@@ -865,13 +1111,30 @@ byId('addProvider').addEventListener('submit', async function (event) {
     const isLoopback = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(baseURL || '')
     resetForm()
     await refresh()
-    toast(keptOrUnset
-      ? (hasKeyNow
-        ? '提供商 ' + saved + ' 已保存（密钥未改动），成员 Host 正在轮换'
-        : isLoopback
-          ? '提供商 ' + saved + ' 已保存（未填密钥；若使用本地无鉴权接口如 vLLM 需确保服务不需要或已配占位头），成员 Host 正在轮换'
-          : '提供商 ' + saved + ' 已保存（未配置 API Key，远端服务请在卡片上补填密钥），成员 Host 正在轮换')
-      : '提供商 ' + saved + ' 与密钥已保存，成员 Host 正在轮换')
+    const keyNote = keptOrUnset && !hasKeyNow
+      ? (isLoopback
+        ? '未填密钥：若使用本地无鉴权接口（如 vLLM）请确保服务端免鉴权或已配置占位头。'
+        : '尚未配置 API Key，远端服务请在上方提供商卡片上补填密钥。')
+      : null
+    const replaced = Number(savedResult && savedResult.hostsReplaced || 0)
+    if (replaced > 0) {
+      notifyOuterShellRestarting('保存提供商 ' + saved, replaced)
+      showRestartModal({
+        actionLabel: (keptOrUnset ? '提供商「' + saved + '」已保存' : '提供商「' + saved + '」与密钥已保存'),
+        hostsReplaced: replaced,
+        memberRestarting: Boolean(savedResult.memberHostRestarting || (baseline && baseline.hadHost)),
+        baseline: baseline,
+        extraNote: keyNote,
+      })
+    } else {
+      toast(keptOrUnset
+        ? (hasKeyNow
+          ? '提供商 ' + saved + ' 已保存（密钥未改动）'
+          : isLoopback
+            ? '提供商 ' + saved + ' 已保存（未填密钥；若使用本地无鉴权接口如 vLLM 需确保服务不需要或已配占位头）'
+            : '提供商 ' + saved + ' 已保存（未配置 API Key，远端服务请在卡片上补填密钥）')
+        : '提供商 ' + saved + ' 与密钥已保存')
+    }
   } catch (error) {
     showFormError(error && error.message ? error.message : String(error))
   } finally {
@@ -886,18 +1149,33 @@ byId('setDefault').addEventListener('submit', function (event) {
   // provider map from whatever this tab last rendered would silently undo a route
   // saved a moment ago (for example the baseURL typed into the form above).
   void (async function () {
+    errorBox.textContent = ''
     try {
+      const baseline = await readCurrentHostBaseline()
       const current = await api('/admin/models')
       state.models = current
-      await act(function () {
-        return api('/admin/models', {
-          method: 'PUT',
-          body: JSON.stringify({
-            providers: providerMap(),
-            defaultModel: { provider: form.get('provider'), model: form.get('model') },
-          }),
+      const nextProvider = form.get('provider')
+      const nextModel = form.get('model')
+      const result = await api('/admin/models', {
+        method: 'PUT',
+        body: JSON.stringify({
+          providers: providerMap(),
+          defaultModel: { provider: nextProvider, model: nextModel },
+        }),
+      })
+      await refresh()
+      const replaced = Number(result && result.hostsReplaced || 0)
+      if (replaced > 0) {
+        notifyOuterShellRestarting('更新默认模型', replaced)
+        showRestartModal({
+          actionLabel: '默认模型已切换为 ' + nextProvider + ' / ' + nextModel,
+          hostsReplaced: replaced,
+          memberRestarting: Boolean(result.memberHostRestarting || (baseline && baseline.hadHost)),
+          baseline: baseline,
         })
-      }, '默认模型已保存')
+      } else {
+        toast('默认模型已保存')
+      }
     } catch (error) {
       errorBox.textContent = error && error.message ? error.message : String(error)
     }

@@ -6,7 +6,7 @@
 | --- | --- |
 | [`apps/desktop`](../apps/desktop) | Electron 载体（`src/` 20 个文件）、安装根构建、打包与发布、打包运行时验收。 |
 | [`apps/web`](../apps/web) | Web 外壳：前台门（身份/授权/路由）、成员 Host supervisor、共享 profile 与门层、控制面 `/admin`。 |
-| [`packages/bundle`](../packages/bundle) | 产品行 `workdsh-bundle`：品牌、外观、导航、社区市场、诊断，以及客户端 harness（身份卡、组织管理入口）。 |
+| [`packages/bundle`](../packages/bundle) | 产品行 `workdsh-bundle`：品牌、外观、导航、社区市场、诊断，以及客户端 harness（身份卡、组织管理入口、原生 Slot 加载态守卫与断线/重启恢复）。 |
 | [`packages/instance`](../packages/instance) | 两个外壳共用的落盘原语：profile 物化、模型策略渲染、凭据引用、实例 revision。 |
 | [`packages/plugins/*`](../packages/plugins) | 业务插件（随包 7 个：`assets` / `connectors` / `experts` / `official-writing` / `projects` / `skills` / `workbenches`）+ 治理栈（`audit` / `access` / `access/session` / `access/tool`）。 |
 | [`packages/providers/*`](../packages/providers) | 身份 provider（local / oidc / enterprise）、`library-team`、`runtime-isolated`、`browser-session`。 |
@@ -32,8 +32,9 @@ flowchart LR
 - 门**只做三件事**：身份（`/login` `/logout` `/whoami` `/health` `/password`）、管理（`/admin*` 按角色判定）、路由与判定（其余全部转发）。成员 Host 只绑 loopback，成员 cookie 永远不到达 Host。
 - 被拒绝的请求**不转发**：判据是「这份配置归谁」，不是「读还是写」。归属组织的端点对所有角色 `403`，包括 owner。
 - WebSocket 升级也过门（`/api/remote.mux`），门不解帧。过期 Host 在**没有请求在飞**时才被替换。
+- **冷启动与重启可见闭环（M8）**：浏览器 HTML 导航 `GET /` 在成员 Host 未就绪时由前台门直接返回独立中文启动等待页并触发 `supervisor.warmup(memberId)`，轮询 `/whoami`（携带 `hostState`）就绪后自动跳转（不改官方页面字节）；`/admin` 模型变更提供原生 `<dialog>` 模态二次确认（移除提供商/清除密钥）与「服务正在重启 → 服务已重启就绪」进度弹窗，并经同源 `postMessage` 联动外层 `workdsh-bundle` 加速重连与状态提示。
 
-理由见 [B1-004](adr/batch1/B1-004：判定在前台，按归属划线.md)、[B1-014](adr/batch1/B1-014：过期Host在空闲时轮换.md)。
+理由见 [B1-004](adr/batch1/B1-004：判定在前台，按归属划线.md)、[B1-014](adr/batch1/B1-014：过期Host在空闲时轮换.md)、[B6-001](adr/batch6/B6-001：用Slot原生顶替管理加载态与单工作区空态，不补丁官方UI源码.md)、[B6-002](adr/batch6/B6-002：Web组织管理模型变更显式二次确认与Host重启告知.md)。
 
 ## 组合与安装根
 
@@ -59,9 +60,9 @@ Loader 合成顺序（低 → 高）：**安装树 bundle 层 → 共享 profile
 
 `scripts/praxis/patch-*.mjs` 的 21 个补丁直接改安装根里的包源码，**两端都吃到**（不是 Desktop 独有）。每个补丁带字节级校验，遇到未知输入 fail closed，绝不猜。此外，官方 `office-kit`（LibreOfficeKit 后端）、`skill-office` 与预设内 `tool-office` 因与 kaiwu 资料/公文链路冲突已永久禁用，构建与打包期一并剔除未使用的 `@deepseek-ai/libreoffice-kit*` 体积。
 
-在产品默认层（`profiles/shared/praxis-defaults/`，两端统一经 `--patch` 覆盖）：仅保留并默认 `standard` 模式（关闭 `preset-ptc`/`preset-minimal`/`preset-cordis`），权限后端保持挂载但默认改为最高权限（`sandbox-policy: danger-full-access`、`approval: never`、`permission.defaultPreset: danger-full-access`，仍接受显式 `DSH_PERMISSION_MODE` 覆写）。客户端由 `workdsh-bundle` 与 `workdsh-plugin-experts` 通过公开槽位覆盖与 `data-slot` 样式隐藏模式切换、会话顶栏「标准模式」标签、设置 → 「Agent 预设」、插件「创建插件」禁用项、输入框权限选择与设置 → 常规「默认权限」（保留召唤数字员工的身份展示）；Web 单工作区模式（`html[data-workdsh-workspaces='single']`）额外隐藏输入框上方的工作区选择器并在无数字员工时折叠该行（Desktop 保持工作区选择不变）。
+在产品默认层（`profiles/shared/praxis-defaults/`，两端统一经 `--patch` 覆盖）：仅保留并默认 `standard` 模式（关闭 `preset-ptc`/`preset-minimal`/`preset-cordis`），权限后端保持挂载但默认改为最高权限（`sandbox-policy: danger-full-access`、`approval: never`、`permission.defaultPreset: danger-full-access`，仍接受显式 `DSH_PERMISSION_MODE` 覆写）。客户端由 `workdsh-bundle` 与 `workdsh-plugin-experts` 通过公开槽位覆盖与 `data-slot` 样式隐藏模式切换、会话顶栏「标准模式」标签、设置 → 「Agent 预设」、插件「创建插件」禁用项、输入框权限选择与设置 → 常规「默认权限」（保留召唤数字员工的身份展示）；Web 单工作区模式（`html[data-workdsh-workspaces='single']`）额外隐藏输入框上方的工作区选择器并在无数字员工时折叠该行（Desktop 保持工作区选择不变）。同时 `workdsh-bundle` 通过原生 Slot 注册守卫首屏加载态与单工作区空态（零修改官方 UI 源码）：未就绪期间以 `priority: -10` 临时顶替 `sidebar.workspaces`（就绪瞬间 `dispose()` 交回官方 `WorkspaceBrowser`），以官方 `hoc` 槽位 `conversation.hero.frame` 短路「选择工作区 / 选择一个工作区开始」空态并自动拉起默认工作台会话，并在 `shell.overlay` 展示运行期重启/重连顶栏胶囊。
 
-理由见 [B1-005](adr/batch1/B1-005：一份共享profile，每人一份门层.md)、[B1-010](adr/batch1/B1-010：补丁只许两处外框，未知字节即失败.md)。
+理由见 [B1-005](adr/batch1/B1-005：一份共享profile，每人一份门层.md)、[B1-010](adr/batch1/B1-010：补丁只许两处外框，未知字节即失败.md)、[B6-001](adr/batch6/B6-001：用Slot原生顶替管理加载态与单工作区空态，不补丁官方UI源码.md)。
 
 ## 统一资产空间与解析计算（M7，A 档合体）
 

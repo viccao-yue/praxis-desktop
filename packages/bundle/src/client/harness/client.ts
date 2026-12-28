@@ -19,6 +19,7 @@ import { AgentBrowserPage, agentBrowserKind, readAgentBrowserFrame } from '../co
 import { installIdentityCard, installOrgAdmin } from './org-admin.js';
 import { installDoorRecovery } from './door-recovery.js';
 import { installSingleWorkspace } from './single-workspace.js';
+import { installWorkbenchReadiness } from './workbench-readiness.js';
 import { installDiagramFence } from '../components/DiagramFence.js';
 
 declare module '@deepseek-ai/cordis' {
@@ -208,6 +209,8 @@ export function apply(ctx: Context): void {
   installIdentityCard(ctx);
   // Web only: one workspace per member, so the workspace grouping is not shown.
   installSingleWorkspace();
+  // Both shells: native Slot loading gate for sidebar & main hero, plus restart/reconnect banner.
+  installWorkbenchReadiness(ctx);
   // Web only: detect front-door restart/session expiry during disconnect and redirect or reconnect cleanly.
   installDoorRecovery(ctx);
   // Inline Mermaid diagram rendering for ```mermaid-ref and ```mermaid fences.

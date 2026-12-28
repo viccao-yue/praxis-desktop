@@ -12,6 +12,7 @@ import { createServer, request as httpRequest } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { adminConsoleScript } from '../src/admin-console.mjs'
 import { createAuditLog } from '../src/audit.mjs'
 import { bootstrapPending, readBootstrap, seedOwner } from '../src/bootstrap.mjs'
 import { instanceLayout } from '../src/instance.mjs'
@@ -65,12 +66,33 @@ async function startInstance(options = {}) {
   const hostPort = Number(new URL(hostOrigin).port)
 
   const stopped = []
+  const warmed = []
+  let invalidateCount = 0
+  let hostReady = options.hostReady !== false
+  let hostPhase = hostReady ? 'ready' : 'stopped'
+  let activeHosts = options.activeHosts ?? []
   const supervisor = {
     ensure: async memberId => ({ port: hostPort, cookie: `dsh-host=${memberId}`, release: () => {} }),
     stop: memberId => stopped.push(memberId),
     shutdown: () => {},
-    invalidate: () => 0,
-    status: () => [],
+    invalidate: () => {
+      invalidateCount += 1
+      return activeHosts.filter(h => h.ready).length
+    },
+    ...(options.bootGate === true
+      ? {
+          isReady: () => hostReady,
+          warmup: memberId => {
+            warmed.push(memberId)
+            return Promise.resolve(true)
+          },
+          memberState: memberId => {
+            const row = activeHosts.find(h => h.member === memberId)
+            return { phase: hostPhase, ...(row?.port ? { port: row.port } : {}), ...(row?.revision ? { revision: row.revision } : {}) }
+          },
+        }
+      : {}),
+    status: () => activeHosts,
     revision: () => 'test',
   }
 
@@ -90,6 +112,13 @@ async function startInstance(options = {}) {
     origin,
     seen,
     stopped,
+    warmed,
+    setHostState: (next) => {
+      if (next.ready !== undefined) hostReady = next.ready
+      if (next.phase !== undefined) hostPhase = next.phase
+      if (next.activeHosts !== undefined) activeHosts = next.activeHosts
+    },
+    getInvalidateCount: () => invalidateCount,
     bootstrap,
     async close() {
       await new Promise(resolve => door.close(resolve))
@@ -1116,6 +1145,86 @@ test('front door exposes non-cacheable bootId on /health and /whoami and honors 
     const suspendedWho = await bob.get('/whoami')
     assert.equal(suspendedWho.status, 403)
     assert.equal(suspendedWho.body.error, 'suspended')
+  } finally {
+    await instance.close()
+  }
+})
+
+test('M8: browser GET / shows host booting waiting page until ready, /whoami exposes hostState, and model writes warm up acting admin', async () => {
+  const instance = await startInstance({
+    bootGate: true,
+    hostReady: false,
+    activeHosts: [],
+  })
+  const owner = client(instance.origin)
+  try {
+    await setPassword(owner, instance.bootstrap.member, instance.bootstrap.otp, OWNER_PASSWORD)
+
+    // 1. Browser HTML navigation to `/` while member Host is not ready gets immediate waiting page + background warmup.
+    const bootRes = await fetch(`${instance.origin}/`, {
+      redirect: 'manual',
+      headers: {
+        cookie: owner.cookieHeader(),
+        accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+        'sec-fetch-dest': 'document',
+      },
+    })
+    assert.equal(bootRes.status, 200)
+    assert.equal(bootRes.headers.get('cache-control'), 'no-store')
+    const bootHtml = await bootRes.text()
+    assert.match(bootHtml, /data-praxis-host-booting="true"/)
+    assert.match(bootHtml, /正在启动工作台/)
+    assert.deepEqual(instance.warmed, ['owner'])
+    assert.equal(instance.seen.length, 0, 'waiting page never hits the member host')
+
+    // Non-HTML probe (`*/*`) still routes straight through `ensure` without waiting page interference.
+    const probeRes = await owner.get('/')
+    assert.equal(probeRes.status, 200)
+    assert.equal(probeRes.body.reachedHost, true)
+
+    // 2. `/whoami` exposes `hostState`.
+    const whoStopped = await owner.get('/whoami')
+    assert.equal(whoStopped.status, 200)
+    assert.equal(whoStopped.body.hostState.phase, 'stopped')
+
+    // 3. Once Host becomes ready, browser HTML navigation forwards directly to the member Host.
+    instance.setHostState({
+      ready: true,
+      phase: 'ready',
+      activeHosts: [{ member: 'owner', port: 39400, ready: true, revision: 'rev-1', stale: false, unary: 0, streams: 1 }],
+    })
+    const readyRes = await fetch(`${instance.origin}/`, {
+      redirect: 'manual',
+      headers: {
+        cookie: owner.cookieHeader(),
+        accept: 'text/html',
+        'sec-fetch-dest': 'document',
+      },
+    })
+    assert.equal(readyRes.status, 200)
+    const readyBody = await readyRes.json()
+    assert.equal(readyBody.reachedHost, true)
+
+    // 4. PUT /admin/models invalidates online hosts, warms up the acting admin's host, and reports memberHostRestarting.
+    instance.warmed.length = 0
+    const saved = await owner.put('/admin/models', {
+      providers: { deepseek: { apiKeyEnv: 'DEEPSEEK_API_KEY', displayName: 'DeepSeek' } },
+      defaultModel: { provider: 'deepseek', model: 'deepseek-flash' },
+    })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.body.hostsReplaced, 1)
+    assert.equal(saved.body.memberHostRestarting, true)
+    assert.equal(instance.getInvalidateCount(), 1)
+    assert.deepEqual(instance.warmed, ['owner'])
+
+    // 5. Admin console inline script parses cleanly and wires confirmModal + showRestartModal + postMessage.
+    const script = adminConsoleScript()
+    assert.doesNotThrow(() => new Function(script))
+    assert.match(script, /function confirmModal\(/)
+    assert.match(script, /function showRestartModal\(/)
+    assert.match(script, /workdsh:host-restarting/)
+    assert.match(script, /确认移除并重启服务/)
+    assert.match(script, /确认清除密钥/)
   } finally {
     await instance.close()
   }

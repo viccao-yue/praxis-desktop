@@ -105,6 +105,8 @@ export function createSupervisor(options) {
    */
   const hosts = new Map()
   const starting = new Map()
+  const pendingWarmup = new Set()
+  const lastErrors = new Map()
   let nextPort = portBase
   let closing = false
 
@@ -180,14 +182,18 @@ export function createSupervisor(options) {
   const stop = memberId => {
     const host = hosts.get(memberId)
     hosts.delete(memberId)
-    if (host === undefined) return
-    host.ready = false
-    try {
-      host.child.kill()
-    } catch {
-      // Already gone.
+    if (host !== undefined) {
+      host.ready = false
+      try {
+        host.child.kill()
+      } catch {
+        // Already gone.
+      }
+      log('stop', { member: memberId, port: host.port })
     }
-    log('stop', { member: memberId, port: host.port })
+    if (!closing && pendingWarmup.delete(memberId)) {
+      queueMicrotask(() => { void startWarmup(memberId) })
+    }
   }
 
   /**
@@ -362,8 +368,16 @@ export function createSupervisor(options) {
     }
     const pending = starting.get(memberId)
     if (pending === undefined) {
+      lastErrors.delete(memberId)
       const startingPromise = spawnWithBreaker(memberId)
-        .then(host => lease(host))
+        .then(host => {
+          lastErrors.delete(memberId)
+          return lease(host)
+        })
+        .catch(error => {
+          lastErrors.set(memberId, { at: Date.now(), message: String(error?.message ?? error) })
+          throw error
+        })
         .finally(() => starting.delete(memberId))
       starting.set(memberId, startingPromise)
       return startingPromise
@@ -408,8 +422,63 @@ export function createSupervisor(options) {
 
   const shutdown = () => {
     closing = true
+    pendingWarmup.clear()
     clearInterval(timer)
     for (const memberId of [...hosts.keys()]) stop(memberId)
+  }
+
+  const isReady = memberId => {
+    const host = hosts.get(memberId)
+    return host !== undefined && host.ready === true && host.stale !== true
+  }
+
+  const startWarmup = async memberId => {
+    if (closing || isReady(memberId)) return false
+    try {
+      const target = await ensure(memberId)
+      target.release()
+      return true
+    } catch (error) {
+      log('warmup-failed', { member: memberId, error: String(error?.message ?? error) })
+      return false
+    }
+  }
+
+  /**
+   * Ensure a member host boots in the background without blocking the caller.
+   *
+   * If a stale host is still draining before `sweep` stops it, defer startup until
+   * `stop()` clears the stale slot so warmup always spawns the fresh revision.
+   */
+  const warmup = memberId => {
+    if (closing) return Promise.resolve(false)
+    const host = hosts.get(memberId)
+    if (host !== undefined && host.ready === true && host.stale !== true) return Promise.resolve(false)
+    if (host !== undefined && host.stale === true) {
+      pendingWarmup.add(memberId)
+      setTimeout(sweep, 0).unref()
+      return Promise.resolve(true)
+    }
+    void startWarmup(memberId)
+    return Promise.resolve(true)
+  }
+
+  const memberState = memberId => {
+    const host = hosts.get(memberId)
+    if (host !== undefined) {
+      if (host.stale === true) {
+        return { phase: 'restarting', port: host.port, revision: host.revision }
+      }
+      if (host.ready === true) {
+        return { phase: 'ready', port: host.port, revision: host.revision }
+      }
+      return { phase: 'starting', port: host.port, revision: host.revision }
+    }
+    if (pendingWarmup.has(memberId)) return { phase: 'restarting' }
+    if (starting.has(memberId)) return { phase: 'starting' }
+    const failure = lastErrors.get(memberId)
+    if (failure !== undefined) return { phase: 'error', error: failure.message, at: failure.at }
+    return { phase: 'stopped' }
   }
 
   /**
@@ -445,6 +514,9 @@ export function createSupervisor(options) {
     stop,
     shutdown,
     invalidate,
+    isReady,
+    warmup,
+    memberState,
     idleMs,
     revision: revisionOf,
     status: () => [...hosts].map(([memberId, host]) => ({ member: memberId, port: host.port, ready: host.ready, revision: host.revision, stale: host.stale === true, unary: host.unary, streams: host.streams })),

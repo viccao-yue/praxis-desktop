@@ -56,8 +56,12 @@ p.sub{margin:0 0 1.4rem;color:#93a0b8;font-size:.9rem}
 label{display:block;margin:.9rem 0 .3rem;font-size:.85rem;color:#93a0b8}
 input,select,button{width:100%;box-sizing:border-box;padding:.6rem .7rem;border-radius:9px;border:1px solid #2a3040;background:#0f1115;color:inherit;font:inherit}
 button{margin-top:1.3rem;background:#2f6fed;border-color:#2f6fed;font-weight:600;cursor:pointer}
+button:disabled{opacity:.65;cursor:wait}
 #error{min-height:1.3rem;margin-top:.8rem;color:#ff8a8a;font-size:.85rem;white-space:pre-wrap}
 p.note{margin:1rem 0 0;color:#7d8798;font-size:.8rem}
+.boot-status{display:flex;align-items:center;gap:.65rem;margin:1rem 0 .4rem;padding:.75rem .9rem;border:1px solid #222839;border-radius:10px;background:#0f1115;font-size:.88rem;color:#cfd8ea}
+.boot-spinner{width:16px;height:16px;border-radius:50%;border:2px solid #2f6fed44;border-top-color:#6ca0ff;flex:none;animation:boot-spin .85s linear infinite}
+@keyframes boot-spin{to{transform:rotate(360deg)}}
 `
 
 /**
@@ -103,7 +107,7 @@ const loginPage = (organization, message) => `<!doctype html>
 <input id="memberId" name="memberId" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="如 李三 或 xiaochen">
 <label for="secret">口令</label>
 <input id="secret" name="secret" type="password" autocomplete="current-password" required>
-<button type="submit">进入</button><div id="error" role="alert">${escapeHtml(message ?? '')}</div>
+<button type="submit" id="loginSubmit">进入</button><div id="error" role="alert">${escapeHtml(message ?? '')}</div>
 </form>
 <p class="note">首次登录请使用启动控制台（或管理员）签发的一次性口令。设定自己的密码之后，该口令立即作废。</p>
 <p class="note">每个成员拥有独立的进程与主目录；组织看不到任何人的会话。</p>
@@ -112,11 +116,26 @@ const loginPage = (organization, message) => `<!doctype html>
 document.getElementById('login').addEventListener('submit', async event => {
   event.preventDefault()
   const form = new FormData(event.currentTarget)
+  const button = document.getElementById('loginSubmit')
+  const errorBox = document.getElementById('error')
   const next = new URLSearchParams(location.search).get('next') || undefined
-  const response = await fetch('/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ memberId: form.get('memberId'), secret: form.get('secret'), next }) })
-  const body = await response.json().catch(() => ({}))
-  if (response.ok) { location.replace(body.redirect || '/'); return }
-  document.getElementById('error').textContent = body.message ?? '登录失败'
+  errorBox.textContent = ''
+  button.disabled = true
+  button.textContent = '正在登录…'
+  try {
+    const response = await fetch('/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ memberId: form.get('memberId'), secret: form.get('secret'), next }) })
+    const body = await response.json().catch(() => ({}))
+    if (response.ok) {
+      button.textContent = '登录成功，正在进入工作台…'
+      location.replace(body.redirect || '/')
+      return
+    }
+    errorBox.textContent = body.message ?? '登录失败'
+  } catch {
+    errorBox.textContent = '网络连接失败，请稍后重试'
+  }
+  button.disabled = false
+  button.textContent = '进入'
 })
 </script></body></html>`
 
@@ -168,6 +187,82 @@ const noticePage = (title, message, status = 200) => `<!doctype html>
 <title>${escapeHtml(title)}</title><style>${PAGE_STYLE}</style></head><body>
 <main><h1>${escapeHtml(title)}</h1><p class="sub">${escapeHtml(message)}</p><p class="note"><a href="/login" style="color:#8fb6ff">回到登录</a></p></main>
 </body></html>`
+
+/**
+ * Front-door waiting page served directly by this process when a browser navigates
+ * to `/` before the member's Host process has finished cold-starting or restarting.
+ * Never modifies official DSH HTML documents (B1-009 / B6-001).
+ */
+const hostBootingPage = (organization, member) => `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>正在启动工作台 — ${escapeHtml(organization)}</title><style>${PAGE_STYLE}</style></head><body>
+<main data-praxis-host-booting="true">
+<h1>正在启动工作台</h1>
+<p class="sub">正在为 <strong>${escapeHtml(member.name ? `${member.name} (${member.id})` : member.id)}</strong> 准备专属工作台服务，首次启动或模型配置变更后通常需要 15–40 秒，就绪后会自动进入。</p>
+<div class="boot-status" role="status"><span class="boot-spinner" id="bootSpinner" aria-hidden="true"></span><span id="bootText">正在启动工作台服务…</span></div>
+<div id="error" role="alert"></div>
+<button type="button" id="bootRetry" hidden>重新尝试</button>
+<p class="note">无需反复刷新页面；服务准备完成后会自动跳转。</p>
+</main>
+<script>
+(() => {
+  const startedAt = Date.now()
+  const textEl = document.getElementById('bootText')
+  const spinnerEl = document.getElementById('bootSpinner')
+  const errorEl = document.getElementById('error')
+  const retryBtn = document.getElementById('bootRetry')
+  retryBtn.addEventListener('click', () => location.reload())
+  let stopped = false
+  const poll = async () => {
+    if (stopped) return
+    const elapsed = Math.max(1, Math.floor((Date.now() - startedAt) / 1000))
+    try {
+      const res = await fetch('/whoami', { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } })
+      if (res.status === 401 || res.status === 403) {
+        stopped = true
+        location.replace('/login')
+        return
+      }
+      if (res.ok) {
+        const body = await res.json().catch(() => ({}))
+        const hs = body.hostState
+        const memberId = body.member?.id || body.id
+        const row = Array.isArray(body.hosts) ? body.hosts.find(h => h.member === memberId) : undefined
+        const phase = hs?.phase ?? (row ? (row.stale ? 'restarting' : (row.ready ? 'ready' : 'starting')) : 'starting')
+        if (phase === 'ready') {
+          stopped = true
+          textEl.textContent = '工作台已就绪，正在进入…'
+          location.replace(location.href)
+          return
+        }
+        if (phase === 'error') {
+          stopped = true
+          spinnerEl.hidden = true
+          textEl.textContent = '工作台启动失败'
+          errorEl.textContent = hs?.error || '成员服务未能正常启动，请点击重试或联系管理员。'
+          retryBtn.hidden = false
+          return
+        }
+        textEl.textContent = phase === 'restarting'
+          ? '正在重启工作台服务以加载最新配置（已等待 ' + elapsed + ' 秒）…'
+          : '正在启动工作台服务（已等待 ' + elapsed + ' 秒）…'
+      }
+    } catch {
+      textEl.textContent = '正在等待服务响应（已等待 ' + elapsed + ' 秒）…'
+    }
+    if (!stopped) setTimeout(poll, 1200)
+  }
+  setTimeout(poll, 600)
+})()
+</script></body></html>`
+
+function isBrowserDocumentNavigation(request) {
+  const accept = String(request?.headers?.accept ?? '').toLowerCase()
+  if (!accept.includes('text/html')) return false
+  const dest = String(request?.headers?.['sec-fetch-dest'] ?? '').toLowerCase()
+  if (dest !== '' && dest !== 'document') return false
+  return true
+}
 
 const isSecureRequest = (request, setting) => {
   if (setting === true) return true
@@ -277,6 +372,7 @@ export function createFrontDoor(options) {
         member: publicMember(member),
         organization: organizationId(),
         hosts: supervisor.status(),
+        ...(typeof supervisor.memberState === 'function' ? { hostState: supervisor.memberState(member.id) } : {}),
         // The shell reads this to decide how much workspace UI it may show; see
         // `apps/web/src/policy.mjs` for the matching refusal.
         workspaces: 'single',
@@ -514,6 +610,22 @@ export function createFrontDoor(options) {
           })
           return
         }
+      }
+
+      // When a browser navigates directly to `/` while the member's Host has not
+      // finished cold-starting or restarting, answer immediately with the front
+      // door's own waiting page and warm up the Host in the background (B6-001).
+      if (
+        (request.method ?? 'GET') === 'GET' &&
+        url.pathname === '/' &&
+        isBrowserDocumentNavigation(request) &&
+        typeof supervisor.isReady === 'function' &&
+        typeof supervisor.warmup === 'function' &&
+        !supervisor.isReady(member.id)
+      ) {
+        void supervisor.warmup(member.id)
+        html(response, 200, hostBootingPage(organizationId(), publicMember(member)), NO_STORE)
+        return
       }
 
       const target = await supervisor.ensure(member.id)
