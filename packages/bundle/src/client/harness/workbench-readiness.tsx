@@ -36,10 +36,12 @@ export interface ReadinessInputs {
   readonly sessionsPhase: 'pending' | 'ready'
   readonly workspacesPhase: 'pending' | 'ready'
   readonly workspacesStreamState: 'loading' | 'idle' | 'error'
+  readonly hasAnySession?: boolean
   readonly hasMainSession: boolean
   readonly activePanelId: string | null
   readonly bootSettled: boolean
-  readonly bootTimedOut: boolean
+  readonly elapsedWaitSec?: number
+  readonly stalled?: boolean
   readonly hostRestarting: boolean
   readonly restartReason?: HostRestartNotice['reason']
   readonly restartAction?: string
@@ -52,13 +54,27 @@ export interface WorkbenchReadinessSnapshot {
   readonly showSidebarLoading: boolean
   readonly showConversationLoading: boolean
   readonly showOverlayBanner: boolean
+  readonly showFallbackActions: boolean
   readonly title: string
   readonly detail: string
 }
 
+const SLOW_LOADING_HINT_SEC = 8
+
 /** Pure state machine deciding which native Slot gates are active. */
 export function computeWorkbenchReadiness(input: ReadinessInputs): WorkbenchReadinessSnapshot {
   const dataReady = input.sessionsPhase === 'ready' && input.workspacesPhase === 'ready'
+  const hasAnySession = input.hasAnySession === true || input.hasMainSession
+  const elapsedSec = typeof input.elapsedWaitSec === 'number' && input.elapsedWaitSec > 0
+    ? Math.floor(input.elapsedWaitSec)
+    : 0
+  const isSlow = elapsedSec >= SLOW_LOADING_HINT_SEC
+  const showFallbackActions = input.stalled === true
+  // Once real history sessions are loaded, release the sidebar immediately so the user
+  // can browse/open any history session instead of waiting on blank-session creation.
+  // For brand-new accounts with 0 sessions, hold the skeleton until the initial blank
+  // session arrives so official WorkspaceBrowser never flashes "暂无会话".
+  const sidebarReady = dataReady && (hasAnySession || input.activePanelId !== null)
 
   if (input.hostRestarting) {
     const title = '工作台服务正在重启'
@@ -69,9 +85,10 @@ export function computeWorkbenchReadiness(input: ReadinessInputs): WorkbenchRead
       phase: 'restarting',
       bootSettled: input.bootSettled,
       hasMainSession: input.hasMainSession,
-      showSidebarLoading: !input.bootSettled,
+      showSidebarLoading: !input.bootSettled && !sidebarReady,
       showConversationLoading: !input.bootSettled,
       showOverlayBanner: input.bootSettled,
+      showFallbackActions: false,
       title,
       detail,
     }
@@ -86,6 +103,7 @@ export function computeWorkbenchReadiness(input: ReadinessInputs): WorkbenchRead
         showSidebarLoading: false,
         showConversationLoading: false,
         showOverlayBanner: true,
+        showFallbackActions: false,
         title: '正在重新连接工作台',
         detail: '与工作台服务的连接已中断，正在自动重新连接，请稍候…',
       }
@@ -97,21 +115,26 @@ export function computeWorkbenchReadiness(input: ReadinessInputs): WorkbenchRead
       showSidebarLoading: false,
       showConversationLoading: false,
       showOverlayBanner: false,
+      showFallbackActions: false,
       title: '',
       detail: '',
     }
   }
 
-  if (input.workspacesStreamState === 'error' || input.bootTimedOut) {
+  // Only surface a hard error screen when DSH genuinely reports a stream failure.
+  if (input.workspacesStreamState === 'error') {
     return {
       phase: 'error',
       bootSettled: false,
       hasMainSession: input.hasMainSession,
-      showSidebarLoading: !dataReady,
+      showSidebarLoading: !sidebarReady,
       showConversationLoading: !input.hasMainSession,
       showOverlayBanner: false,
-      title: input.workspacesStreamState === 'error' ? '工作台数据加载失败' : '工作台初始化超时',
-      detail: '未能完成工作台与会话列表加载，请点击重试或刷新页面。',
+      showFallbackActions: true,
+      title: '工作台数据加载失败',
+      detail: dataReady
+        ? '会话列表已加载，但工作台数据同步失败，请点击重试或刷新页面。'
+        : '未能完成工作台与会话列表加载，请点击重试或刷新页面。',
     }
   }
 
@@ -127,8 +150,13 @@ export function computeWorkbenchReadiness(input: ReadinessInputs): WorkbenchRead
       showSidebarLoading: true,
       showConversationLoading: true,
       showOverlayBanner: false,
+      showFallbackActions,
       title: '正在连接工作台服务…',
-      detail: '正在建立连接并读取账号环境，请稍候…',
+      detail: showFallbackActions
+        ? `连接耗时较长（已等待 ${elapsedSec} 秒），仍在自动重连；你也可以手动重试或刷新页面。`
+        : isSlow
+          ? `正在建立连接并读取账号环境（已等待 ${elapsedSec} 秒），就绪后会自动进入，无需刷新。`
+          : '正在建立连接并读取账号环境，请稍候…',
     }
   }
 
@@ -140,21 +168,36 @@ export function computeWorkbenchReadiness(input: ReadinessInputs): WorkbenchRead
       showSidebarLoading: true,
       showConversationLoading: true,
       showOverlayBanner: false,
+      showFallbackActions,
       title: '正在加载历史会话…',
-      detail: '正在同步工作台与历史会话列表，请稍候…',
+      detail: showFallbackActions
+        ? `历史会话同步耗时较长（已等待 ${elapsedSec} 秒），仍在继续加载；如长时间无变化可尝试重试或刷新。`
+        : isSlow
+          ? `正在同步工作台与历史会话列表（已等待 ${elapsedSec} 秒），完成后会自动显示，无需刷新。`
+          : '正在同步工作台与历史会话列表，请稍候…',
     }
   }
 
   if (!input.hasMainSession) {
+    const canOpenHistory = hasAnySession
     return {
       phase: 'restoring-session',
       bootSettled: false,
       hasMainSession: false,
-      showSidebarLoading: input.activePanelId === null,
+      showSidebarLoading: !sidebarReady,
       showConversationLoading: true,
       showOverlayBanner: false,
+      showFallbackActions,
       title: '正在准备对话环境…',
-      detail: '正在恢复默认工作台并打开会话，请稍候…',
+      detail: showFallbackActions
+        ? (canOpenHistory
+          ? `仍在等待新建对话就绪（已等待 ${elapsedSec} 秒）；你可以先从左侧直接打开历史会话，或手动重新准备。`
+          : `仍在等待工作台对话环境就绪（已等待 ${elapsedSec} 秒）；如长时间无变化可点击重新准备或刷新页面。`)
+        : isSlow
+          ? (canOpenHistory
+            ? `服务冷启动后首次初始化对话环境耗时较长（已等待 ${elapsedSec} 秒），完成后会自动进入，无需刷新；也可以先从左侧打开历史会话。`
+            : `服务冷启动后首次初始化对话环境耗时较长（已等待 ${elapsedSec} 秒），完成后会自动进入，无需刷新。`)
+          : '正在初始化当前会话，请稍候…',
     }
   }
 
@@ -165,6 +208,7 @@ export function computeWorkbenchReadiness(input: ReadinessInputs): WorkbenchRead
     showSidebarLoading: false,
     showConversationLoading: false,
     showOverlayBanner: false,
+    showFallbackActions: false,
     title: '',
     detail: '',
   }
@@ -172,6 +216,7 @@ export function computeWorkbenchReadiness(input: ReadinessInputs): WorkbenchRead
 
 interface WorkspaceListSnapshot {
   readonly items: readonly { readonly workspaceId: string; readonly sessionIds?: readonly string[] }[]
+  readonly archivedSessionIds?: readonly string[]
   readonly phase: 'pending' | 'ready'
   readonly state: 'loading' | 'idle' | 'error'
   readonly error: unknown
@@ -510,6 +555,16 @@ export function ConversationLoadingFrame(props: {
         <span className="wd-ready-spinner wd-ready-spinner-lg" aria-hidden="true" />
         <p className="wd-conv-load-title">{title}</p>
         <p className="wd-conv-load-detail">{detail}</p>
+        {readiness.showConversationLoading && readiness.showFallbackActions ? (
+          <div className="wd-conv-load-actions">
+            <button type="button" className="wd-ready-btn" onClick={props.retrySession}>
+              重新准备
+            </button>
+            <button type="button" className="wd-ready-btn" onClick={props.reloadPage}>
+              刷新页面
+            </button>
+          </div>
+        ) : null}
       </div>
     </div>
   )
@@ -541,8 +596,9 @@ export function ConnectionStatusBanner(props: {
   )
 }
 
-const RESTORE_TIMEOUT_MS = 10_000
-const BOOT_OVERALL_TIMEOUT_MS = 35_000
+const SLOW_LOADING_HINT_MS = SLOW_LOADING_HINT_SEC * 1_000
+const BOOT_STALLED_FALLBACK_MS = 90_000
+const WAIT_TICK_MS = 1_000
 
 /**
  * Install the native Slot readiness gate inside `workdsh-client`.
@@ -556,9 +612,11 @@ export function installWorkbenchReadiness(ctx: Context): void {
   let uiWorkspace: UiWorkspaceServiceLike | undefined
 
   let bootSettled = false
-  let bootTimedOut = false
-  let restoreTimer: TimerHandle | undefined
-  let overallTimer: TimerHandle | undefined
+  let waitStartedAt = Date.now()
+  let elapsedWaitSec = 0
+  let stalled = false
+  let waitTickTimer: TimerHandle | undefined
+  let stalledTimer: TimerHandle | undefined
 
   const listeners = new Set<() => void>()
 
@@ -569,15 +627,23 @@ export function installWorkbenchReadiness(ctx: Context): void {
     const panelInfo = (ctx.layout as { panelInfo?: { getSnapshot(): { activePanelId: string | null } } }).panelInfo?.getSnapshot()
     const restart = hostRestartNoticeSource.getSnapshot()
     const hasMain = hasRetainedMainSession(sessions, wsSnap)
+    const archived = new Set(wsSnap?.archivedSessionIds ?? [])
+    const hasAnySession = Boolean(
+      wsSnap?.items.some(ws =>
+        Array.isArray(ws.sessionIds) && ws.sessionIds.some(id => Boolean(sessionSnap.byId[id]) && !archived.has(id)),
+      ),
+    )
     return {
       connectionState: connState,
       sessionsPhase: sessionSnap.phase === 'ready' ? 'ready' : 'pending',
       workspacesPhase: wsSnap?.phase === 'ready' ? 'ready' : 'pending',
       workspacesStreamState: wsSnap?.state ?? 'loading',
+      hasAnySession,
       hasMainSession: hasMain,
       activePanelId: panelInfo?.activePanelId ?? null,
       bootSettled,
-      bootTimedOut,
+      elapsedWaitSec,
+      stalled,
       hostRestarting: restart.active,
       restartReason: restart.reason,
       restartAction: restart.action,
@@ -587,13 +653,13 @@ export function installWorkbenchReadiness(ctx: Context): void {
   let snapshot: WorkbenchReadinessSnapshot = computeWorkbenchReadiness(readInputs())
 
   const clearTimers = () => {
-    if (restoreTimer !== undefined) {
-      cancelTimer(restoreTimer)
-      restoreTimer = undefined
+    if (waitTickTimer !== undefined) {
+      cancelTimer(waitTickTimer)
+      waitTickTimer = undefined
     }
-    if (overallTimer !== undefined) {
-      cancelTimer(overallTimer)
-      overallTimer = undefined
+    if (stalledTimer !== undefined) {
+      cancelTimer(stalledTimer)
+      stalledTimer = undefined
     }
   }
 
@@ -631,42 +697,42 @@ export function installWorkbenchReadiness(ctx: Context): void {
     }
   }
 
+  const scheduleSlowWaitTick = (delayMs: number) => {
+    if (waitTickTimer !== undefined) cancelTimer(waitTickTimer)
+    waitTickTimer = scheduleTimer(() => {
+      waitTickTimer = undefined
+      if (bootSettled) return
+      elapsedWaitSec = Math.max(SLOW_LOADING_HINT_SEC, Math.floor((Date.now() - waitStartedAt) / 1000))
+      reconcile()
+      if (!bootSettled) scheduleSlowWaitTick(WAIT_TICK_MS)
+    }, delayMs)
+  }
+
+  const armBootstrapTimers = () => {
+    clearTimers()
+    waitStartedAt = Date.now()
+    elapsedWaitSec = 0
+    stalled = false
+    scheduleSlowWaitTick(SLOW_LOADING_HINT_MS)
+    stalledTimer = scheduleTimer(() => {
+      stalledTimer = undefined
+      if (!bootSettled) {
+        stalled = true
+        elapsedWaitSec = Math.max(Math.floor(BOOT_STALLED_FALLBACK_MS / 1000), Math.floor((Date.now() - waitStartedAt) / 1000))
+        reconcile()
+      }
+    }, BOOT_STALLED_FALLBACK_MS)
+  }
+
   const reconcile = () => {
     const raw = readInputs()
     const dataReady = raw.sessionsPhase === 'ready' && raw.workspacesPhase === 'ready'
 
     if (!bootSettled && dataReady && raw.hasMainSession) {
       bootSettled = true
-      bootTimedOut = false
+      stalled = false
+      elapsedWaitSec = 0
       clearTimers()
-    } else if (!bootSettled && dataReady && !raw.hasMainSession && restoreTimer === undefined) {
-      restoreTimer = scheduleTimer(() => {
-        restoreTimer = undefined
-        if (bootSettled) return
-        const latest = readInputs()
-        if (latest.hasMainSession) {
-          reconcile()
-          return
-        }
-        if (latest.activePanelId !== null) {
-          bootSettled = true
-          reconcile()
-          return
-        }
-        // Try nudging default session creation once before declaring timeout error.
-        try {
-          startDefaultSession()
-        } catch {
-          // Handled by timeout below.
-        }
-        restoreTimer = scheduleTimer(() => {
-          restoreTimer = undefined
-          if (!bootSettled && !hasRetainedMainSession(sessions, workspaces?.list.getSnapshot())) {
-            bootTimedOut = true
-            reconcile()
-          }
-        }, 4_000)
-      }, RESTORE_TIMEOUT_MS)
     }
 
     const next = computeWorkbenchReadiness(readInputs())
@@ -677,6 +743,7 @@ export function installWorkbenchReadiness(ctx: Context): void {
       next.showSidebarLoading !== snapshot.showSidebarLoading ||
       next.showConversationLoading !== snapshot.showConversationLoading ||
       next.showOverlayBanner !== snapshot.showOverlayBanner ||
+      next.showFallbackActions !== snapshot.showFallbackActions ||
       next.title !== snapshot.title ||
       next.detail !== snapshot.detail
 
@@ -695,7 +762,7 @@ export function installWorkbenchReadiness(ctx: Context): void {
   }
 
   const retrySession = () => {
-    bootTimedOut = false
+    if (!bootSettled) armBootstrapTimers()
     try {
       startDefaultSession()
     } catch {
@@ -732,14 +799,7 @@ export function installWorkbenchReadiness(ctx: Context): void {
     const panelInfo = (ctx.layout as { panelInfo?: { subscribe(fn: () => void): () => void } }).panelInfo
     if (panelInfo) offs.push(panelInfo.subscribe(reconcile))
 
-    overallTimer = scheduleTimer(() => {
-      overallTimer = undefined
-      if (!bootSettled) {
-        bootTimedOut = true
-        reconcile()
-      }
-    }, BOOT_OVERALL_TIMEOUT_MS)
-
+    armBootstrapTimers()
     reconcile()
     return () => {
       clearTimers()
