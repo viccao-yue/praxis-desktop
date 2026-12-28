@@ -13,6 +13,10 @@
       "types": "./dist/formats.d.ts",
       "default": "./dist/formats.js"
     },
+    "./ocr": {
+      "types": "./dist/ocr.d.ts",
+      "default": "./dist/ocr.js"
+    },
     "./decode": {
       "types": "./dist/decode.d.ts",
       "default": "./dist/decode.js"

@@ -45,6 +45,7 @@ import {
 import { forwardHttp, forwardUpgrade } from './proxy.mjs'
 import { COMPOSITION, MEMBER_BUNDLES } from './composition.mjs'
 import { capabilityReport } from './instance.mjs'
+import { createOcrProxy } from './ocr-proxy.mjs'
 import { listSnapshots, profileDigestOf, readBreaker } from './plugins.mjs'
 
 const PAGE_STYLE = `
@@ -284,7 +285,8 @@ export function createFrontDoor(options) {
   const { layout, sessions, supervisor } = options
   const logLine = options.log ?? (() => {})
   const audit = options.audit ?? { record: () => {}, read: () => [] }
-  const admin = options.admin ?? createAdminApi({ layout, sessions, supervisor, audit, log: logLine })
+  const ocrProxy = options.ocrProxy ?? createOcrProxy({ layout, log: logLine })
+  const admin = options.admin ?? createAdminApi({ layout, sessions, supervisor, audit, ocrProxy, log: logLine })
   const secureCookie = options.secureCookie
   const bootId = typeof options.bootId === 'string' && options.bootId ? options.bootId : randomUUID()
 
@@ -553,6 +555,11 @@ export function createFrontDoor(options) {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? '/', 'http://front.door')
     try {
+      // Loopback internal OCR queue proxy authenticated strictly by per-boot host token (B7-003).
+      if (url.pathname.startsWith('/_internal/ocr/')) {
+        await ocrProxy.handleInternal(request, response, url)
+        return
+      }
       const member = memberOf(request)
       if (await controlPlane(request, response, url, member)) return
 
@@ -686,5 +693,6 @@ export function createFrontDoor(options) {
     }
   })
 
+  server.ocrProxy = ocrProxy
   return server
 }

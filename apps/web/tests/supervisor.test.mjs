@@ -204,7 +204,8 @@ test('member host env isolates DSH_AGENTS_HOME and injects shared knowledge stor
     assert.equal(env.DSH_HOME, home)
     assert.equal(env.DSH_AGENTS_HOME, join(home, 'agents'))
     assert.equal(env.WORKDSH_ASSETS_SHARED_ROOT, layout.sharedAssets)
-    assert.equal(env.WORKDSH_ASSETS_CACHE_ROOT, layout.assetsCache)
+    assert.equal(env.WORKDSH_ASSETS_CACHE_ROOT, join(home, 'assets-cache'))
+    assert.equal(env.WORKDSH_ASSETS_TEAM_CACHE_ROOT, layout.assetsCache)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

@@ -5,6 +5,8 @@ import { AssetsPanel } from './client/AssetsPanel.js';
 import { AssetsAssetPicker } from './client/AssetsPicker.js';
 import { AssetsSelectionChips } from './client/AssetsSelectionChips.js';
 import { AssetsAssistantActions, AssetsTurnSources } from './client/AssetsTurnSources.js';
+import { OcrCenterPanel } from './client/OcrCenterPanel.js';
+import { OcrProgressPill } from './client/OcrProgressPill.js';
 import {
   AssetsOriginalSurface,
   createAssetsNativeFileClient,
@@ -31,6 +33,25 @@ function AssetsNavIcon({ size = 20 }: { readonly size?: number }): React.ReactEl
     >
       <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
       <path d="M8 13h8M8 16h5" />
+    </svg>
+  );
+}
+
+function OcrNavIcon({ size = 20 }: { readonly size?: number }): React.ReactElement {
+  return (
+    <svg
+      aria-hidden="true"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2" />
+      <path d="M7 9h10M7 12h10M7 15h6" />
     </svg>
   );
 }
@@ -104,6 +125,44 @@ export function apply(ctx: Context): void {
       slots.register(
         { name: 'sidebar.panellist', id: 'workdsh-assets', label: '资料与知识库', order: 35 },
         AssetsNavIcon,
+      ),
+    ),
+  );
+
+  // Member-private OCR Recognition Center parked under global sidebar 「更多」 (B7-003)
+  ctx.effect(() =>
+    slots.inject('main', () =>
+      slots.register(
+        {
+          name: 'main',
+          key: 'workdsh-ocr-center',
+          inject: () => ({ management }),
+        },
+        OcrCenterPanel,
+      ),
+    ),
+  );
+
+  ctx.effect(() =>
+    slots.inject('sidebar.panellist', () =>
+      slots.register(
+        { name: 'sidebar.panellist', id: 'workdsh-ocr-center', label: 'OCR 识别', order: 36 },
+        OcrNavIcon,
+      ),
+    ),
+  );
+
+  // Floating progress pill shown during B7-002 synchronous chat attachment parsing / OCR waits
+  ctx.effect(() =>
+    slots.inject('shell.overlay', () =>
+      slots.register(
+        {
+          name: 'shell.overlay',
+          id: 'workdsh-ocr-progress',
+          order: 20,
+          inject: () => ({ management }),
+        },
+        OcrProgressPill,
       ),
     ),
   );

@@ -38,11 +38,11 @@ flowchart LR
 
 ## 组合与安装根
 
-- **一份组合**：`profiles/shared/composition.json`（`schemaVersion 1`）= 官方 2 + 产品 7 + 社区目录 16 + extra 1 = **26 个成员 bundle**，另加 `desktopOnlyBundles` 的 `workdsh-enterprise-connection`（安装里共 27 个）。**列表顺序即 patch 链顺序**，是契约的一部分。
+- **一份组合**：`profiles/shared/composition.json`（`schemaVersion 1`）= 官方 2 + 产品 7 + 社区目录 14 + extra 1 = **24 个成员 bundle**，另加 `desktopOnlyBundles` 的 `workdsh-enterprise-connection`（安装里共 25 个；M9 已彻底移除 `dsh-mineru` 与 `dsh-vision-plugin`）。**列表顺序即 patch 链顺序**，是契约的一部分。
 - **一份安装根**：`apps/desktop/build/workdsh-runtime/profiles/kaiwu`。Desktop 打包带上它，Web 用 `WEB_INSTALLATION` 指向它。成员 profile **零 dependencies**，靠官方的安装根锚点解析 bundle，所以 2 GB 级安装树一个字节都不复制。
 - **同步**：开发时只有 `pnpm run runtime`（`scripts/sync-runtime.mjs`）写安装根：按内容指纹只编、只打、只换改过的包，最后核对安装根里每个自有包都是当前源码打出的那个（14 个自有发布包）。发布候选走 `pnpm release:pack`，两者不共用发布目录。
 - **对账闸门**：`scripts/composition-parity.test.mjs` 断言组合与 Desktop 边界常量、与已建安装根、与 DSH 版本三者一致。它同时是「装上了但不在场」的事故防线。
-- 组织只能在 16 个社区目录包上做取舍（`SWITCHABLE_BUNDLES`）；官方组件与 kaiwu 产品是产品本身，要更小就构建更小安装根。
+- 组织只能在 14 个社区目录包上做取舍（`SWITCHABLE_BUNDLES`）；官方组件与 kaiwu 产品是产品本身，要更小就构建更小安装根。
 
 理由见 [B1-006](adr/batch1/B1-006：安装根优先解析，成员profile零依赖.md)、[B1-011](adr/batch1/B1-011：pnpm单工作区，禁用corepack.md)、[B1-012](adr/batch1/B1-012：组合单一来源加对账闸门.md)。
 
@@ -70,8 +70,9 @@ Loader 合成顺序（低 → 高）：**安装树 bundle 层 → 共享 profile
 
 | 层次 | 职责与边界 |
 | --- | --- |
-| `workdsh-asset-core` | 全仓唯一格式注册表（文档 / 表格 / 基础多媒体原件）、MIME 与前端 `accept` 生成器；UTF-8 BOM → 严格 UTF-8 → `gb18030` 统一解码；`safeZip` 防炸弹与路径穿越；无损表格派生（`grid.meta.json` 保留合并区/公式缓存缺失标记 + 只读 `node:sqlite` 镜像，单页读取超限显性拒截断）；`sha256 + kind` 内容寻址不可变派生缓存（临时文件 + 原子 `rename`）与不限页宽的全文读取接口（供索引切分）。 |
-| `attachment-local` 顶替 | 仅经 `cordis.patch.yml` 按 row `id: attachment-local` 覆写官方附件存储（零修改官方源码）。原件 byte-for-byte 落盘，入站按 `sha256 + kind` 幂等自动派生：小文档内联 Markdown、大文档给目录摘要 + `asset_read` 分页读取、表格仅注入结构摘要与句柄，解析失败/加密/扫描件故障开放。 |
+| `workdsh-asset-core` | 全仓唯一格式注册表（文档 / 表格 / 基础多媒体原件，含 OCR 可派生标记）、MIME 与前端 `accept` 生成器；UTF-8 BOM → 严格 UTF-8 → `gb18030` 统一解码；`safeZip` 防炸弹与路径穿越；PDF 页健康度分流（`pdf-triage`：原生文本层 / 扫描件 / 乱码 CMap / 混合页）；`PaddleOcrVlProvider` 离线版面解析适配器、图片纯字节尺寸探针与图文分类器（`text_dominant` / `mixed` / `visual`）、三级优先级去重队列（`P0 > P1 > P2`）与零依赖纯离线 Word（`.docx`）导出器；无损表格派生与只读 `node:sqlite` 镜像；`sha256 + kind` 内容寻址不可变派生缓存与全文读取接口。 |
+| `attachment-local` 顶替 | 仅经 `cordis.patch.yml` 按 row `id: attachment-local` 覆写官方附件存储（零修改官方源码），同时接管 `saveFile` / `saveFileStream` 与 `saveImage` / `saveImages`。原件 byte-for-byte 落盘，入站即按 `sha256 + kind` 投机性预热 P0 派生与离线 OCR；发送消息前在 `agent/pre-step` 同步等待就绪（配 `shell.overlay` 实时进度胶囊与中止支持），并在 `llm/stream` 拦截中为纯文本模型（如 Qwen3.8-27B）改写 `{ type: 'image' }` 为结构化 OCR Markdown 文本、为多模态模型卸载纯文字图原像素（提供 `asset_inspect_image` 逃生舱），避免小模型读原件/浪费上下文。 |
+| 离线 OCR 代理与成员私有识别中心（M9） | Web 端由前台门统一持有组织级 `ocr.yml`（默认启用，凭据落 `credentials.yaml`）并在 `/admin`「文档解析 / OCR」页提供热保存与连通探测（**0 次成员 Host 重启**）；前台暴露 loopback 内部代理 `/_internal/ocr/*` 承载跨成员 `P0 > P1 > P2` 排队与同 `sha256` 去重晋升，成员私有对话缓存（`<DSH_HOME>/assets-cache`）与共享资料库缓存（`<instance>/shared/assets-cache`）物理分离。资料与知识库上传图片与扫描 PDF 非阻塞秒返并走 P2 后台 OCR 入 BM25/向量检索与 `[1]..[m]` 溯源。全局左侧栏「更多 → OCR 识别」提供成员私有历史（`<DSH_HOME>/assets/index/ocr-history.json`）、原件/Markdown 左右对照、复制、`.md`/`.docx` 导出、参数重跑、直接拖拽识别与零重复 OCR 一键沉淀入库。 |
 | 双模表格计算（当前门控关闭） | 完整实现保留，由 `workdsh-asset-core/formats` 单一编译期常量 `TABULAR_ASSETS_ENABLED`（当前 `false`）统一门控——关闭时对用户侧完全无痕（不暴露配置/开关/环境变量，`.csv`/`.xlsx` 不进白名单、会话直传不派生不注入、不注册 `table_inspect`/`table_exec`、隐藏 `table-preview`/导出路由与界面提示，单测显式传参保持双态全回归）。开启后暴露 `table_inspect(handles)` 与 `table_exec(handles, code)`：JS/TS 短脚本在 `node --permission --disallow-code-generation-from-strings --no-warnings` 隔离进程运行，`sql()` 由宿主侧只读 `:memory:` `node:sqlite` Worker 按白名单挂载镜像，支持受限 `emitTable()` 导出 `.xlsx` 与会话临时表 × `team` 持久表联查。 |
 | 空间维度（`my` / `team`） | `my` 落在成员私有 `<DSH_HOME>/assets/`（承载个人文件、草稿/修订、AI 交付物及会话级 `compiled-citations`/`selections`）；`team` 在 Web 端由门层经 `WORKDSH_ASSETS_SHARED_ROOT` 指向 `<instance>/shared/assets/`（无门层的 Desktop/单机回落 `<DSH_HOME>/assets-team/`），延续 [B2-001](adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md) 跨进程文件锁 + 原子替换与 [B2-004](adr/batch2/B2-004：文件夹是一等对象，路径是投影.md) 文件夹一等对象，节点模型预留 `grants` 扩展位。 |
 | 正交 `knowledgeIndex`、会话作用域与引用 | 任意目录可独立开启 `knowledgeIndex`（Okapi BM25 CJK bigram + 切分 + 可选文档向量与 Rerank；**仅文档类支持向量**，按 `modelFingerprint + dims` 守代际，表格绝不建向量）。聊天采用**强作用域隔离**：输入框左下角资产弹窗默认优先展示 `team`（团队共享），支持文件/文件夹平权多选复选框（本会话生效，绝不内插正文，上方以胶囊条展示可随时卸载）与右侧星标 `★`（新会话自动带入）；原生 `@` 触发器负责正文内点名插入原生引用标签。**0 项勾选时禁止跨库检索**，模型须告知用户先勾选；勾选 ≥ 1 项时服务端将 `asset_search` / `asset_list` 范围硬锁定在已选子树与文件内，单选小文档（≤ 12k 且总预算 ≤ 32k）由 `agent/pre-step` 直喂、大文档给大纲 + `asset_read`、表格给结构摘要走 `table_exec`。`asset_search` / `asset_read` / 持久表与直喂文档共用 `TurnCitationStore` 短句柄，`llm/stream` waterfall 实时编译为严格 `[1]..[m]` 并落盘至成员 `my` 侧车（零修改 `ui-chat`，`turnTail` + `assistant-actions` 同源消费）。 |
@@ -83,7 +84,7 @@ Loader 合成顺序（低 → 高）：**安装树 bundle 层 → 共享 profile
 
 这仍**不是**操作系统级隔离的替代品：所有成员 Host 跑在同一 OS 账户下（见下文硬约束）。
 
-理由见 [B2-001](adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md)、[B2-004](adr/batch2/B2-004：文件夹是一等对象，路径是投影.md)、[B5-001](adr/batch5/B5-001：统一资产空间与解析内核，顶替attachment-local.md) ~ [B5-004](adr/batch5/B5-004：公文模板配方单一真源与输入框弹窗直填.md)；[B2-002](adr/batch2/B2-002：知识库原件自持，脱离成员私有library.md) 已正式废弃。
+理由见 [B2-001](adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md)、[B2-004](adr/batch2/B2-004：文件夹是一等对象，路径是投影.md)、[B5-001](adr/batch5/B5-001：统一资产空间与解析内核，顶替attachment-local.md) ~ [B5-004](adr/batch5/B5-004：公文模板配方单一真源与输入框弹窗直填.md)、[B7-001](adr/batch7/B7-001：统一前置解析与离线OCR管线，收编会话图片与扫描PDF并清出mineru与vision插件.md) ~ [B7-003](adr/batch7/B7-003：组织级OCR配置、门层跨成员优先级排队代理与成员私有识别中心.md)；[B2-002](adr/batch2/B2-002：知识库原件自持，脱离成员私有library.md) 已正式废弃。
 
 ## 两个壳的差异
 

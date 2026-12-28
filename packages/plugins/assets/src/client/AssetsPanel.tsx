@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { TABULAR_ASSETS_ENABLED, buildUploadAccept } from 'workdsh-asset-core/formats';
+import { TABULAR_ASSETS_ENABLED, buildUploadAccept, isOcrDerivableExtension } from 'workdsh-asset-core/formats';
 import {
   assetFileUrl,
   type AssetSearchHitDto,
@@ -26,7 +26,7 @@ const css = `
 .wd-assets-btn:disabled{opacity:.55;cursor:not-allowed}
 .wd-assets-btn-subtle{border-color:transparent;color:var(--dsw-alias-label-secondary,#4b5563);padding:5px 8px}
 .wd-assets-btn-primary{background:var(--dsw-alias-label-primary,#111827);color:var(--dsw-alias-bg-layer-1,#fff);border-color:var(--dsw-alias-label-primary,#111827)}
-.wd-assets-btn-primary:hover:not(:disabled){opacity:.9}
+.wd-assets-btn-primary:hover:not(:disabled){background:var(--dsw-alias-label-primary,#111827);opacity:.88}
 .wd-assets-btn-danger{border-color:color-mix(in srgb,#dc2626 42%,var(--dsw-alias-border-l2,#d1d5db));color:color-mix(in srgb,#ef4444 82%,var(--dsw-alias-label-primary,#b91c1c));background:color-mix(in srgb,#dc2626 8%,var(--dsw-alias-bg-layer-1,#fff))}
 .wd-assets-btn-danger:hover:not(:disabled){background:color-mix(in srgb,#dc2626 16%,var(--dsw-alias-bg-layer-1,#fff))}
 .wd-assets-btn-danger-solid{background:#dc2626;color:#fff;border-color:#dc2626}
@@ -53,6 +53,7 @@ const css = `
 .wd-assets-notice-close:hover{opacity:1;background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.14))}
 .wd-assets-pre{margin:0;padding:10px;border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-label-primary,#111827) 6%,var(--dsw-alias-bg-layer-1,#fff));color:var(--dsw-alias-label-primary,#111827);font:12px/18px ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word;max-height:420px;overflow:auto}
 .wd-assets-media{max-width:100%;max-height:360px;border-radius:8px;background:#000}
+img.wd-assets-media{background:transparent;border:1px solid var(--dsw-alias-border-l2,#e5e7eb)}
 .wd-assets-index-box{border:1px solid var(--dsw-alias-border-l2,#e5e7eb);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px;font-size:12px}
 .wd-assets-table-wrap{overflow:auto;max-height:340px;border:1px solid var(--dsw-alias-border-l2,#e5e7eb);border-radius:8px}
 .wd-assets-table{width:100%;border-collapse:collapse;font-size:11px;line-height:16px}
@@ -92,6 +93,24 @@ function retrievalModeLabel(mode: 'bm25' | 'hybrid' | 'hybrid+rerank' | undefine
   if (mode === 'hybrid+rerank') return '混合检索 + 重排';
   if (mode === 'hybrid') return '关键词 + 向量混合检索';
   return '关键词检索';
+}
+
+function isOcrCandidate(entry: Pick<AssetTreeEntryDto, 'kind' | 'name' | 'asset'>): boolean {
+  if (entry.kind !== 'asset') return false;
+  const dot = entry.name.lastIndexOf('.');
+  const ext = dot >= 0 ? entry.name.slice(dot).toLowerCase() : (entry.asset?.kind ? `.${entry.asset.kind.toLowerCase()}` : '');
+  return Boolean(ext) && isOcrDerivableExtension(ext);
+}
+
+function ocrStatusBadge(entry: AssetTreeEntryDto): { label: string; warn: boolean } | null {
+  if (entry.kind !== 'asset') return null;
+  if (entry.ocrStatus === 'pending') return { label: 'OCR 识别中…', warn: false };
+  if (entry.ocrStatus === 'failed') return { label: 'OCR 失败', warn: true };
+  if (entry.ocrStatus === 'no_text') return { label: '纯图片', warn: false };
+  if (entry.ocrStatus === 'ready' && (entry.parserEngine === 'paddleocr-vl' || entry.parserEngine === 'hybrid')) {
+    return { label: '已 OCR', warn: false };
+  }
+  return null;
 }
 
 const PREVIEW_CHAR_LIMIT = 12_000;
@@ -170,6 +189,25 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
     void refresh(space, parentId);
   }, [space, parentId, refresh]);
 
+  const hasPendingOcr = rows.some((r) => r.ocrStatus === 'pending');
+  useEffect(() => {
+    if (!hasPendingOcr || searchHits !== null) return;
+    let cancelled = false;
+    const timer = setInterval(() => {
+      void management.list(parentId, space)
+        .then((list) => {
+          if (cancelled) return;
+          setRows(list);
+          setSelected((prev) => (prev ? list.find((r) => r.id === prev.id) ?? prev : null));
+        })
+        .catch(() => {});
+    }, 2500);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [hasPendingOcr, searchHits, management, parentId, space]);
+
   useEffect(() => {
     if (!deleteTarget && !confirmClearCfg) return;
     const onKey = (e: KeyboardEvent) => {
@@ -191,7 +229,7 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
       setTablePreview(null);
       return;
     }
-    if (selected.category === 'document') {
+    if (selected.category === 'document' || (selected.category === 'media' && selected.ocrStatus === 'ready')) {
       setTablePreview(null);
       let cancelled = false;
       void management.readText(selected.id, selected.revision?.id, selected.space)
@@ -203,7 +241,11 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
         })
         .catch(() => {
           if (!cancelled) {
-            setPreviewText('（暂未提取出文本内容，仍可下载原件查看）');
+            setPreviewText(
+              selected.category === 'media'
+                ? ''
+                : '（暂未提取出文本内容，仍可下载原件查看）',
+            );
             setPreviewTotalChars(0);
           }
         });
@@ -483,6 +525,40 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
     }
   };
 
+  const handleRerunOcr = async (entry: AssetTreeEntryDto) => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await management.ocrRerun({ space: entry.space, nodeId: entry.id });
+      const chars = res.markdown.trim().length;
+      showNotice(
+        chars > 0
+          ? `已完成「${entry.name}」深度版面解析（识别 ${chars.toLocaleString()} 字）`
+          : `已完成「${entry.name}」识别（未检出明显文字）`,
+      );
+      setPreviewText(res.markdown);
+      setPreviewTotalChars(res.markdown.length);
+      await refresh(space, parentId, entry.id);
+      if (res.entry) setSelected(res.entry);
+    } catch (e) {
+      showNotice(cleanErrorMessage(e, 'OCR 识别失败'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExportDocx = async (entry: AssetTreeEntryDto) => {
+    setBusy(true);
+    try {
+      await management.ocrExportDocx({ space: entry.space, nodeId: entry.id, title: entry.name });
+      showNotice(`已导出 Word 文档`);
+    } catch (e) {
+      showNotice(cleanErrorMessage(e, '导出 Word 失败'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const currentSheet = tablePreview?.sheets[activeSheetIdx] ?? tablePreview?.sheets[0];
 
   return (
@@ -750,6 +826,14 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
                   {entry.kind === 'folder' && entry.knowledgeIndex?.enabled ? (
                     <span className="wd-assets-badge">知识索引</span>
                   ) : null}
+                  {(() => {
+                    const badge = ocrStatusBadge(entry);
+                    return badge ? (
+                      <span className={badge.warn ? 'wd-assets-badge wd-assets-badge-warn' : 'wd-assets-badge'}>
+                        {badge.label}
+                      </span>
+                    ) : null;
+                  })()}
                   {entry.missingOriginal ? (
                     <span className="wd-assets-badge wd-assets-badge-warn">原件缺失</span>
                   ) : null}
@@ -852,6 +936,29 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
                 >
                   下载原件
                 </button>
+                {isOcrCandidate(selected) ? (
+                  <button
+                    type="button"
+                    className="wd-assets-btn"
+                    data-ocr-rerun="true"
+                    disabled={busy}
+                    onClick={() => void handleRerunOcr(selected)}
+                  >
+                    {selected.parserEngine === 'paddleocr-vl' || selected.parserEngine === 'hybrid'
+                      ? '重新 OCR 识别'
+                      : '深度版面解析 (OCR)'}
+                  </button>
+                ) : null}
+                {isOcrCandidate(selected) && previewText.trim().length > 0 ? (
+                  <button
+                    type="button"
+                    className="wd-assets-btn"
+                    disabled={busy}
+                    onClick={() => void handleExportDocx(selected)}
+                  >
+                    导出 Word (.docx)
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="wd-assets-btn wd-assets-btn-danger"
@@ -861,6 +968,15 @@ export function AssetsPanel({ management }: AssetsPanelProps): React.ReactElemen
                   删除
                 </button>
               </div>
+              {selected.ocrStatus === 'pending' ? (
+                <div className="wd-assets-badge" style={{ padding: '6px 10px', borderRadius: 8, whiteSpace: 'normal' }}>
+                  后台 OCR 识别排队处理中，完成后将自动刷新并进入知识库检索…
+                </div>
+              ) : selected.ocrStatus === 'no_text' ? (
+                <div style={{ fontSize: 12, color: 'var(--dsw-alias-label-tertiary,#6b7280)' }}>
+                  已扫描：未检出明显正文文字（纯图片）。如需强制重跑，可点击上方「深度版面解析 (OCR)」。
+                </div>
+              ) : null}
               {selected.ingestWarning ? (
                 <div className="wd-assets-badge wd-assets-badge-warn" style={{ padding: '6px 10px', borderRadius: 8, whiteSpace: 'normal' }}>
                   {selected.ingestWarning}

@@ -47,6 +47,8 @@ export interface AssetFormatSpec {
   readonly category: AssetCategory;
   readonly mediaType: string;
   readonly parseable: boolean;
+  /** Whether raster/scanned content can be converted to Markdown via the unified OCR pipeline. */
+  readonly ocrDerivable?: boolean;
   readonly label: string;
 }
 
@@ -58,7 +60,7 @@ export const ALL_ASSET_FORMAT_REGISTRY: readonly AssetFormatSpec[] = Object.free
   { ext: '.txt', kind: 'text', category: 'document', mediaType: 'text/plain; charset=utf-8', parseable: true, label: 'TXT' },
   { ext: '.html', kind: 'html', category: 'document', mediaType: 'text/html; charset=utf-8', parseable: true, label: 'HTML' },
   { ext: '.htm', kind: 'html', category: 'document', mediaType: 'text/html; charset=utf-8', parseable: true, label: 'HTML' },
-  { ext: '.pdf', kind: 'pdf', category: 'document', mediaType: 'application/pdf', parseable: true, label: 'PDF' },
+  { ext: '.pdf', kind: 'pdf', category: 'document', mediaType: 'application/pdf', parseable: true, ocrDerivable: true, label: 'PDF' },
   { ext: '.docx', kind: 'docx', category: 'document', mediaType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', parseable: true, label: 'Word' },
   { ext: '.pptx', kind: 'pptx', category: 'document', mediaType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', parseable: true, label: 'PowerPoint' },
 
@@ -66,11 +68,12 @@ export const ALL_ASSET_FORMAT_REGISTRY: readonly AssetFormatSpec[] = Object.free
   { ext: '.csv', kind: 'csv', category: 'table', mediaType: 'text/csv; charset=utf-8', parseable: true, label: 'CSV' },
   { ext: '.xlsx', kind: 'xlsx', category: 'table', mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', parseable: true, label: 'Excel' },
 
-  // Basic media originals (storage, metadata, preview, download; no transcoding/ASR/OCR)
-  { ext: '.png', kind: 'image', category: 'media', mediaType: 'image/png', parseable: false, label: 'PNG' },
-  { ext: '.jpg', kind: 'image', category: 'media', mediaType: 'image/jpeg', parseable: false, label: 'JPEG' },
-  { ext: '.jpeg', kind: 'image', category: 'media', mediaType: 'image/jpeg', parseable: false, label: 'JPEG' },
-  { ext: '.webp', kind: 'image', category: 'media', mediaType: 'image/webp', parseable: false, label: 'WebP' },
+  // Media originals: raster images are OCR-derivable via the unified pipeline (B7-001);
+  // animated GIF, SVG, audio, and video remain non-OCR originals.
+  { ext: '.png', kind: 'image', category: 'media', mediaType: 'image/png', parseable: false, ocrDerivable: true, label: 'PNG' },
+  { ext: '.jpg', kind: 'image', category: 'media', mediaType: 'image/jpeg', parseable: false, ocrDerivable: true, label: 'JPEG' },
+  { ext: '.jpeg', kind: 'image', category: 'media', mediaType: 'image/jpeg', parseable: false, ocrDerivable: true, label: 'JPEG' },
+  { ext: '.webp', kind: 'image', category: 'media', mediaType: 'image/webp', parseable: false, ocrDerivable: true, label: 'WebP' },
   { ext: '.gif', kind: 'image', category: 'media', mediaType: 'image/gif', parseable: false, label: 'GIF' },
   { ext: '.svg', kind: 'image', category: 'media', mediaType: 'image/svg+xml', parseable: false, label: 'SVG' },
   { ext: '.mp3', kind: 'audio', category: 'media', mediaType: 'audio/mpeg', parseable: false, label: 'MP3' },
@@ -116,6 +119,10 @@ export const TABLE_EXTENSIONS: readonly string[] = Object.freeze(
 
 export const MEDIA_EXTENSIONS: readonly string[] = Object.freeze(
   ASSET_FORMAT_REGISTRY.filter(spec => spec.category === 'media').map(spec => spec.ext),
+);
+
+export const OCR_IMAGE_EXTENSIONS: readonly string[] = Object.freeze(
+  ASSET_FORMAT_REGISTRY.filter(spec => spec.kind === 'image' && spec.ocrDerivable === true).map(spec => spec.ext),
 );
 
 export const INDEXABLE_EXTENSIONS: readonly string[] = Object.freeze(
@@ -180,6 +187,15 @@ export function isIndexableExtension(fileNameOrExt: string, options?: FormatGate
 
 export function isTabularExtension(fileNameOrExt: string, options?: FormatGateOptions): boolean {
   return extensionToSpec(fileNameOrExt, options)?.category === 'table';
+}
+
+export function isOcrImageExtension(fileNameOrExt: string): boolean {
+  const spec = extensionToSpec(fileNameOrExt);
+  return spec?.kind === 'image' && spec.ocrDerivable === true;
+}
+
+export function isOcrDerivableExtension(fileNameOrExt: string): boolean {
+  return extensionToSpec(fileNameOrExt)?.ocrDerivable === true;
 }
 
 export function mediaTypeForFile(fileName: string): string {

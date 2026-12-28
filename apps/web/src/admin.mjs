@@ -12,13 +12,19 @@
  */
 import {
   PROVIDER_APIS,
+  createPaddleOcrClient,
   credentialRefConfigured,
   credentialRefOf,
   normalizeModelPolicy,
+  normalizeOcrPolicy,
+  ocrPolicyFingerprint,
+  readCredentials,
   readModelPolicy,
+  readOcrPolicy,
   setCredentialRef,
   unsetCredentialRef,
   writeModelPolicy,
+  writeOcrPolicy,
 } from 'workdsh-instance'
 import { ControlError, answerOf, controlError } from './errors.mjs'
 import { json, readJson } from './http.mjs'
@@ -93,7 +99,7 @@ const decode = value => {
  * @param options - `{ layout, sessions, supervisor, audit, log }`.
  */
 export function createAdminApi(options) {
-  const { layout, sessions, supervisor, audit } = options
+  const { layout, sessions, supervisor, audit, ocrProxy } = options
   const log = options.log ?? (() => {})
   /** Re-read on every request: the document is the authority, not a cache. */
   const rosterNow = () => readRoster(layout)
@@ -366,6 +372,106 @@ export function createAdminApi(options) {
     return { status: 200, body: modelView() }
   }
 
+  /** Organization-level offline OCR policy & live queue status (hot-reloaded, zero Host restart). */
+  const ocrView = () => {
+    if (ocrProxy && typeof ocrProxy.view === 'function') return ocrProxy.view()
+    const policy = readOcrPolicy(layout.ocrFile)
+    const configured = Boolean(policy.enabled && policy.endpoint)
+    return {
+      ...policy,
+      configured,
+      credentialSet: credentialRefConfigured(layout.credentialsFile, policy.credentialRef),
+      fingerprint: configured ? ocrPolicyFingerprint(policy) : '',
+      queue: { running: 0, queued: 0, byPriority: { 0: 0, 1: 0, 2: 0 }, maxConcurrency: policy.maxConcurrency, totalCompleted: 0, totalFailed: 0 },
+    }
+  }
+
+  const readOcr = actor => {
+    assertAdministrator(actor)
+    return ocrView()
+  }
+
+  const writeOcr = async (actor, request) => {
+    assertAdministrator(actor)
+    const body = await readJson(request)
+    if (!body.ok) throw controlError('invalid-input', body.error)
+    let normalized
+    try {
+      const current = readOcrPolicy(layout.ocrFile)
+      const merged = {
+        ...current,
+        ...body.value,
+        options: { ...current.options, ...(body.value?.options && typeof body.value.options === 'object' ? body.value.options : {}) },
+      }
+      normalized = normalizeOcrPolicy(merged)
+    } catch (error) {
+      throw controlError('invalid-input', String(error?.message ?? error))
+    }
+    const saved = writeOcrPolicy(layout.ocrFile, normalized)
+    if (ocrProxy && typeof ocrProxy.reload === 'function') ocrProxy.reload()
+    audit.record(actor.id, 'ocr.policy', {
+      enabled: saved.enabled,
+      provider: saved.provider,
+      configured: Boolean(saved.endpoint),
+      maxConcurrency: saved.maxConcurrency,
+    })
+    log('ocr-policy', { enabled: saved.enabled, configured: Boolean(saved.endpoint), maxConcurrency: saved.maxConcurrency })
+    return { status: 200, body: { ...ocrView(), hotReloaded: true } }
+  }
+
+  const setOcrCredential = async (actor, request) => {
+    assertAdministrator(actor)
+    const body = await readJson(request)
+    if (!body.ok) throw controlError('invalid-input', body.error)
+    const secret = body.value?.secret
+    const policy = readOcrPolicy(layout.ocrFile)
+    try {
+      setCredentialRef(layout.credentialsFile, policy.credentialRef, secret)
+    } catch (error) {
+      throw controlError('invalid-input', String(error?.message ?? error))
+    }
+    if (ocrProxy && typeof ocrProxy.reload === 'function') ocrProxy.reload()
+    audit.record(actor.id, 'ocr.credential.set', { ref: policy.credentialRef })
+    return { status: 200, body: ocrView() }
+  }
+
+  const clearOcrCredential = actor => {
+    assertAdministrator(actor)
+    const policy = readOcrPolicy(layout.ocrFile)
+    const removed = unsetCredentialRef(layout.credentialsFile, policy.credentialRef)
+    if (ocrProxy && typeof ocrProxy.reload === 'function') ocrProxy.reload()
+    audit.record(actor.id, 'ocr.credential.clear', { ref: policy.credentialRef, removed })
+    return { status: 200, body: ocrView() }
+  }
+
+  const testOcr = async (actor, request) => {
+    assertAdministrator(actor)
+    const body = await readJson(request)
+    if (!body.ok) throw controlError('invalid-input', body.error)
+    if (ocrProxy && typeof ocrProxy.testConnection === 'function') {
+      const result = await ocrProxy.testConnection(body.value)
+      return { status: 200, body: result }
+    }
+    const current = readOcrPolicy(layout.ocrFile)
+    let candidate
+    try {
+      candidate = normalizeOcrPolicy({ ...current, ...(body.value ?? {}) })
+    } catch (error) {
+      throw controlError('invalid-input', String(error?.message ?? error))
+    }
+    if (!candidate.endpoint) return { status: 200, body: { ok: false, latencyMs: 0, error: '尚未填写 OCR 服务地址' } }
+    const token = typeof body.value?.secret === 'string' && body.value.secret.trim()
+      ? body.value.secret.trim()
+      : readCredentials(layout.credentialsFile).refs?.[candidate.credentialRef]
+    const client = createPaddleOcrClient({ ...candidate, ...(token ? { token } : {}) })
+    return { status: 200, body: await client.healthCheck() }
+  }
+
+  const readOcrQueue = actor => {
+    assertAdministrator(actor)
+    return { queue: ocrProxy?.queueSnapshot ? ocrProxy.queueSnapshot() : ocrView().queue }
+  }
+
   /**
    * What this organization runs, and which catalog packages it switched off.
    *
@@ -488,6 +594,12 @@ export function createAdminApi(options) {
       else if (pathname === '/admin/model-catalog' && method === 'GET') result = { body: readModelCatalog(actor) }
       else if (pathname === '/admin/models/credential' && method === 'PUT') result = await setModelCredential(actor, request)
       else if (pathname === '/admin/models/credential' && method === 'DELETE') result = clearModelCredential(actor, url)
+      else if (pathname === '/admin/ocr' && method === 'GET') result = { body: readOcr(actor) }
+      else if (pathname === '/admin/ocr' && method === 'PUT') result = await writeOcr(actor, request)
+      else if (pathname === '/admin/ocr/credential' && method === 'PUT') result = await setOcrCredential(actor, request)
+      else if (pathname === '/admin/ocr/credential' && method === 'DELETE') result = clearOcrCredential(actor)
+      else if (pathname === '/admin/ocr/test' && method === 'POST') result = await testOcr(actor, request)
+      else if (pathname === '/admin/ocr/queue' && method === 'GET') result = { body: readOcrQueue(actor) }
       else if (pathname === '/admin/audit' && method === 'GET') result = { body: listAudit(actor, url) }
       else if (pathname === '/admin/capabilities' && method === 'GET') result = { body: readCapabilities(actor) }
       else if (pathname === '/admin/capabilities' && method === 'PUT') result = await writeCapabilities(actor, request)

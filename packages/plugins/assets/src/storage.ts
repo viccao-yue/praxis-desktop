@@ -31,8 +31,12 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
+  OCR_PRIORITY_INGEST,
+  OCR_PRIORITY_MANUAL,
   cellAddress,
+  copyDerivedCacheEntry,
   deriveAndCacheAsset,
+  hasDerivedText,
   normalizeSha256,
   readDerivedMarkdownFull,
   readDerivedMarkdownSlice,
@@ -40,11 +44,17 @@ import {
   readTableGridMeta,
   type DerivedAssetMeta,
   type LosslessCell,
+  type OcrParserEngine,
+  type OcrRuntimeOptions,
+  type OcrStatus,
+  type OcrVisualClass,
 } from 'workdsh-asset-core';
 import {
   TABULAR_ASSETS_ENABLED,
   assetCategoryOf,
   extensionToKind,
+  isOcrDerivableExtension,
+  isOcrImageExtension,
   isSupportedAssetExtension,
   isTabularExtension,
   mediaTypeForFile,
@@ -52,6 +62,8 @@ import {
   type AssetKind,
 } from 'workdsh-asset-core/formats';
 import { Bm25Index, chunkDocumentText } from './bm25.js';
+import type { OcrGateway } from './ocr-client.js';
+import { ocrStatusToHistoryStatus, type OcrHistoryStore } from './ocr-history.js';
 import type { ResolvedAssetLocation } from './registry.js';
 import {
   EmbeddingClient,
@@ -114,6 +126,11 @@ export interface AssetNodeRecord {
   readonly status: 'active' | 'disabled' | 'archived';
   readonly ingestStatus?: 'none' | 'pending' | 'ready' | 'failed';
   readonly ingestWarning?: string;
+  readonly ocrStatus?: OcrStatus;
+  readonly parserEngine?: OcrParserEngine;
+  readonly visualClass?: OcrVisualClass;
+  readonly pageCount?: number;
+  readonly extractedChars?: number;
   readonly missingOriginal?: boolean;
   readonly vectorGeneration?: string;
   readonly createdAt: string;
@@ -363,36 +380,61 @@ export interface UnifiedAssetServiceOptions {
   readonly myRoot: string;
   readonly teamRoot: string;
   readonly cacheRoot: string;
+  /** Optional separate shared derived cache root for `team` assets (B7-003). */
+  readonly teamCacheRoot?: string;
   readonly retrieval?: RetrievalEngineSettings;
   readonly resolveCredential?: CredentialResolver;
+  /** Optional offline OCR gateway (front-door proxy on Web, in-process queue on Desktop). */
+  readonly ocrGateway?: OcrGateway;
+  /** Optional member-private OCR history store. */
+  readonly ocrHistory?: OcrHistoryStore;
   /** Override compile-time tabular gate (strictly for automated tests). */
   readonly enableTabular?: boolean;
 }
 
 /**
- * Unified storage engine implementing B5-001 A-tier semantics across `my` and `team`.
+ * Unified storage engine implementing B5-001 A-tier semantics across `my` and `team`,
+ * plus B7-001/B7-002 async P2 background OCR and private/team derived cache separation.
  */
 export class UnifiedAssetService {
   readonly myRoot: string;
   readonly teamRoot: string;
   readonly cacheRoot: string;
+  readonly teamCacheRoot: string;
   readonly enableTabular: boolean;
   private readonly defaultRetrieval?: RetrievalEngineSettings;
   private readonly embeddingClient: EmbeddingClient;
   private readonly rerankClient: RerankClient;
+  private readonly ocrGateway?: OcrGateway;
+  private readonly ocrHistory?: OcrHistoryStore;
+  private readonly backgroundOcrJobs = new Set<Promise<void>>();
 
   constructor(options: UnifiedAssetServiceOptions) {
     this.myRoot = resolve(options.myRoot);
     this.teamRoot = resolve(options.teamRoot);
     this.cacheRoot = resolve(options.cacheRoot);
+    this.teamCacheRoot = resolve(options.teamCacheRoot ?? options.cacheRoot);
     this.enableTabular = options.enableTabular ?? TABULAR_ASSETS_ENABLED;
     this.defaultRetrieval = options.retrieval;
     this.embeddingClient = new EmbeddingClient(options.resolveCredential);
     this.rerankClient = new RerankClient(options.resolveCredential);
+    this.ocrGateway = options.ocrGateway;
+    this.ocrHistory = options.ocrHistory;
   }
 
   spaceRoot(space: AssetSpace): string {
     return space === 'team' ? this.teamRoot : this.myRoot;
+  }
+
+  cacheRootFor(space: AssetSpace): string {
+    return space === 'team' ? this.teamCacheRoot : this.cacheRoot;
+  }
+
+  /** Wait until all currently scheduled background P2 OCR jobs finish (useful for tests). */
+  async waitForBackgroundOcr(): Promise<void> {
+    while (this.backgroundOcrJobs.size > 0) {
+      await Promise.allSettled([...this.backgroundOcrJobs]);
+    }
   }
 
   private nodesFile(space: AssetSpace): string {
@@ -541,6 +583,11 @@ export class UnifiedAssetService {
       description: node.description,
       ingestStatus: node.ingestStatus,
       ingestWarning: node.ingestWarning,
+      ocrStatus: node.ocrStatus,
+      parserEngine: node.parserEngine,
+      visualClass: node.visualClass,
+      pageCount: node.pageCount,
+      extractedChars: node.extractedChars,
       missingOriginal: node.missingOriginal === true,
       vectorGeneration: node.vectorGeneration,
       sha256: node.sha256,
@@ -651,12 +698,13 @@ export class UnifiedAssetService {
       throw new Error('ASSET_NOT_FOUND: 表格资料不存在。');
     }
     const expectedKind = node.assetKind ?? extensionToKind(node.name, { enableTabular: true });
-    let grid = await readTableGridMeta(this.cacheRoot, node.sha256, expectedKind);
+    const cacheRoot = this.cacheRootFor(space);
+    let grid = await readTableGridMeta(cacheRoot, node.sha256, expectedKind);
     if (!grid) {
       const origPath = this.objectPath(space, node.sha256);
       if (existsSync(origPath)) {
         const meta = await deriveAndCacheAsset({
-          cacheRoot: this.cacheRoot,
+          cacheRoot,
           sha256: node.sha256,
           name: node.name,
           bytes: new Uint8Array(await readFile(origPath)),
@@ -841,8 +889,9 @@ export class UnifiedAssetService {
     if (!idxScope) return;
 
     const category = node.category ?? assetCategoryOf(node.name, { enableTabular: true }) ?? 'document';
-    if (category === 'media') {
-      // Media originals are stored/previewed/downloaded only (no ASR/OCR/transcoding/vectors).
+    const isOcrImage = category === 'media' && isOcrImageExtension(node.name);
+    if (category === 'media' && !isOcrImage) {
+      // Non-OCR media originals (audio/video/svg/gif) are stored/previewed/downloaded only.
       return;
     }
     if (category === 'table' && !this.enableTabular) {
@@ -850,13 +899,14 @@ export class UnifiedAssetService {
     }
 
     try {
+      const cacheRoot = this.cacheRootFor(space);
       const objPath = this.objectPath(space, node.sha256);
       const expectedKind = node.assetKind ?? extensionToKind(node.name, { enableTabular: this.enableTabular });
-      let meta = await readDerivedMeta(this.cacheRoot, node.sha256, expectedKind);
+      let meta = await readDerivedMeta(cacheRoot, node.sha256, expectedKind);
       if (!meta && existsSync(objPath)) {
         const bytes = new Uint8Array(await readFile(objPath));
         meta = await deriveAndCacheAsset({
-          cacheRoot: this.cacheRoot,
+          cacheRoot,
           sha256: node.sha256,
           name: node.name,
           bytes,
@@ -867,6 +917,19 @@ export class UnifiedAssetService {
         await this.patchNode(space, nodeId, {
           ingestStatus: 'failed',
           ingestWarning: meta?.errorMessage ?? '无法提取文本内容，原件已保留。',
+        });
+        return;
+      }
+
+      if (isOcrImage && !hasDerivedText(meta)) {
+        // Pure visual image with no text (or OCR pending/unconfigured): never pollute search chunks.
+        await this.patchNode(space, nodeId, {
+          ingestStatus: meta.ocrStatus === 'pending' ? 'pending' : 'ready',
+          ocrStatus: meta.ocrStatus,
+          parserEngine: meta.parserEngine,
+          visualClass: meta.visualClass,
+          extractedChars: meta.charCount ?? 0,
+          ingestWarning: meta.warnings.length ? meta.warnings.join('；') : undefined,
         });
         return;
       }
@@ -920,9 +983,9 @@ export class UnifiedAssetService {
           metadata: node.metadata,
           tableOnlyMetadata: true,
         });
-      } else if (category === 'document') {
-        // P0-5: read full derived Markdown (never truncated at 64k!)
-        const fullText = await readDerivedMarkdownFull(this.cacheRoot, node.sha256, 4_000_000, expectedKind);
+      } else if (category === 'document' || (isOcrImage && hasDerivedText(meta))) {
+        // P0-5: read full derived Markdown (never truncated at 64k!) — includes OCR'd images (B7-002)
+        const fullText = await readDerivedMarkdownFull(cacheRoot, node.sha256, 4_000_000, expectedKind);
         const textChunks = chunkDocumentText(fullText, {
           chunkSize: idxScope.config.chunkSize,
           chunkOverlap: idxScope.config.chunkOverlap,
@@ -982,6 +1045,11 @@ export class UnifiedAssetService {
       await this.patchNode(space, nodeId, {
         ingestStatus: 'ready',
         ingestWarning: extraWarnings.length ? extraWarnings.join('；') : undefined,
+        ...(meta.ocrStatus ? { ocrStatus: meta.ocrStatus } : {}),
+        ...(meta.parserEngine ? { parserEngine: meta.parserEngine } : {}),
+        ...(meta.visualClass ? { visualClass: meta.visualClass } : {}),
+        ...(typeof meta.pageCount === 'number' ? { pageCount: meta.pageCount } : {}),
+        ...(typeof meta.charCount === 'number' ? { extractedChars: meta.charCount } : {}),
         vectorGeneration,
       });
     } catch (error) {
@@ -1035,19 +1103,26 @@ export class UnifiedAssetService {
     const dest = this.objectPath(space, sha256);
     if (!existsSync(dest)) writeAtomicSync(dest, input.bytes);
 
-    // Derive once into shared sha256+kind cache (reused across spaces & session attachments).
+    const cacheRoot = this.cacheRootFor(space);
+    // Derive once into space-appropriate sha256+kind cache.
+    // For OCR-derivable files (images & scanned PDFs) when OCR is enabled, run fast non-blocking
+    // triage (`deferOcr: true`) so upload returns immediately and schedules P2 background OCR (B7-002 2A).
+    const ocrConfigured = this.ocrGateway ? await this.ocrGateway.isConfigured() : false;
+    const canDeferOcr = ocrConfigured && isOcrDerivableExtension(name);
     let derived: DerivedAssetMeta | undefined = input.skipDeriveIfCached
-      ? await readDerivedMeta(this.cacheRoot, sha256, assetKind)
+      ? await readDerivedMeta(cacheRoot, sha256, assetKind)
       : undefined;
     if (!derived) {
       derived = await deriveAndCacheAsset({
-        cacheRoot: this.cacheRoot,
+        cacheRoot,
         sha256,
         name,
         bytes: input.bytes,
         enableTabular: this.enableTabular,
+        deferOcr: canDeferOcr,
       });
     }
+    const needsBackgroundOcr = ocrConfigured && derived?.ocrStatus === 'pending';
 
     const { record, nodes, shouldIndex } = await withFileLock(this.lockFile(space), () => {
       const map = this.readAllNodes(space);
@@ -1100,7 +1175,12 @@ export class UnifiedAssetService {
         category,
         byteLength,
         status: 'active',
-        ingestStatus: idxScope ? 'pending' : derived?.status === 'ready' ? 'ready' : 'failed',
+        ingestStatus: needsBackgroundOcr || idxScope ? 'pending' : derived?.status === 'ready' ? 'ready' : 'failed',
+        ...(derived?.ocrStatus ? { ocrStatus: derived.ocrStatus } : {}),
+        ...(derived?.parserEngine ? { parserEngine: derived.parserEngine } : {}),
+        ...(derived?.visualClass ? { visualClass: derived.visualClass } : {}),
+        ...(typeof derived?.pageCount === 'number' ? { pageCount: derived.pageCount } : {}),
+        ...(typeof derived?.charCount === 'number' ? { extractedChars: derived.charCount } : {}),
         ...(derived?.status !== 'ready' && derived?.errorMessage ? { ingestWarning: derived.errorMessage } : {}),
         createdAt: now,
         updatedAt: now,
@@ -1110,6 +1190,11 @@ export class UnifiedAssetService {
       return { record: rec, nodes: map, shouldIndex: Boolean(idxScope) };
     });
 
+    if (needsBackgroundOcr) {
+      this.scheduleBackgroundOcr(space, record, input.bytes, shouldIndex);
+      return this.toTreeEntry(record, nodes);
+    }
+
     if (shouldIndex) {
       await this.indexFileNode(space, record.id);
       const refreshed = this.readAllNodes(space);
@@ -1117,6 +1202,178 @@ export class UnifiedAssetService {
       return this.toTreeEntry(updated, refreshed);
     }
     return this.toTreeEntry(record, nodes);
+  }
+
+  /** Schedule P2 low-priority background OCR for a newly uploaded KB image / scanned PDF (B7-002 2A). */
+  private scheduleBackgroundOcr(
+    space: AssetSpace,
+    record: AssetNodeRecord,
+    bytes: Uint8Array,
+    shouldIndex: boolean,
+  ): void {
+    const gateway = this.ocrGateway;
+    if (!gateway || !record.sha256) return;
+    const cacheRoot = this.cacheRootFor(space);
+    const kind = record.assetKind === 'pdf' ? 'pdf' : 'image';
+    const historyEntry = this.ocrHistory?.record({
+      sha256: record.sha256,
+      kind,
+      fileName: record.name,
+      mediaType: record.mediaType ?? mediaTypeForFile(record.name),
+      bytes: record.byteLength ?? bytes.byteLength,
+      source: 'assets',
+      trigger: kind === 'image' ? 'auto-image' : 'auto-scanned',
+      space,
+      nodeId: record.id,
+      assetHandle: `asset:${space}:${record.id}`,
+      cacheRoot,
+      status: 'queued',
+      extractedChars: 0,
+    });
+
+    const job = (async () => {
+      try {
+        const status = await gateway.getStatus();
+        if (!status.configured) return;
+        if (historyEntry) this.ocrHistory?.update(historyEntry.id, { status: 'running' });
+        const meta = await deriveAndCacheAsset({
+          cacheRoot,
+          sha256: record.sha256,
+          name: record.name,
+          bytes,
+          enableTabular: this.enableTabular,
+          ocrFingerprint: status.fingerprint,
+          ocrPriority: OCR_PRIORITY_INGEST,
+          ocrRunner: (req) => gateway.runOcr({ ...req, source: 'assets' }),
+        });
+        await this.patchNode(space, record.id, {
+          ocrStatus: meta.ocrStatus,
+          parserEngine: meta.parserEngine,
+          visualClass: meta.visualClass,
+          ...(typeof meta.pageCount === 'number' ? { pageCount: meta.pageCount } : {}),
+          ...(typeof meta.charCount === 'number' ? { extractedChars: meta.charCount } : {}),
+          ingestStatus: shouldIndex && hasDerivedText(meta) ? 'pending' : 'ready',
+          ingestWarning: meta.warnings.length ? meta.warnings.join('；') : undefined,
+        });
+        if (historyEntry) {
+          this.ocrHistory?.update(historyEntry.id, {
+            status: ocrStatusToHistoryStatus(meta.ocrStatus),
+            visualClass: meta.visualClass,
+            parserEngine: meta.parserEngine,
+            pageCount: meta.pageCount,
+            extractedChars: meta.charCount ?? 0,
+            durationMs: meta.ocrDurationMs,
+            errorMessage: meta.errorMessage,
+            warnings: meta.warnings,
+          });
+        }
+        if (shouldIndex && hasDerivedText(meta)) {
+          await this.indexFileNode(space, record.id);
+        }
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        await this.patchNode(space, record.id, {
+          ingestStatus: 'ready',
+          ocrStatus: 'failed',
+          ingestWarning: `后台 OCR 失败（${msg}）；原件已保留。`,
+        });
+        if (historyEntry) {
+          this.ocrHistory?.update(historyEntry.id, { status: 'failed', errorMessage: msg });
+        }
+      }
+    })();
+
+    this.backgroundOcrJobs.add(job);
+    void job.finally(() => {
+      this.backgroundOcrJobs.delete(job);
+    });
+  }
+
+  /** Manually trigger P1 force OCR ("深度版面解析") on an existing asset node and re-index if applicable. */
+  async rerunAssetOcr(
+    space: AssetSpace,
+    nodeId: string,
+    options?: Partial<OcrRuntimeOptions>,
+    signal?: AbortSignal,
+  ) {
+    const gateway = this.ocrGateway;
+    if (!gateway) throw new Error('ASSET_OCR_UNAVAILABLE: 离线 OCR 服务未配置。');
+    const status = await gateway.getStatus(true);
+    if (!status.configured) throw new Error('ASSET_OCR_UNAVAILABLE: 组织尚未在管理后台配置离线 OCR 服务。');
+
+    const { node, bytes } = await this.readOriginalBytes(space, nodeId);
+    if (!node.sha256 || !isOcrDerivableExtension(node.name)) {
+      throw new Error('ASSET_OCR_UNSUPPORTED: 仅支持对 PDF 与光栅图片执行深度版面解析（OCR）。');
+    }
+    const cacheRoot = this.cacheRootFor(space);
+    const kind = node.assetKind === 'pdf' ? 'pdf' : 'image';
+    const historyEntry = this.ocrHistory?.record({
+      sha256: node.sha256,
+      kind,
+      fileName: node.name,
+      mediaType: node.mediaType ?? mediaTypeForFile(node.name),
+      bytes: bytes.byteLength,
+      source: 'assets',
+      trigger: 'manual',
+      space,
+      nodeId: node.id,
+      assetHandle: `asset:${space}:${node.id}`,
+      cacheRoot,
+      status: 'running',
+      extractedChars: 0,
+      options,
+    });
+
+    try {
+      const meta = await deriveAndCacheAsset({
+        cacheRoot,
+        sha256: node.sha256,
+        name: node.name,
+        bytes,
+        signal,
+        enableTabular: this.enableTabular,
+        forceOcr: true,
+        ocrOptions: options,
+        ocrFingerprint: status.fingerprint,
+        ocrPriority: OCR_PRIORITY_MANUAL,
+        ocrRunner: (req) => gateway.runOcr({ ...req, source: 'assets' }),
+      });
+      await this.patchNode(space, node.id, {
+        ocrStatus: meta.ocrStatus,
+        parserEngine: meta.parserEngine,
+        visualClass: meta.visualClass,
+        ...(typeof meta.pageCount === 'number' ? { pageCount: meta.pageCount } : {}),
+        ...(typeof meta.charCount === 'number' ? { extractedChars: meta.charCount } : {}),
+        ingestStatus: 'ready',
+        ingestWarning: meta.warnings.length ? meta.warnings.join('；') : undefined,
+      });
+      const latestNodes = this.readAllNodes(space);
+      if (this.resolveEffectiveIndexConfig(latestNodes, node.parentId) && hasDerivedText(meta)) {
+        await this.indexFileNode(space, node.id);
+      }
+      if (historyEntry) {
+        this.ocrHistory?.update(historyEntry.id, {
+          status: ocrStatusToHistoryStatus(meta.ocrStatus),
+          visualClass: meta.visualClass,
+          parserEngine: meta.parserEngine,
+          pageCount: meta.pageCount,
+          extractedChars: meta.charCount ?? 0,
+          durationMs: meta.ocrDurationMs,
+          errorMessage: meta.errorMessage,
+          warnings: meta.warnings,
+        });
+      }
+      const refreshed = this.readAllNodes(space);
+      return {
+        entry: this.toTreeEntry(refreshed.get(node.id) ?? node, refreshed),
+        meta,
+        historyId: historyEntry?.id,
+      };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (historyEntry) this.ocrHistory?.update(historyEntry.id, { status: 'failed', errorMessage: msg });
+      throw error;
+    }
   }
 
   /**
@@ -1140,6 +1397,17 @@ export class UnifiedAssetService {
       throw new Error('ASSET_ORIGINAL_MISSING: 会话附件原件不可访问，无法沉淀入库。');
     }
     const bytes = new Uint8Array(await readFile(input.originalPath));
+    // Mirror member-private derived/OCR cache atomically into target space cache so
+    // promoting a chat-OCR'd file into `team` needs ZERO re-OCR (B7-003).
+    const targetCacheRoot = this.cacheRootFor(input.space);
+    if (targetCacheRoot !== this.cacheRoot) {
+      await copyDerivedCacheEntry({
+        sourceCacheRoot: this.cacheRoot,
+        targetCacheRoot,
+        sha256: hex,
+        kind: extensionToKind(input.name, { enableTabular: this.enableTabular }),
+      }).catch(() => {});
+    }
     return this.uploadFile(actor, input.space, {
       name: input.name,
       bytes,
@@ -1267,7 +1535,7 @@ export class UnifiedAssetService {
   async readDerivedText(space: AssetSpace, nodeIdOrAssetId: string, offset = 0, limit = 64_000) {
     const node = this.getNode(space, nodeIdOrAssetId) ?? this.findNodeByAssetId(space, nodeIdOrAssetId);
     if (!node || node.kind !== 'file' || !node.sha256) throw new Error('ASSET_NOT_FOUND: 资料不存在。');
-    const slice = await readDerivedMarkdownSlice(this.cacheRoot, node.sha256, offset, limit, node.assetKind);
+    const slice = await readDerivedMarkdownSlice(this.cacheRootFor(space), node.sha256, offset, limit, node.assetKind);
     return { node, ...slice };
   }
 
@@ -1299,7 +1567,7 @@ export class UnifiedAssetService {
       this.writeAllNodes(space, map);
       return { updated: nextRev, nodes: map };
     });
-    await deriveAndCacheAsset({ cacheRoot: this.cacheRoot, sha256, name: updated.name, bytes: input.bytes });
+    await deriveAndCacheAsset({ cacheRoot: this.cacheRootFor(space), sha256, name: updated.name, bytes: input.bytes });
     if (this.resolveEffectiveIndexConfig(nodes, updated.parentId)) {
       await this.indexFileNode(space, updated.id);
     }
@@ -1310,7 +1578,7 @@ export class UnifiedAssetService {
     const node = this.getNode(space, assetId) ?? this.findNodeByAssetId(space, assetId);
     if (!node || node.kind !== 'file') throw new Error('ASSET_NOT_FOUND: 资料不存在。');
     const text = node.sha256
-      ? await readDerivedMarkdownFull(this.cacheRoot, node.sha256, 2_000_000, node.assetKind).catch(() => '')
+      ? await readDerivedMarkdownFull(this.cacheRootFor(space), node.sha256, 2_000_000, node.assetKind).catch(() => '')
       : '';
     return withFileLock(this.lockFile(space, 'drafts'), () => {
       const drafts = readJsonSafe<Record<string, AssetDraftRecord>>(this.draftsFile(space), {});
@@ -1768,7 +2036,7 @@ export class UnifiedAssetService {
       let mismatchedNodeCount = 0;
 
       for (const chunk of allChunks) {
-        if (chunk.tableOnlyMetadata || chunk.node.category !== 'document') continue;
+        if (chunk.tableOnlyMetadata || (chunk.node.category !== 'document' && chunk.node.assetKind !== 'image')) continue;
         const nodeKey = `${chunk.space}:${chunk.nodeId}`;
         if (docNodeKeys.has(nodeKey)) continue;
         docNodeKeys.add(nodeKey);
@@ -1892,12 +2160,13 @@ export class UnifiedAssetService {
       const node = this.getNode(sp, id) ?? this.findNodeByAssetId(sp, id);
       if (!node || node.kind !== 'file' || !node.sha256) continue;
       if (!this.enableTabular && (node.category === 'table' || isTabularExtension(node.name, { enableTabular: true }))) continue;
+      const cacheRoot = this.cacheRootFor(sp);
       const expectedKind = node.assetKind ?? extensionToKind(node.name, { enableTabular: this.enableTabular });
-      let meta = await readDerivedMeta(this.cacheRoot, node.sha256, expectedKind);
+      let meta = await readDerivedMeta(cacheRoot, node.sha256, expectedKind);
       const origPath = this.objectPath(sp, node.sha256);
       if (!meta && existsSync(origPath)) {
         meta = await deriveAndCacheAsset({
-          cacheRoot: this.cacheRoot,
+          cacheRoot,
           sha256: node.sha256,
           name: node.name,
           bytes: new Uint8Array(await readFile(origPath)),
@@ -1911,7 +2180,7 @@ export class UnifiedAssetService {
         name: node.name,
         ...(existsSync(origPath) ? { originalPath: origPath } : {}),
         meta,
-        cacheRoot: this.cacheRoot,
+        cacheRoot,
       };
     }
     return undefined;

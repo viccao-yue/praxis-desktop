@@ -10,9 +10,22 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
-import { mediaTypeForFile } from 'workdsh-asset-core/formats';
+import {
+  OCR_PRIORITY_MANUAL,
+  copyDerivedCacheEntry,
+  deriveAndCacheAsset,
+  hasDerivedText,
+  markdownToDocxBytes,
+  readDerivedMarkdownFull,
+  readDerivedMeta,
+  sha256Hex,
+  type OcrRuntimeOptions,
+} from 'workdsh-asset-core';
+import { isOcrDerivableExtension, mediaTypeForFile } from 'workdsh-asset-core/formats';
 import { resolveExportsDir, type HandleRegistry } from './registry.js';
 import type { TurnCitationStore } from './citation-compiler.js';
+import type { OcrGateway } from './ocr-client.js';
+import { ocrStatusToHistoryStatus, type OcrHistorySource, type OcrHistoryStore } from './ocr-history.js';
 import type { AssetActor, AssetSpace, UnifiedAssetService } from './storage.js';
 
 export const ASSETS_API_PATH = '/api/workdsh-assets';
@@ -64,6 +77,8 @@ export function registerAssetsRemote(
   service: UnifiedAssetService,
   registry: HandleRegistry,
   citationStore: TurnCitationStore,
+  ocrGateway?: OcrGateway,
+  ocrHistory?: OcrHistoryStore,
 ): void {
   const connection = ctx.get('connection') as ConnectionHandleLike | undefined;
   if (!connection?.fetch?.register) return;
@@ -303,6 +318,255 @@ export function registerAssetsRemote(
           return Response.json(ok({ turns: citationStore.listSession(payload.session_id) }));
         }
 
+        // =====================================================================
+        // M9 OCR Center & Active Progress endpoints (B7-002 / B7-003)
+        // =====================================================================
+        if (endpoint === 'ocr-status') {
+          const status = ocrGateway ? await ocrGateway.getStatus(payload.refresh === true) : null;
+          const sessionId = typeof payload.sessionId === 'string' && payload.sessionId ? payload.sessionId : undefined;
+          return Response.json(ok({
+            status,
+            activeJobs: ocrGateway ? ocrGateway.listActiveJobs(sessionId) : [],
+          }));
+        }
+
+        if (endpoint === 'ocr-active') {
+          const sessionId = typeof payload.sessionId === 'string' && payload.sessionId ? payload.sessionId : undefined;
+          return Response.json(ok({
+            activeJobs: ocrGateway ? ocrGateway.listActiveJobs(sessionId) : [],
+          }));
+        }
+
+        if (endpoint === 'ocr-history') {
+          const source = payload.source === 'chat' || payload.source === 'assets' || payload.source === 'standalone'
+            ? (payload.source as OcrHistorySource)
+            : undefined;
+          const status = typeof payload.status === 'string' && ['queued', 'running', 'ready', 'no_text', 'failed'].includes(payload.status)
+            ? (payload.status as any)
+            : undefined;
+          const query = typeof payload.query === 'string' ? payload.query : undefined;
+          const limit = typeof payload.limit === 'number' ? payload.limit : 200;
+          return Response.json(ok({
+            items: ocrHistory ? ocrHistory.list({ source, status, query, limit }) : [],
+          }));
+        }
+
+        if (endpoint === 'ocr-history-detail' && typeof payload.historyId === 'string') {
+          const item = ocrHistory?.get(payload.historyId);
+          if (!item) return Response.json(fail('ASSET_NOT_FOUND', '未找到该 OCR 识别记录。'), { status: 404 });
+          const meta = await readDerivedMeta(item.cacheRoot, item.sha256, item.kind);
+          let markdown = '';
+          if (meta && hasDerivedText(meta)) {
+            markdown = await readDerivedMarkdownFull(item.cacheRoot, item.sha256, 4_000_000, item.kind).catch(() => '');
+          }
+          const hasOriginal = Boolean(
+            (item.originalPath && existsSync(item.originalPath)) ||
+            (item.space && item.nodeId && service.originalFilePath(item.space, item.nodeId)),
+          );
+          return Response.json(ok({ item, meta, markdown, hasOriginal }));
+        }
+
+        if (endpoint === 'ocr-standalone' && typeof payload.name === 'string' && typeof payload.base64 === 'string') {
+          if (!ocrGateway || !ocrHistory) {
+            return Response.json(fail('ASSET_OCR_UNAVAILABLE', '离线 OCR 服务未初始化。'), { status: 503 });
+          }
+          const gwStatus = await ocrGateway.getStatus(true);
+          if (!gwStatus.configured) {
+            return Response.json(fail('ASSET_OCR_UNAVAILABLE', '组织尚未在管理后台配置离线 OCR 服务，请联系管理员在「组织管理 → 文档解析 / OCR」中填写服务地址。'), { status: 503 });
+          }
+          const fileName = payload.name.trim();
+          if (!isOcrDerivableExtension(fileName)) {
+            return Response.json(fail('ASSET_OCR_UNSUPPORTED', `暂不支持独立 OCR 的文件类型（${fileName}），请上传 PDF 或 PNG/JPG/WebP 图片。`), { status: 400 });
+          }
+          const bytes = new Uint8Array(Buffer.from(payload.base64, 'base64'));
+          if (bytes.byteLength === 0) {
+            return Response.json(fail('ASSET_FILE_SIZE', '上传文件为空。'), { status: 400 });
+          }
+          const hex = sha256Hex(bytes);
+          const kind: 'pdf' | 'image' = /\.pdf$/i.test(fileName) ? 'pdf' : 'image';
+          const origPath = ocrHistory.storeStandaloneOriginal(hex, bytes);
+          const opts = payload.options && typeof payload.options === 'object'
+            ? (payload.options as Partial<OcrRuntimeOptions>)
+            : undefined;
+          const entry = ocrHistory.record({
+            sha256: hex,
+            kind,
+            fileName,
+            mediaType: mediaTypeForFile(fileName),
+            bytes: bytes.byteLength,
+            source: 'standalone',
+            trigger: 'manual',
+            originalPath: origPath,
+            cacheRoot: service.cacheRoot,
+            status: 'running',
+            extractedChars: 0,
+            options: opts,
+          });
+          try {
+            const meta = await deriveAndCacheAsset({
+              cacheRoot: service.cacheRoot,
+              sha256: hex,
+              name: fileName,
+              bytes,
+              signal: request.signal,
+              forceOcr: true,
+              ocrOptions: opts,
+              ocrFingerprint: gwStatus.fingerprint,
+              ocrPriority: OCR_PRIORITY_MANUAL,
+              ocrRunner: (req) => ocrGateway.runOcr({ ...req, source: 'standalone' }),
+            });
+            const updated = ocrHistory.update(entry.id, {
+              status: ocrStatusToHistoryStatus(meta.ocrStatus),
+              visualClass: meta.visualClass,
+              parserEngine: meta.parserEngine,
+              pageCount: meta.pageCount,
+              extractedChars: meta.charCount ?? 0,
+              durationMs: meta.ocrDurationMs,
+              errorMessage: meta.errorMessage,
+              warnings: meta.warnings,
+            }) ?? entry;
+            const markdown = hasDerivedText(meta)
+              ? await readDerivedMarkdownFull(service.cacheRoot, hex, 4_000_000, kind).catch(() => '')
+              : '';
+            return Response.json(ok({ item: updated, meta, markdown }));
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            ocrHistory.update(entry.id, { status: 'failed', errorMessage: msg });
+            return Response.json(fail('ASSET_OCR_FAILED', msg), { status: 502 });
+          }
+        }
+
+        if (endpoint === 'ocr-rerun') {
+          const opts = payload.options && typeof payload.options === 'object'
+            ? (payload.options as Partial<OcrRuntimeOptions>)
+            : undefined;
+          if (typeof payload.nodeId === 'string' && payload.nodeId) {
+            const res = await service.rerunAssetOcr(space, payload.nodeId, opts, request.signal);
+            const markdown = hasDerivedText(res.meta)
+              ? await readDerivedMarkdownFull(service.cacheRootFor(space), res.meta.sha256, 4_000_000, res.meta.kind).catch(() => '')
+              : '';
+            return Response.json(ok({ ...res, markdown }));
+          }
+          if (typeof payload.historyId === 'string' && ocrHistory && ocrGateway) {
+            const item = ocrHistory.get(payload.historyId);
+            if (!item) return Response.json(fail('ASSET_NOT_FOUND', '未找到 OCR 历史记录。'), { status: 404 });
+            if (item.space && item.nodeId) {
+              const res = await service.rerunAssetOcr(item.space, item.nodeId, opts, request.signal);
+              const markdown = hasDerivedText(res.meta)
+                ? await readDerivedMarkdownFull(service.cacheRootFor(item.space), res.meta.sha256, 4_000_000, res.meta.kind).catch(() => '')
+                : '';
+              return Response.json(ok({ item: ocrHistory.get(res.historyId ?? item.id) ?? item, meta: res.meta, markdown }));
+            }
+            if (!item.originalPath || !existsSync(item.originalPath)) {
+              return Response.json(fail('ASSET_ORIGINAL_MISSING', '原件文件不存在，无法重新识别。'), { status: 404 });
+            }
+            const gwStatus = await ocrGateway.getStatus(true);
+            if (!gwStatus.configured) {
+              return Response.json(fail('ASSET_OCR_UNAVAILABLE', '组织尚未配置离线 OCR 服务。'), { status: 503 });
+            }
+            const bytes = new Uint8Array(await readFile(item.originalPath));
+            ocrHistory.update(item.id, { status: 'running', options: opts });
+            try {
+              const meta = await deriveAndCacheAsset({
+                cacheRoot: item.cacheRoot,
+                sha256: item.sha256,
+                name: item.fileName,
+                bytes,
+                signal: request.signal,
+                forceOcr: true,
+                ocrOptions: opts,
+                ocrFingerprint: gwStatus.fingerprint,
+                ocrPriority: OCR_PRIORITY_MANUAL,
+                ocrRunner: (req) => ocrGateway.runOcr({ ...req, source: item.source }),
+              });
+              const updated = ocrHistory.update(item.id, {
+                trigger: 'rerun',
+                status: ocrStatusToHistoryStatus(meta.ocrStatus),
+                visualClass: meta.visualClass,
+                parserEngine: meta.parserEngine,
+                pageCount: meta.pageCount,
+                extractedChars: meta.charCount ?? 0,
+                durationMs: meta.ocrDurationMs,
+                errorMessage: meta.errorMessage,
+                warnings: meta.warnings,
+              }) ?? item;
+              const markdown = hasDerivedText(meta)
+                ? await readDerivedMarkdownFull(item.cacheRoot, item.sha256, 4_000_000, item.kind).catch(() => '')
+                : '';
+              return Response.json(ok({ item: updated, meta, markdown }));
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              ocrHistory.update(item.id, { status: 'failed', errorMessage: msg });
+              return Response.json(fail('ASSET_OCR_FAILED', msg), { status: 502 });
+            }
+          }
+          return Response.json(fail('ASSET_INVALID_REQUEST', '缺少 nodeId 或 historyId。'), { status: 400 });
+        }
+
+        if (endpoint === 'ocr-promote' && typeof payload.historyId === 'string') {
+          const item = ocrHistory?.get(payload.historyId);
+          if (!item) return Response.json(fail('ASSET_NOT_FOUND', '未找到该 OCR 识别记录。'), { status: 404 });
+          const origPath = item.originalPath && existsSync(item.originalPath)
+            ? item.originalPath
+            : item.space && item.nodeId
+              ? service.originalFilePath(item.space, item.nodeId)
+              : undefined;
+          if (!origPath || !existsSync(origPath)) {
+            return Response.json(fail('ASSET_ORIGINAL_MISSING', '原件不可访问，无法沉淀到资料与知识库。'), { status: 404 });
+          }
+          const targetCache = service.cacheRootFor(space);
+          if (item.cacheRoot !== targetCache) {
+            await copyDerivedCacheEntry({
+              sourceCacheRoot: item.cacheRoot,
+              targetCacheRoot: targetCache,
+              sha256: item.sha256,
+              kind: item.kind,
+            }).catch(() => {});
+          }
+          const parentId = typeof payload.parentId === 'string' && payload.parentId ? payload.parentId : undefined;
+          const promoted = await service.promoteAttachment(actor, {
+            sha256: item.sha256,
+            name: typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : item.fileName,
+            originalPath: origPath,
+            space,
+            parentId,
+          });
+          ocrHistory?.update(item.id, {
+            space,
+            nodeId: promoted.id,
+            assetHandle: `asset:${space}:${promoted.id}`,
+          });
+          return Response.json(ok(promoted));
+        }
+
+        if (endpoint === 'ocr-delete-history' && typeof payload.historyId === 'string') {
+          return Response.json(ok({ removed: ocrHistory ? ocrHistory.remove(payload.historyId) : false }));
+        }
+
+        if (endpoint === 'ocr-export-docx') {
+          let title = 'OCR识别结果';
+          let markdown = '';
+          if (typeof payload.historyId === 'string' && ocrHistory) {
+            const item = ocrHistory.get(payload.historyId);
+            if (!item) return Response.json(fail('ASSET_NOT_FOUND', '未找到 OCR 历史记录。'), { status: 404 });
+            title = item.fileName.replace(/\.[^.]+$/, '');
+            markdown = await readDerivedMarkdownFull(item.cacheRoot, item.sha256, 4_000_000, item.kind).catch(() => '');
+          } else if (typeof payload.nodeId === 'string') {
+            const res = await service.readDerivedText(space, payload.nodeId, 0, 64_000);
+            title = res.node.name.replace(/\.[^.]+$/, '');
+            markdown = await readDerivedMarkdownFull(service.cacheRootFor(space), res.node.sha256!, 4_000_000, res.node.assetKind).catch(() => res.content);
+          } else if (typeof payload.markdown === 'string') {
+            markdown = payload.markdown;
+            if (typeof payload.title === 'string' && payload.title.trim()) title = payload.title.trim();
+          }
+          const bytes = await markdownToDocxBytes(markdown, { title });
+          return Response.json(ok({
+            fileName: `${title}.docx`,
+            mediaType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            base64: Buffer.from(bytes).toString('base64'),
+          }));
+        }
+
         return Response.json(fail('ASSET_INVALID_REQUEST', `未知资料接口：${endpoint}`), { status: 400 });
       } catch (error) {
         const code = errorCodeOf(error);
@@ -326,15 +590,39 @@ export function registerAssetsRemote(
     fetch: async (request) => {
       try {
         const url = new URL(request.url, 'http://127.0.0.1');
+        const ocrId = url.searchParams.get('ocrId') ?? '';
         const space = asSpace(url.searchParams.get('space'));
         const nodeId = url.searchParams.get('nodeId') ?? '';
         const download = url.searchParams.get('download') === '1';
-        if (!nodeId) return new Response('missing nodeId', { status: 400 });
-        const { node, bytes } = await service.readOriginalBytes(space, nodeId);
-        const contentType = node.mediaType ?? mediaTypeForFile(node.name);
-        const encoded = encodeURIComponent(node.name);
+
+        let fileName: string;
+        let contentType: string;
+        let bytes: Uint8Array;
+        if (ocrId && ocrHistory) {
+          const item = ocrHistory.get(ocrId);
+          if (!item) return new Response('OCR entry not found', { status: 404 });
+          if (item.originalPath && existsSync(item.originalPath)) {
+            bytes = new Uint8Array(await readFile(item.originalPath));
+            fileName = item.fileName;
+            contentType = item.mediaType || mediaTypeForFile(item.fileName);
+          } else if (item.space && item.nodeId) {
+            const loaded = await service.readOriginalBytes(item.space, item.nodeId);
+            bytes = loaded.bytes;
+            fileName = loaded.node.name;
+            contentType = loaded.node.mediaType ?? mediaTypeForFile(loaded.node.name);
+          } else {
+            return new Response('OCR original missing', { status: 404 });
+          }
+        } else {
+          if (!nodeId) return new Response('missing nodeId', { status: 400 });
+          const loaded = await service.readOriginalBytes(space, nodeId);
+          bytes = loaded.bytes;
+          fileName = loaded.node.name;
+          contentType = loaded.node.mediaType ?? mediaTypeForFile(loaded.node.name);
+        }
+        const encoded = encodeURIComponent(fileName);
         const isActiveContent = /^text\/html\b|^image\/svg\+xml\b|^application\/xhtml\+xml\b/i.test(contentType)
-          || /\.(?:html?|xhtml|svg)$/i.test(node.name);
+          || /\.(?:html?|xhtml|svg)$/i.test(fileName);
         const disposition = download || isActiveContent ? 'attachment' : 'inline';
         const csp = isActiveContent
           ? "sandbox; default-src 'none'"

@@ -34,10 +34,6 @@ export const CATALOG_PACKAGES = Object.freeze({
   // Praxis: layered memory + self-evolving skills (replaces dsh-living-memory).
   // Overlay upgrades strip living-memory and enable mnemon via local-runtime migration.
   'dsh-mnemon': '0.5.47',
-  // Praxis: image transcription for text-only models (设置 → 视觉增强).
-  'dsh-vision-plugin': '1.4.0',
-  // Praxis default community plugins (personal base installer).
-  'dsh-mineru': '0.1.15',
   // 0.8+ requires DSH >=0.2.1-rc.3. This runtime is 0.2.2-rc.5.
   'dsh-remotion': '0.7.0',
   // https://www.npmjs.com/package/dsh-comfyui

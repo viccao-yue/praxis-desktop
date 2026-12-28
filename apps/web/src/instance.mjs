@@ -223,6 +223,7 @@ export function instanceLayout(root) {
     rosterFile: join(instanceRoot, 'instance.json'),
     modelsFile: files.models,
     credentialsFile: files.credentials,
+    ocrFile: files.ocr,
     auditFile: join(instanceRoot, 'audit.jsonl'),
     memberRoot,
     memberHome: memberId => join(memberRoot(memberId), 'home'),

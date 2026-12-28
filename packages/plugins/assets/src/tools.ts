@@ -9,7 +9,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis';
 import { defineTool } from '@deepseek-ai/dsh-tools';
-import { readDerivedMarkdownSlice } from 'workdsh-asset-core';
+import { hasDerivedText, readDerivedMarkdownSlice } from 'workdsh-asset-core';
 import { TABULAR_ASSETS_ENABLED } from 'workdsh-asset-core/formats';
 import type { TurnCitationStore } from './citation-compiler.js';
 import type { HandleRegistry, ResolvedAssetLocation } from './registry.js';
@@ -17,8 +17,8 @@ import type { AssetSpace, UnifiedAssetService } from './storage.js';
 import { inspectResolvedTables, runTableExec } from './table-runtime.js';
 
 export const ASSET_TOOL_NAMES = TABULAR_ASSETS_ENABLED
-  ? (['asset_read', 'asset_list', 'table_inspect', 'table_exec', 'asset_search', 'asset_promote'] as const)
-  : (['asset_read', 'asset_list', 'asset_search', 'asset_promote'] as const);
+  ? (['asset_read', 'asset_inspect_image', 'asset_list', 'table_inspect', 'table_exec', 'asset_search', 'asset_promote'] as const)
+  : (['asset_read', 'asset_inspect_image', 'asset_list', 'asset_search', 'asset_promote'] as const);
 
 const NO_SELECTION_GUIDANCE =
   '当前对话未勾选任何资料空间的文件夹或文件。严禁猜测或越权检索未勾选的资料；你必须明确告知用户：当前会话尚未启用资料范围，请先点击输入框左下角的「资料」按钮，勾选需要使用的文件夹或文件（也可点亮右侧星标设为新会话默认），然后再继续提问。';
@@ -117,15 +117,18 @@ export function registerAssetTools(
             warnings: [...loc.meta.warnings],
           };
         }
-        if (loc.meta.category !== 'document') {
+        if (!hasDerivedText(loc.meta)) {
           return {
             ok: false,
             handle: loc.handle,
             name: loc.name,
             category: loc.meta.category,
+            ocrStatus: loc.meta.ocrStatus ?? 'not_needed',
             error: loc.meta.category === 'table' && enableTabular
               ? '表格类资料请使用 table_inspect 与 table_exec 读取和计算，勿按纯文本分页截取。'
-              : '该文件类型暂不支持文本提取。',
+              : loc.meta.kind === 'image' && loc.meta.ocrStatus === 'no_text'
+                ? '该图片经离线 OCR 检测未包含有效文字内容（纯视觉图片），无法按文本分页读取。'
+                : '该文件类型暂不支持文本提取或尚未完成 OCR 识别。',
           };
         }
         const slice = await readDerivedMarkdownSlice(loc.cacheRoot, loc.sha256, offset, limit, loc.meta.kind);
@@ -165,10 +168,58 @@ export function registerAssetTools(
           handle: loc.handle,
           name: loc.name,
           kind: loc.meta.kind,
+          ...(loc.meta.parserEngine ? { parserEngine: loc.meta.parserEngine } : {}),
+          ...(loc.meta.ocrStatus ? { ocrStatus: loc.meta.ocrStatus } : {}),
           ...(loc.meta.encoding ? { encoding: loc.meta.encoding } : {}),
           ...(citationHandle ? { citationHandle, citation } : {}),
           warnings: [...loc.meta.warnings],
           ...slice,
+        });
+      },
+    }),
+  );
+
+  // Escape-hatch tool for multimodal models when a text-dominant image was stripped of raw
+  // pixels by B7-002 and the model explicitly needs to inspect visual details (stamp color,
+  // handwritten signatures, diagram layout).
+  ctx.tools.register(
+    defineTool({
+      name: 'asset_inspect_image',
+      description: '查看图片附件或资料图片的元信息、版面分类与 OCR 识别摘要；仅当需要核查印章颜色、手写体、排版/图表细节时调用。不要对已提供完整文字的图片重复调用。',
+      parameters: {
+        handle: { type: 'string', required: true, description: '图片句柄（如 sha256:...、asset:team:<id> 或 asset:my:<id>）' },
+        reason: { type: 'string', description: '可选：需要核查的具体视觉细节（如印章颜色、签名、图表趋势）' },
+      },
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (_args, value) => [{ type: 'text' as const, text: JSON.stringify(value) }],
+      },
+      async execute(args, execCtx): Promise<Record<string, never> | any> {
+        const handle = String(args.handle ?? '').trim();
+        const loc = await registry.resolve(handle, execCtx.signal);
+        if (!loc) return { ok: false, error: `未找到图片句柄：${handle}` };
+        if (loc.meta.kind !== 'image') {
+          return { ok: false, handle: loc.handle, name: loc.name, error: '该句柄不是图片文件，请使用 asset_read 读取文档内容。' };
+        }
+        let preview = '';
+        if (hasDerivedText(loc.meta)) {
+          const slice = await readDerivedMarkdownSlice(loc.cacheRoot, loc.sha256, 0, 4_000, 'image').catch(() => undefined);
+          preview = slice?.content ?? '';
+        }
+        return toLosslessJson({
+          ok: true,
+          handle: loc.handle,
+          name: loc.name,
+          mediaType: loc.meta.mediaType,
+          bytes: loc.meta.bytes,
+          ...(typeof loc.meta.imageWidth === 'number' ? { width: loc.meta.imageWidth } : {}),
+          ...(typeof loc.meta.imageHeight === 'number' ? { height: loc.meta.imageHeight } : {}),
+          ocrStatus: loc.meta.ocrStatus ?? 'not_needed',
+          visualClass: loc.meta.visualClass ?? 'none',
+          extractedChars: loc.meta.charCount ?? 0,
+          warnings: [...loc.meta.warnings],
+          ...(preview ? { ocrPreview: preview } : {}),
+          note: '若当前主模型为纯文本模式，系统仅能提供以上 OCR 识别结果与元信息，无法直接展示原图像素。',
         });
       },
     }),

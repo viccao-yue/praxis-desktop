@@ -42,13 +42,18 @@ const STALE_DRAIN_MS = 2_000
  * @param host - one host record.
  * @param now - current time in ms, for the tests.
  */
-export function memberHostEnv(layout, home, baseEnv = process.env) {
+export function memberHostEnv(layout, home, baseEnv = process.env, extras = {}) {
   return {
     ...baseEnv,
     DSH_HOME: home,
     DSH_AGENTS_HOME: join(home, 'agents'),
     WORKDSH_ASSETS_SHARED_ROOT: layout.sharedAssets,
-    WORKDSH_ASSETS_CACHE_ROOT: layout.assetsCache,
+    // Private member derived cache (chat uploads & `my` assets stay strictly member-private);
+    // `team` shared derived cache is passed separately via `WORKDSH_ASSETS_TEAM_CACHE_ROOT` (B7-003).
+    WORKDSH_ASSETS_CACHE_ROOT: join(home, 'assets-cache'),
+    WORKDSH_ASSETS_TEAM_CACHE_ROOT: layout.assetsCache,
+    ...(extras?.ocrProxyUrl ? { WORKDSH_OCR_PROXY_URL: extras.ocrProxyUrl } : {}),
+    ...(extras?.ocrProxyToken ? { WORKDSH_OCR_PROXY_TOKEN: extras.ocrProxyToken } : {}),
   }
 }
 
@@ -97,6 +102,7 @@ export function createSupervisor(options) {
   const portBase = options.portBase ?? 39_400
   const log = options.log ?? (() => {})
   const idleMs = Math.max(0, (options.idleMinutes ?? 15) * 60_000)
+  const getOcrProxy = typeof options.getOcrProxy === 'function' ? options.getOcrProxy : () => undefined
   /**
    * The supervisor's own state, per member:
    * `{ child, port, cookie, revision, lastUsed, ready, unary, streams, stale }`.
@@ -256,7 +262,7 @@ export function createSupervisor(options) {
       // A member's tools run in that member's own home, never the deployment's.
       cwd: home,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: memberHostEnv(layout, home),
+      env: memberHostEnv(layout, home, process.env, getOcrProxy()),
     })
     const host = { child, port, cookie: undefined, revision: revisionOf(memberId), lastUsed: Date.now(), ready: false, unary: 0, streams: 0, stale: false, staleSince: 0 }
     hosts.set(memberId, host)

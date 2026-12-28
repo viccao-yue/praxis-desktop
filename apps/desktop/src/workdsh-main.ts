@@ -19,7 +19,7 @@ import { readBackendPreference, readEnterpriseConnectionFile, shouldRememberManu
 import { createPinnedEnterpriseRequest, probeEnterpriseConnection } from './enterprise-transport.ts'
 import { parseDeploymentConfig } from './deployment-config.ts'
 import { EnterpriseAuthError, EnterpriseLogin, startEnterpriseAuthority, type Authority } from './enterprise-auth.ts'
-import { desktopEnterprisePatch, enterpriseEnvironment, enterpriseSpace, fixMineruDropSession, hideEmailWorkbench, materializeRuntimeProfile, markProfileUpdated, officialLauncher, officialHostLauncher } from './local-runtime.ts'
+import { desktopEnterprisePatch, enterpriseEnvironment, enterpriseSpace, hideEmailWorkbench, materializeRuntimeProfile, markProfileUpdated, officialLauncher, officialHostLauncher } from './local-runtime.ts'
 import { manageCommand } from './command-management.ts'
 import { createRuntimeOutputRedactor, redactRuntimeOutput, runtimeFailureDetail, runtimeFailureLog } from './runtime-diagnostics.ts'
 import { cleanOwnedProcessTree, stopOwnedProcess, trackOwnedProcess } from './owned-process.ts'
@@ -242,7 +242,6 @@ async function prepareProfile(home: string): Promise<{ profile: string, existing
     await officialCommand(home, installArgs)
     // npm reinstall restores dsh-email's sidebar workbench; strip again after install.
     hideEmailWorkbench(home)
-    fixMineruDropSession(home, source)
     markProfileUpdated(source, result.profile)
     updateLoadingStep(entry, enterprise ? 'enterprise' : 'personal', 'plugins')
   }

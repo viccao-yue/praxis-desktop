@@ -30,6 +30,11 @@ export interface AssetTreeEntryDto {
   readonly description?: string;
   readonly ingestStatus?: 'none' | 'pending' | 'ready' | 'failed';
   readonly ingestWarning?: string;
+  readonly ocrStatus?: 'not_needed' | 'pending' | 'ready' | 'no_text' | 'failed';
+  readonly parserEngine?: 'native' | 'paddleocr-vl' | 'hybrid';
+  readonly visualClass?: 'text_dominant' | 'mixed' | 'visual' | 'none';
+  readonly pageCount?: number;
+  readonly extractedChars?: number;
   readonly missingOriginal?: boolean;
   readonly vectorGeneration?: string;
   readonly sha256?: string;
@@ -165,6 +170,71 @@ export interface CompiledTurnCitationsDto {
   readonly invalidHandles: readonly string[];
 }
 
+export interface OcrRuntimeOptionsDto {
+  readonly useSealRecognition?: boolean;
+  readonly useChartRecognition?: boolean;
+  readonly useOcrForImageBlock?: boolean;
+  readonly mergeTables?: boolean;
+  readonly relevelTitles?: boolean;
+}
+
+export interface OcrHistoryEntryDto {
+  readonly id: string;
+  readonly sha256: string;
+  readonly kind: 'pdf' | 'image';
+  readonly fileName: string;
+  readonly mediaType: string;
+  readonly bytes: number;
+  readonly source: 'chat' | 'assets' | 'standalone';
+  readonly trigger: 'auto-scanned' | 'auto-image' | 'manual' | 'rerun';
+  readonly space?: AssetSpace;
+  readonly nodeId?: string;
+  readonly assetHandle?: string;
+  readonly status: 'queued' | 'running' | 'ready' | 'no_text' | 'failed';
+  readonly visualClass?: 'text_dominant' | 'mixed' | 'visual' | 'none';
+  readonly parserEngine?: 'native' | 'paddleocr-vl' | 'hybrid';
+  readonly pageCount?: number;
+  readonly extractedChars: number;
+  readonly durationMs?: number;
+  readonly errorMessage?: string;
+  readonly warnings?: readonly string[];
+  readonly options?: OcrRuntimeOptionsDto;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface OcrActiveJobDto {
+  readonly id: string;
+  readonly sha256: string;
+  readonly fileName: string;
+  readonly source: 'chat' | 'assets' | 'standalone';
+  readonly sessionId?: string;
+  readonly priority: 0 | 1 | 2;
+  readonly phase: 'queued' | 'running' | 'parsing';
+  readonly queuePosition: number;
+  readonly queueTotal: number;
+  readonly message: string;
+  readonly startedAt: number;
+  readonly updatedAt: number;
+}
+
+export interface OcrStatusDto {
+  readonly mode: 'proxy' | 'local' | 'unconfigured';
+  readonly enabled: boolean;
+  readonly configured: boolean;
+  readonly provider: string;
+  readonly fingerprint: string;
+  readonly options: OcrRuntimeOptionsDto;
+  readonly queue: {
+    readonly running: number;
+    readonly queued: number;
+    readonly byPriority: { readonly 0: number; readonly 1: number; readonly 2: number };
+    readonly maxConcurrency: number;
+    readonly totalCompleted: number;
+    readonly totalFailed: number;
+  };
+}
+
 export const ASSETS_API_PATH = '/api/workdsh-assets';
 export const ASSETS_FILE_PATH = '/api/workdsh-assets-file';
 export const ASSETS_EXPORT_PATH = '/api/workdsh-assets-export';
@@ -174,8 +244,13 @@ export function assetFileUrl(space: AssetSpace, nodeId: string, download = false
   return `${ASSETS_FILE_PATH}?${qs.toString()}`;
 }
 
-async function invoke<T>(endpoint: string, payload: unknown, signal?: AbortSignal): Promise<T> {
-  const timeout = AbortSignal.timeout(60_000);
+export function ocrFileUrl(historyId: string, download = false): string {
+  const qs = new URLSearchParams({ ocrId: historyId, ...(download ? { download: '1' } : {}) });
+  return `${ASSETS_FILE_PATH}?${qs.toString()}`;
+}
+
+async function invoke<T>(endpoint: string, payload: unknown, signal?: AbortSignal, timeoutMs = 60_000): Promise<T> {
+  const timeout = AbortSignal.timeout(timeoutMs);
   const res = await fetch(ASSETS_API_PATH, {
     method: 'POST',
     credentials: 'same-origin',
@@ -310,6 +385,42 @@ export function createAssetsClient(_ctx?: unknown, lifetime?: AbortSignal) {
       document.body.appendChild(a);
       a.click();
       a.remove();
+    },
+    ocrStatus: (sessionId?: string, refresh = false) =>
+      invoke<{ status: OcrStatusDto | null; activeJobs: readonly OcrActiveJobDto[] }>('ocr-status', { sessionId, refresh }, lifetime),
+    ocrActive: (sessionId?: string) =>
+      invoke<{ activeJobs: readonly OcrActiveJobDto[] }>('ocr-active', { sessionId }, lifetime),
+    ocrHistory: (filter?: { source?: 'chat' | 'assets' | 'standalone'; status?: string; query?: string; limit?: number }) =>
+      invoke<{ items: readonly OcrHistoryEntryDto[] }>('ocr-history', filter ?? {}, lifetime),
+    ocrHistoryDetail: (historyId: string) =>
+      invoke<{ item: OcrHistoryEntryDto; markdown: string; hasOriginal: boolean; meta?: Record<string, unknown> }>('ocr-history-detail', { historyId }, lifetime),
+    ocrStandalone: async (file: File, options?: OcrRuntimeOptionsDto) => {
+      const base64 = await fileToBase64(file);
+      return invoke<{ item: OcrHistoryEntryDto; markdown: string }>('ocr-standalone', {
+        name: file.name,
+        base64,
+        options,
+      }, lifetime, 300_000);
+    },
+    ocrRerun: (params: { historyId?: string; space?: AssetSpace; nodeId?: string; options?: OcrRuntimeOptionsDto }) =>
+      invoke<{ item?: OcrHistoryEntryDto; entry?: AssetTreeEntryDto; markdown: string }>('ocr-rerun', params, lifetime, 300_000),
+    ocrPromote: (historyId: string, space: AssetSpace, parentId?: string, name?: string) =>
+      invoke<AssetTreeEntryDto>('ocr-promote', { historyId, space, parentId, name }, lifetime),
+    ocrDeleteHistory: (historyId: string) =>
+      invoke<{ removed: boolean }>('ocr-delete-history', { historyId }, lifetime),
+    ocrExportDocx: async (params: { historyId?: string; space?: AssetSpace; nodeId?: string; markdown?: string; title?: string }) => {
+      const res = await invoke<{ fileName: string; mediaType: string; base64: string }>('ocr-export-docx', params, lifetime);
+      const bytes = base64ToBytes(res.base64);
+      const blob = new Blob([bytes.buffer as ArrayBuffer], { type: res.mediaType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = res.fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5_000);
+      return res;
     },
   };
 }

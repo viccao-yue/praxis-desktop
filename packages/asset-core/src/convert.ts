@@ -10,6 +10,7 @@ import type { IndexableAssetKind } from './formats.js';
 import { decodeTextBytes } from './decode.js';
 import { safeZip } from './zip.js';
 import { extractTabularText } from './tabular.js';
+import { triageAndExtractPdf } from './pdf-triage.js';
 
 export interface DocumentLocation {
   readonly kind: 'page' | 'paragraph' | 'slide' | 'heading';
@@ -165,47 +166,12 @@ async function pptxToMarkdown(bytes: Uint8Array, signal?: AbortSignal): Promise<
 }
 
 async function pdfToMarkdown(bytes: Uint8Array, signal?: AbortSignal): Promise<ConversionResult> {
-  checkSignal(signal);
-  if (new TextDecoder('ascii').decode(bytes.subarray(0, 5)) !== '%PDF-') {
-    throw new Error('library/invalid-pdf');
-  }
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  // In esbuild-bundled hosts (Web & Desktop), fake worker cannot resolve `./pdf.worker.mjs`
-  // relative to `import.meta.url`. Mount the official `globalThis.pdfjsWorker` hook once
-  // so esbuild inlines the worker via alias and unbundled Node resolves it from node_modules.
-  const globalWithPdfWorker = globalThis as { pdfjsWorker?: { WorkerMessageHandler?: unknown } };
-  if (!globalWithPdfWorker.pdfjsWorker?.WorkerMessageHandler) {
-    // @ts-expect-error pdfjs-dist ships legacy/build/pdf.worker.mjs without a companion .d.ts
-    globalWithPdfWorker.pdfjsWorker = await import('pdfjs-dist/legacy/build/pdf.worker.mjs');
-  }
-  let document: Awaited<ReturnType<typeof pdfjs.getDocument>['promise']>;
-  try {
-    // Pass a defensive copy because pdfjs transfers/detaches the underlying ArrayBuffer,
-    // which would otherwise zero out caller `bytes.byteLength`.
-    document = await pdfjs.getDocument({ data: bytes.slice(), useWorkerFetch: false, isEvalSupported: false }).promise;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (/password/i.test(message)) throw new Error('library/pdf-encrypted');
-    throw new Error('library/invalid-pdf');
-  }
-  const sections: string[] = [];
-  try {
-    for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
-      checkSignal(signal);
-      const page = await document.getPage(pageNumber);
-      const content = await page.getTextContent();
-      const text = content.items.map(item => ('str' in item ? item.str : '')).filter(Boolean).join(' ');
-      sections.push(`## 第 ${pageNumber} 页\n\n${text}`);
-    }
-    const emptyAll = sections.every(section => !section.replace(/^##[^\n]+/m, '').trim());
-    return {
-      markdown: `${sections.join('\n\n')}\n`,
-      locations: sections.map((_, index) => ({ kind: 'page' as const, index: index + 1, label: `第 ${index + 1} 页` })),
-      warnings: emptyAll ? ['文件可能是扫描件，首版未启用 OCR；完整原件已保留。'] : [],
-    };
-  } finally {
-    await document.destroy();
-  }
+  const triaged = await triageAndExtractPdf(bytes, signal);
+  return {
+    markdown: triaged.markdown,
+    locations: triaged.locations,
+    warnings: triaged.warnings,
+  };
 }
 
 export async function convertToMarkdown(

@@ -10,18 +10,32 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, existsSync, readdirSync, readFileSync } from 'node:fs';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import {
   assetCategoryOf,
   extensionToKind,
+  isOcrImageExtension,
   mediaTypeForFile,
   type AssetCategory,
   type AssetKind,
   type IndexableAssetKind,
 } from './formats.js';
 import { buildDocumentOutline, convertToMarkdown, type DocumentLocation, type OutlineEntry } from './convert.js';
+import {
+  OCR_PRIORITY_CHAT,
+  shouldSkipImageOcr,
+  type OcrParserEngine,
+  type OcrParseRequest,
+  type OcrParseResult,
+  type OcrPriority,
+  type OcrProgressEvent,
+  type OcrRuntimeOptions,
+  type OcrStatus,
+  type OcrVisualClass,
+} from './ocr.js';
+import { triageAndExtractPdf } from './pdf-triage.js';
 import {
   deriveTabularToDirectory,
   expandMergedCells,
@@ -46,14 +60,30 @@ export interface DerivedAssetMeta {
   readonly encoding?: string;
   readonly errorCode?: string;
   readonly errorMessage?: string;
-  // Document fields
+  // Document / OCR fields
   readonly charCount?: number;
   readonly lineCount?: number;
   readonly locations?: readonly DocumentLocation[];
   readonly outline?: readonly OutlineEntry[];
+  readonly parserEngine?: OcrParserEngine;
+  readonly ocrStatus?: OcrStatus;
+  readonly visualClass?: OcrVisualClass;
+  readonly pageCount?: number;
+  readonly ocrPages?: readonly number[];
+  readonly ocrFingerprint?: string;
+  readonly ocrDurationMs?: number;
+  readonly imageWidth?: number;
+  readonly imageHeight?: number;
   // Table fields
   readonly gridMeta?: TabularGridMeta;
   readonly createdAt: string;
+}
+
+export function hasDerivedText(meta: DerivedAssetMeta | undefined): boolean {
+  if (!meta || meta.status !== 'ready') return false;
+  if (meta.category === 'document') return true;
+  if (meta.kind === 'image' && meta.ocrStatus === 'ready' && (meta.charCount ?? 0) > 0) return true;
+  return false;
 }
 
 export function normalizeSha256(digest: string): string {
@@ -125,19 +155,84 @@ function resolveExistingDerivedDir(cacheRoot: string, sha256: string, kind?: Ass
   return join(bucket, hex);
 }
 
-async function atomicWriteText(target: string, content: string): Promise<void> {
+async function atomicWriteText(target: string, content: string, replace = false): Promise<void> {
   const tmp = `${target}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
   await writeFile(tmp, content, 'utf8');
   try {
     await rename(tmp, target);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
+    if (replace && (code === 'EEXIST' || code === 'EPERM' || code === 'EACCES')) {
+      try {
+        await rm(target, { force: true });
+        await rename(tmp, target);
+        return;
+      } catch {
+        // Fall through to cleanup
+      }
+    }
     await rm(tmp, { force: true }).catch(() => {});
-    if (code === 'EEXIST' || code === 'EPERM' || code === 'EACCES') {
+    if (!replace && (code === 'EEXIST' || code === 'EPERM' || code === 'EACCES')) {
       if (existsSync(target)) return;
     }
     throw err;
   }
+}
+
+/**
+ * Atomically mirror an existing derived cache directory (e.g. from member private
+ * cache to team shared cache during `asset_promote`) to avoid duplicate OCR/parsing.
+ */
+export async function copyDerivedCacheEntry(params: {
+  readonly sourceCacheRoot: string;
+  readonly targetCacheRoot: string;
+  readonly sha256: string;
+  readonly kind?: AssetKind | 'unknown';
+}): Promise<boolean> {
+  if (params.sourceCacheRoot === params.targetCacheRoot) return true;
+  const srcDir = resolveExistingDerivedDir(params.sourceCacheRoot, params.sha256, params.kind);
+  const srcMetaPath = join(srcDir, 'meta.json');
+  if (!existsSync(srcMetaPath)) return false;
+  let meta: DerivedAssetMeta;
+  try {
+    meta = JSON.parse(await readFile(srcMetaPath, 'utf8')) as DerivedAssetMeta;
+  } catch {
+    return false;
+  }
+  const dstDir = derivedAssetDir(params.targetCacheRoot, meta.sha256, meta.kind);
+  if (existsSync(join(dstDir, 'meta.json'))) {
+    try {
+      const existing = JSON.parse(await readFile(join(dstDir, 'meta.json'), 'utf8')) as DerivedAssetMeta;
+      if (existing.status === 'ready' && existing.ocrStatus !== 'pending' && existing.ocrStatus !== 'failed') {
+        return true;
+      }
+    } catch {
+      // overwrite corrupt target
+    }
+  }
+  await mkdir(dstDir, { recursive: true });
+  const copyRecursive = async (from: string, to: string): Promise<void> => {
+    const entries = await readdir(from, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name.includes('.tmp-')) continue;
+      const srcPath = join(from, entry.name);
+      const dstPath = join(to, entry.name);
+      if (entry.isDirectory()) {
+        await mkdir(dstPath, { recursive: true });
+        await copyRecursive(srcPath, dstPath);
+      } else if (entry.isFile()) {
+        const tmp = `${dstPath}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
+        await copyFile(srcPath, tmp);
+        try {
+          await rename(tmp, dstPath);
+        } catch {
+          await rm(tmp, { force: true }).catch(() => {});
+        }
+      }
+    }
+  };
+  await copyRecursive(srcDir, dstDir);
+  return existsSync(join(dstDir, 'meta.json'));
 }
 
 export async function readDerivedMeta(
@@ -161,6 +256,40 @@ export async function readDerivedMeta(
   }
 }
 
+function needsOcrCacheUpgrade(
+  cached: DerivedAssetMeta,
+  params: {
+    readonly ocrRunner?: (req: OcrParseRequest) => Promise<OcrParseResult>;
+    readonly ocrFingerprint?: string;
+    readonly forceOcr?: boolean;
+    readonly name: string;
+  },
+): boolean {
+  if (params.forceOcr) return true;
+  if (!params.ocrRunner) return false;
+  if (cached.kind === 'image' && isOcrImageExtension(params.name)) {
+    if (cached.ocrStatus === undefined || cached.ocrStatus === 'pending') return true;
+    if (cached.ocrStatus === 'failed' && params.ocrFingerprint && cached.ocrFingerprint !== params.ocrFingerprint) {
+      return true;
+    }
+    return false;
+  }
+  if (cached.kind === 'pdf') {
+    if (cached.ocrStatus === 'pending') return true;
+    // Upgrade legacy M7 scanned PDF caches created before OCR support existed.
+    if (
+      cached.parserEngine === undefined &&
+      cached.warnings.some((w) => /扫描件|乱码|未启用 OCR/.test(w))
+    ) {
+      return true;
+    }
+    if (cached.ocrStatus === 'failed' && params.ocrFingerprint && cached.ocrFingerprint !== params.ocrFingerprint) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function deriveAndCacheAsset(params: {
   readonly cacheRoot: string;
   readonly sha256?: string;
@@ -170,6 +299,20 @@ export async function deriveAndCacheAsset(params: {
   readonly tabularLimits?: Partial<typeof TABULAR_LIMITS>;
   /** Override compile-time tabular gate (strictly for automated tests). */
   readonly enableTabular?: boolean;
+  /** Optional offline OCR runner (e.g. PriorityOcrQueue or front-door HTTP proxy client). */
+  readonly ocrRunner?: (req: OcrParseRequest) => Promise<OcrParseResult>;
+  /** Fingerprint of the active OCR configuration, used to auto-upgrade failed/stale caches. */
+  readonly ocrFingerprint?: string;
+  /** Priority tier passed to `ocrRunner` (0=chat, 1=manual, 2=KB ingest). */
+  readonly ocrPriority?: OcrPriority;
+  /** Force OCR re-execution even when native text or cached OCR exists. */
+  readonly forceOcr?: boolean;
+  /** Per-request PaddleOCR-VL runtime options override. */
+  readonly ocrOptions?: Partial<OcrRuntimeOptions>;
+  /** Skip calling OCR synchronously and record `ocrStatus: 'pending'` for async background processing. */
+  readonly deferOcr?: boolean;
+  /** Optional progress callback surfaced to chat waiting indicators / OCR center. */
+  readonly onProgress?: (progress: OcrProgressEvent) => void;
 }): Promise<DerivedAssetMeta> {
   const { cacheRoot, name, bytes, signal } = params;
   const gate = { enableTabular: params.enableTabular };
@@ -179,13 +322,26 @@ export async function deriveAndCacheAsset(params: {
   const kind = extensionToKind(name, gate);
   const cacheKind: AssetKind | 'unknown' = kind ?? 'unknown';
   const cached = await readDerivedMeta(cacheRoot, hex, cacheKind);
-  if (cached && cached.kind === cacheKind && cached.status === 'ready') return cached;
+  if (
+    cached &&
+    cached.kind === cacheKind &&
+    cached.status === 'ready' &&
+    !needsOcrCacheUpgrade(cached, {
+      ocrRunner: params.ocrRunner,
+      ocrFingerprint: params.ocrFingerprint,
+      forceOcr: params.forceOcr,
+      name,
+    })
+  ) {
+    return cached;
+  }
 
   const dir = derivedAssetDir(cacheRoot, hex, cacheKind);
   await mkdir(dir, { recursive: true });
   const category = assetCategoryOf(name, gate);
   const mediaType = mediaTypeForFile(name);
   const createdAt = new Date().toISOString();
+  const replace = Boolean(cached || params.forceOcr);
 
   // Unknown / unsupported extensions: fail open with explicit notice.
   if (!kind || !category) {
@@ -203,12 +359,153 @@ export async function deriveAndCacheAsset(params: {
       warnings: ['原件已保留，可下载或在本地工具中查看。'],
       createdAt,
     };
-    await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta));
+    await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta), replace);
     return meta;
   }
 
-  // Basic media originals: metadata only, no transcoding/ASR/OCR.
+  // Media originals: raster images go through unified OCR pipeline when configured (B7-001).
   if (category === 'media') {
+    if (kind === 'image' && isOcrImageExtension(name)) {
+      const precheck = shouldSkipImageOcr(bytes, name);
+      const dims = {
+        ...(typeof precheck.header.width === 'number' ? { imageWidth: precheck.header.width } : {}),
+        ...(typeof precheck.header.height === 'number' ? { imageHeight: precheck.header.height } : {}),
+      };
+      if (precheck.skip && !params.forceOcr) {
+        const meta: DerivedAssetMeta = {
+          schemaVersion: DERIVED_SCHEMA_VERSION,
+          sha256: hex,
+          name,
+          bytes: byteLength,
+          kind,
+          category,
+          mediaType,
+          status: 'ready',
+          parserEngine: 'native',
+          ocrStatus: 'not_needed',
+          visualClass: 'visual',
+          ...dims,
+          warnings: [precheck.reason ?? '该图片跳过自动 OCR；原件已保留。'],
+          createdAt,
+        };
+        await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta), replace);
+        return meta;
+      }
+
+      if (params.deferOcr) {
+        const meta: DerivedAssetMeta = {
+          schemaVersion: DERIVED_SCHEMA_VERSION,
+          sha256: hex,
+          name,
+          bytes: byteLength,
+          kind,
+          category,
+          mediaType,
+          status: 'ready',
+          parserEngine: 'native',
+          ocrStatus: 'pending',
+          visualClass: 'none',
+          ...dims,
+          warnings: ['图片已保存，正在后台排队进行 OCR 识别。'],
+          createdAt,
+        };
+        await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta), replace);
+        return meta;
+      }
+
+      if (params.ocrRunner) {
+        try {
+          const ocrResult = await params.ocrRunner({
+            bytes,
+            fileName: name,
+            fileType: 'image',
+            sha256: hex,
+            priority: params.ocrPriority ?? OCR_PRIORITY_CHAT,
+            force: params.forceOcr,
+            options: params.ocrOptions,
+            signal,
+            onProgress: params.onProgress,
+          });
+          const markdown = ocrResult.markdown;
+          const outline = buildDocumentOutline(markdown);
+          await atomicWriteText(join(dir, 'content.md'), markdown, true);
+          await atomicWriteText(join(dir, 'outline.json'), JSON.stringify(outline), true);
+          const ocrStatus: OcrStatus = ocrResult.hasText ? 'ready' : 'no_text';
+          const meta: DerivedAssetMeta = {
+            schemaVersion: DERIVED_SCHEMA_VERSION,
+            sha256: hex,
+            name,
+            bytes: byteLength,
+            kind,
+            category,
+            mediaType,
+            status: 'ready',
+            warnings: ocrResult.hasText
+              ? [...ocrResult.warnings]
+              : [...ocrResult.warnings, '图片未识别到有效文字内容（纯视觉图片），完整原件已保留。'],
+            charCount: markdown.length,
+            lineCount: markdown ? markdown.split('\n').length : 0,
+            outline,
+            parserEngine: 'paddleocr-vl',
+            ocrStatus,
+            visualClass: ocrResult.visualClass,
+            pageCount: 1,
+            ocrPages: [1],
+            ocrFingerprint: ocrResult.fingerprint,
+            ocrDurationMs: ocrResult.durationMs,
+            ...dims,
+            createdAt,
+          };
+          await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta), true);
+          return meta;
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          const rawMsg = error instanceof Error ? error.message : String(error);
+          const meta: DerivedAssetMeta = {
+            schemaVersion: DERIVED_SCHEMA_VERSION,
+            sha256: hex,
+            name,
+            bytes: byteLength,
+            kind,
+            category,
+            mediaType,
+            status: 'ready',
+            parserEngine: 'native',
+            ocrStatus: 'failed',
+            visualClass: 'none',
+            ...(params.ocrFingerprint ? { ocrFingerprint: params.ocrFingerprint } : {}),
+            errorCode: 'asset/ocr-failed',
+            errorMessage: rawMsg,
+            warnings: [`图片 OCR 识别失败（${rawMsg}）；完整原件已保留，未阻塞操作。`],
+            ...dims,
+            createdAt,
+          };
+          await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta), true);
+          return meta;
+        }
+      }
+
+      // OCR service not configured: fail open cleanly.
+      const meta: DerivedAssetMeta = {
+        schemaVersion: DERIVED_SCHEMA_VERSION,
+        sha256: hex,
+        name,
+        bytes: byteLength,
+        kind,
+        category,
+        mediaType,
+        status: 'ready',
+        parserEngine: 'native',
+        ocrStatus: 'not_needed',
+        visualClass: 'none',
+        ...dims,
+        warnings: ['尚未配置离线 OCR 服务，图片仅保留原件与预览。'],
+        createdAt,
+      };
+      await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta), replace);
+      return meta;
+    }
+
     const meta: DerivedAssetMeta = {
       schemaVersion: DERIVED_SCHEMA_VERSION,
       sha256: hex,
@@ -218,10 +515,13 @@ export async function deriveAndCacheAsset(params: {
       category,
       mediaType,
       status: 'ready',
-      warnings: ['基础多媒体原件：首期仅提供存储、元信息、预览与下载，不做转码、语音转写或 OCR。'],
+      parserEngine: 'native',
+      ocrStatus: 'not_needed',
+      visualClass: 'none',
+      warnings: ['基础多媒体原件：提供原件存储、元信息、预览与下载。'],
       createdAt,
     };
-    await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta));
+    await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta), replace);
     return meta;
   }
 
@@ -275,12 +575,208 @@ export async function deriveAndCacheAsset(params: {
     }
   }
 
-  // Document formats: full structured Markdown + outline + anchors (NO silent truncation!).
+  // Document formats: PDF runs per-page health triage -> selective OCR escalation (B7-001).
+  if (kind === 'pdf') {
+    try {
+      const triaged = await triageAndExtractPdf(bytes, signal);
+      const shouldOcr = params.forceOcr === true || triaged.needsOcr;
+
+      if (shouldOcr && params.deferOcr) {
+        const outline = buildDocumentOutline(triaged.markdown);
+        await atomicWriteText(join(dir, 'content.md'), triaged.markdown, true);
+        await atomicWriteText(join(dir, 'outline.json'), JSON.stringify(outline), true);
+        const meta: DerivedAssetMeta = {
+          schemaVersion: DERIVED_SCHEMA_VERSION,
+          sha256: hex,
+          name,
+          bytes: byteLength,
+          kind,
+          category,
+          mediaType,
+          status: 'ready',
+          warnings: [...triaged.warnings, '已入后台队列等待 OCR 识别。'],
+          charCount: triaged.markdown.length,
+          lineCount: triaged.markdown.split('\n').length,
+          locations: triaged.locations,
+          outline,
+          parserEngine: 'native',
+          ocrStatus: 'pending',
+          visualClass: 'none',
+          pageCount: triaged.pageCount,
+          ocrPages: triaged.badPages,
+          createdAt,
+        };
+        await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta), true);
+        return meta;
+      }
+
+      if (shouldOcr && params.ocrRunner) {
+        try {
+          const ocrResult = await params.ocrRunner({
+            bytes,
+            fileName: name,
+            fileType: 'pdf',
+            sha256: hex,
+            priority: params.ocrPriority ?? OCR_PRIORITY_CHAT,
+            force: params.forceOcr,
+            options: params.ocrOptions,
+            signal,
+            onProgress: params.onProgress,
+          });
+          // Merge per page: prefer OCR output for bad/forced pages, fall back to healthy native text
+          // if an OCR page came back unexpectedly empty.
+          const finalSections: string[] = [];
+          const badSet = new Set(triaged.badPages);
+          const totalPages = Math.max(triaged.pageCount, ocrResult.pages.length);
+          const ocrPagesApplied: number[] = [];
+          for (let pageNumber = 1; pageNumber <= totalPages; pageNumber += 1) {
+            const nativePage = triaged.pages[pageNumber - 1];
+            const ocrPage = ocrResult.pages[pageNumber - 1];
+            const ocrText = ocrPage?.markdown.trim() ?? '';
+            const nativeText = nativePage?.text.trim() ?? '';
+            const useOcr = params.forceOcr || badSet.has(pageNumber) || !nativePage || nativePage.health !== 'healthy';
+            if (useOcr && ocrText) {
+              finalSections.push(`## 第 ${pageNumber} 页\n\n${ocrText}`);
+              ocrPagesApplied.push(pageNumber);
+            } else if (ocrText && triaged.overall !== 'hybrid') {
+              finalSections.push(`## 第 ${pageNumber} 页\n\n${ocrText}`);
+              ocrPagesApplied.push(pageNumber);
+            } else if (nativeText) {
+              finalSections.push(`## 第 ${pageNumber} 页\n\n${nativeText}`);
+            } else {
+              finalSections.push(`## 第 ${pageNumber} 页\n\n${ocrText}`);
+              if (ocrText) ocrPagesApplied.push(pageNumber);
+            }
+          }
+          const finalMarkdown = `${finalSections.join('\n\n')}\n`;
+          const outline = buildDocumentOutline(finalMarkdown);
+          const locations = Array.from({ length: totalPages }, (_, idx) => ({
+            kind: 'page' as const,
+            index: idx + 1,
+            label: `第 ${idx + 1} 页`,
+          }));
+          await atomicWriteText(join(dir, 'content.md'), finalMarkdown, true);
+          await atomicWriteText(join(dir, 'outline.json'), JSON.stringify(outline), true);
+          const engine: OcrParserEngine =
+            !params.forceOcr && triaged.overall === 'hybrid' && ocrPagesApplied.length < totalPages
+              ? 'hybrid'
+              : 'paddleocr-vl';
+          const meta: DerivedAssetMeta = {
+            schemaVersion: DERIVED_SCHEMA_VERSION,
+            sha256: hex,
+            name,
+            bytes: byteLength,
+            kind,
+            category,
+            mediaType,
+            status: 'ready',
+            warnings: [...ocrResult.warnings],
+            charCount: finalMarkdown.length,
+            lineCount: finalMarkdown.split('\n').length,
+            locations,
+            outline,
+            parserEngine: engine,
+            ocrStatus: ocrResult.hasText || finalMarkdown.trim().length > 0 ? 'ready' : 'no_text',
+            visualClass: 'none',
+            pageCount: totalPages,
+            ocrPages: ocrPagesApplied,
+            ocrFingerprint: ocrResult.fingerprint,
+            ocrDurationMs: ocrResult.durationMs,
+            createdAt,
+          };
+          await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta), true);
+          return meta;
+        } catch (ocrErr) {
+          if (signal?.aborted) throw ocrErr;
+          const rawMsg = ocrErr instanceof Error ? ocrErr.message : String(ocrErr);
+          const outline = buildDocumentOutline(triaged.markdown);
+          await atomicWriteText(join(dir, 'content.md'), triaged.markdown, true);
+          await atomicWriteText(join(dir, 'outline.json'), JSON.stringify(outline), true);
+          const meta: DerivedAssetMeta = {
+            schemaVersion: DERIVED_SCHEMA_VERSION,
+            sha256: hex,
+            name,
+            bytes: byteLength,
+            kind,
+            category,
+            mediaType,
+            status: 'ready',
+            warnings: [...triaged.warnings, `OCR 识别失败（${rawMsg}）；已回退内置文本并保留原件。`],
+            charCount: triaged.markdown.length,
+            lineCount: triaged.markdown.split('\n').length,
+            locations: triaged.locations,
+            outline,
+            parserEngine: 'native',
+            ocrStatus: 'failed',
+            visualClass: 'none',
+            pageCount: triaged.pageCount,
+            ocrPages: triaged.badPages,
+            ...(params.ocrFingerprint ? { ocrFingerprint: params.ocrFingerprint } : {}),
+            errorCode: 'asset/ocr-failed',
+            errorMessage: rawMsg,
+            createdAt,
+          };
+          await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta), true);
+          return meta;
+        }
+      }
+
+      // Healthy PDF or OCR unconfigured -> store native pdfjs extraction.
+      const outline = buildDocumentOutline(triaged.markdown);
+      await atomicWriteText(join(dir, 'content.md'), triaged.markdown, replace);
+      await atomicWriteText(join(dir, 'outline.json'), JSON.stringify(outline), replace);
+      const meta: DerivedAssetMeta = {
+        schemaVersion: DERIVED_SCHEMA_VERSION,
+        sha256: hex,
+        name,
+        bytes: byteLength,
+        kind,
+        category,
+        mediaType,
+        status: 'ready',
+        warnings: triaged.warnings,
+        charCount: triaged.markdown.length,
+        lineCount: triaged.markdown.split('\n').length,
+        locations: triaged.locations,
+        outline,
+        parserEngine: 'native',
+        ocrStatus: shouldOcr ? 'failed' : 'not_needed',
+        visualClass: 'none',
+        pageCount: triaged.pageCount,
+        ...(triaged.badPages.length ? { ocrPages: triaged.badPages } : {}),
+        createdAt,
+      };
+      await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta), replace);
+      return meta;
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      const rawMsg = error instanceof Error ? error.message : String(error);
+      const code = /^[a-z0-9_/-]+/i.exec(rawMsg)?.[0] ?? 'asset/document-parse-failed';
+      const meta: DerivedAssetMeta = {
+        schemaVersion: DERIVED_SCHEMA_VERSION,
+        sha256: hex,
+        name,
+        bytes: byteLength,
+        kind,
+        category,
+        mediaType,
+        status: 'failed',
+        errorCode: code,
+        errorMessage: rawMsg,
+        warnings: [`文档解析失败（${rawMsg}）；原件已完整保留。`],
+        createdAt,
+      };
+      await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta), replace);
+      return meta;
+    }
+  }
+
+  // Other document formats: full structured Markdown + outline + anchors (NO silent truncation!).
   try {
     const converted = await convertToMarkdown(kind as IndexableAssetKind, bytes, signal);
     const outline = buildDocumentOutline(converted.markdown);
-    await atomicWriteText(join(dir, 'content.md'), converted.markdown);
-    await atomicWriteText(join(dir, 'outline.json'), JSON.stringify(outline));
+    await atomicWriteText(join(dir, 'content.md'), converted.markdown, replace);
+    await atomicWriteText(join(dir, 'outline.json'), JSON.stringify(outline), replace);
     const meta: DerivedAssetMeta = {
       schemaVersion: DERIVED_SCHEMA_VERSION,
       sha256: hex,
@@ -296,9 +792,12 @@ export async function deriveAndCacheAsset(params: {
       lineCount: converted.markdown.split('\n').length,
       locations: converted.locations,
       outline,
+      parserEngine: 'native',
+      ocrStatus: 'not_needed',
+      visualClass: 'none',
       createdAt,
     };
-    await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta));
+    await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta), replace);
     return meta;
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -318,7 +817,7 @@ export async function deriveAndCacheAsset(params: {
       warnings: [`文档解析失败（${rawMsg}）；原件已完整保留。`],
       createdAt,
     };
-    await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta));
+    await atomicWriteText(join(dir, 'meta.json'), JSON.stringify(meta), replace);
     return meta;
   }
 }

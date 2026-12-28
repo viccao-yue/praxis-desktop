@@ -37,6 +37,18 @@ export function resolveAssetsCacheRoot(configured?: string): string {
   return resolve(join(dshHome, 'assets-cache'));
 }
 
+/**
+ * Shared derived cache root for `team` assets on Web (`WORKDSH_ASSETS_TEAM_CACHE_ROOT`).
+ * Falls back to `resolveAssetsCacheRoot()` in single-user Desktop or test environments.
+ */
+export function resolveTeamAssetsCacheRoot(configured?: string): string {
+  const explicit = configured?.trim();
+  if (explicit) return resolve(explicit);
+  const envRoot = process.env.WORKDSH_ASSETS_TEAM_CACHE_ROOT?.trim();
+  if (envRoot) return resolve(envRoot);
+  return resolveAssetsCacheRoot();
+}
+
 export function resolveExportsDir(cacheRoot: string): string {
   return join(cacheRoot, 'exports');
 }
@@ -51,9 +63,10 @@ export interface HandleRegistry {
  * Process-local handle lookup backed by the content-addressed derived cache on disk
  * (so entries survive restarts as long as `sha256` derived artifacts exist).
  */
-export function createHandleRegistry(cacheRoot: string): HandleRegistry {
+export function createHandleRegistry(cacheRoot: string, teamCacheRoot?: string): HandleRegistry {
   const originals = new Map<string, { name: string; originalPath?: string }>();
   const externalResolvers = new Set<ExternalHandleResolver>();
+  const searchRoots = teamCacheRoot && teamCacheRoot !== cacheRoot ? [cacheRoot, teamCacheRoot] : [cacheRoot];
 
   return {
     registerOriginal(sha256, info) {
@@ -85,16 +98,18 @@ export function createHandleRegistry(cacheRoot: string): HandleRegistry {
 
       const orig = originals.get(hex);
       const expectedKind = orig?.name ? (extensionToKind(orig.name) ?? 'unknown') : undefined;
-      const cached = await readDerivedMeta(cacheRoot, hex, expectedKind);
-      if (cached) {
-        return {
-          handle: `sha256:${hex}`,
-          sha256: hex,
-          name: orig?.name ?? cached.name,
-          ...(orig?.originalPath ? { originalPath: orig.originalPath } : {}),
-          meta: cached,
-          cacheRoot,
-        };
+      for (const root of searchRoots) {
+        const cached = await readDerivedMeta(root, hex, expectedKind);
+        if (cached) {
+          return {
+            handle: `sha256:${hex}`,
+            sha256: hex,
+            name: orig?.name ?? cached.name,
+            ...(orig?.originalPath ? { originalPath: orig.originalPath } : {}),
+            meta: cached,
+            cacheRoot: root,
+          };
+        }
       }
 
       // Lazy derivation fallback if the original was registered on disk without cached metadata yet.

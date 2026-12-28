@@ -206,7 +206,7 @@ test('assets plugin registers asset_read, table_inspect, table_exec and deduplic
     await ctx.plugin(KaiwuAttachmentStore, { dshHome: join(root, 'home'), assetsCacheRoot: join(root, 'cache') });
     applyAssets(ctx, { assetsCacheRoot: join(root, 'cache') });
     assert.equal(TABULAR_ASSETS_ENABLED, false);
-    assert.deepEqual([...registered.keys()].sort(), ['asset_list', 'asset_promote', 'asset_read', 'asset_search']);
+    assert.deepEqual([...registered.keys()].sort(), ['asset_inspect_image', 'asset_list', 'asset_promote', 'asset_read', 'asset_search']);
     // Ensure zero leakage of table tools in registered tool descriptions when gated off.
     for (const tool of registered.values()) {
       assert.doesNotMatch(tool.description ?? '', /table_inspect|table_exec/);

@@ -99,7 +99,7 @@ span.keyState{margin-left:.4rem;color:#7d8798;font-size:.75rem}
 
 const SCRIPT = String.raw`
 const ROLE_RANK = { member: 1, admin: 2, owner: 3 }
-const state = { self: null, owner: null, members: [], models: { providers: [], defaultModel: null }, catalog: { generatedFrom: null, providers: {} } }
+const state = { self: null, owner: null, members: [], models: { providers: [], defaultModel: null }, ocr: null, catalog: { generatedFrom: null, providers: {} } }
 
 const byId = id => document.getElementById(id)
 const errorBox = byId('error')
@@ -577,6 +577,7 @@ async function refresh() {
   const results = await Promise.all([
     api('/admin/self'), api('/admin/members'), api('/admin/models'),
     api('/admin/capabilities'), api('/admin/plugins'), api('/admin/model-catalog'),
+    api('/admin/ocr').catch(() => null),
   ])
   const self = results[0]
   const members = results[1]
@@ -588,6 +589,7 @@ async function refresh() {
   state.capabilities = results[3]
   state.plugins = results[4]
   state.catalog = results[5]
+  state.ocr = results[6]
   const whoName = byId('whoName')
   if (whoName) whoName.textContent = memberLabel(self.member)
   const rolePill = byId('rolePill')
@@ -595,9 +597,68 @@ async function refresh() {
   rolePill.className = 'pill ' + self.member.role
   renderMembers()
   renderModels()
+  renderOcr()
   renderCapabilities()
   renderPlugins()
   renderAudit((await api('/admin/audit?limit=50')).entries)
+}
+
+function renderOcr() {
+  const cfg = state.ocr
+  if (!cfg) return
+  byId('ocrEnabled').checked = cfg.enabled !== false
+  byId('ocrProvider').value = cfg.provider || 'paddleocr-vl'
+  byId('ocrEndpoint').value = cfg.endpoint || ''
+  byId('ocrConcurrency').value = String(cfg.maxConcurrency || 2)
+  byId('ocrBatchPages').value = String(cfg.pdfBatchPages || 10)
+  byId('ocrTimeoutSec').value = String(Math.round((cfg.timeoutMs || 180000) / 1000))
+  const opts = cfg.options || {}
+  byId('ocrOptSeal').checked = opts.useSealRecognition !== false
+  byId('ocrOptChart').checked = opts.useChartRecognition !== false
+  byId('ocrOptMergeTables').checked = opts.mergeTables !== false
+  byId('ocrOptRelevelTitles').checked = opts.relevelTitles !== false
+  byId('ocrOptImageBlock').checked = opts.useOcrForImageBlock === true
+  byId('ocrOptOrient').checked = opts.useDocOrientationClassify === true
+  byId('ocrOptUnwarp').checked = opts.useDocUnwarping === true
+  byId('ocrKeyState').textContent = cfg.credentialSet ? '（已设置密钥）' : '（未设置，可选）'
+  byId('ocrClearKey').disabled = !cfg.credentialSet
+  renderOcrQueue(cfg.queue)
+}
+
+function renderOcrQueue(q) {
+  const box = byId('ocrQueueStatus')
+  if (!box) return
+  if (!q) { box.textContent = '队列信息暂不可用'; return }
+  const p = q.byPriority || {}
+  box.textContent =
+    '状态：' + (state.ocr && state.ocr.configured ? '已启用' : '未配置服务地址')
+    + ' · 运行中 ' + String(q.running || 0) + '/' + String(q.maxConcurrency || 2)
+    + ' · 排队 ' + String(q.queued || 0)
+    + '（对话 P0=' + String(p[0] || 0) + '，面板 P1=' + String(p[1] || 0) + '，知识库 P2=' + String(p[2] || 0) + '）'
+    + ' · 累计完成 ' + String(q.totalCompleted || 0) + ' / 失败 ' + String(q.totalFailed || 0)
+}
+
+function collectOcrPayload() {
+  return {
+    enabled: byId('ocrEnabled').checked,
+    provider: byId('ocrProvider').value || 'paddleocr-vl',
+    endpoint: byId('ocrEndpoint').value.trim(),
+    maxConcurrency: Math.max(1, Math.min(8, Number(byId('ocrConcurrency').value) || 2)),
+    pdfBatchPages: Math.max(1, Math.min(100, Number(byId('ocrBatchPages').value) || 10)),
+    timeoutMs: Math.max(5000, Math.min(600000, Math.round((Number(byId('ocrTimeoutSec').value) || 180) * 1000))),
+    options: {
+      useLayoutDetection: true,
+      useSealRecognition: byId('ocrOptSeal').checked,
+      useChartRecognition: byId('ocrOptChart').checked,
+      mergeTables: byId('ocrOptMergeTables').checked,
+      relevelTitles: byId('ocrOptRelevelTitles').checked,
+      restructurePages: true,
+      prettifyMarkdown: true,
+      useOcrForImageBlock: byId('ocrOptImageBlock').checked,
+      useDocOrientationClassify: byId('ocrOptOrient').checked,
+      useDocUnwarping: byId('ocrOptUnwarp').checked,
+    },
+  }
 }
 
 /**
@@ -1207,6 +1268,66 @@ byId('pluginClearBreaker').addEventListener('click', function () {
   }, '熔断记录已清除，下一次启动失败会再自动回滚一次')
 })
 
+byId('ocrForm').addEventListener('submit', async function (event) {
+  event.preventDefault()
+  const statusEl = byId('ocrTestResult')
+  statusEl.textContent = ''
+  errorBox.textContent = ''
+  const payload = collectOcrPayload()
+  const secret = byId('ocrSecret').value.trim()
+  try {
+    state.ocr = await api('/admin/ocr', { method: 'PUT', body: JSON.stringify(payload) })
+    if (secret) {
+      state.ocr = await api('/admin/ocr/credential', { method: 'PUT', body: JSON.stringify({ secret: secret }) })
+      byId('ocrSecret').value = ''
+    }
+    renderOcr()
+    toast('OCR 配置已保存并实时生效（无需重启工作台服务）')
+  } catch (error) {
+    errorBox.textContent = error && error.message ? error.message : String(error)
+  }
+})
+
+byId('ocrTestBtn').addEventListener('click', async function () {
+  const statusEl = byId('ocrTestResult')
+  const btn = byId('ocrTestBtn')
+  btn.disabled = true
+  statusEl.style.color = '#93a0b8'
+  statusEl.textContent = '正在探测 OCR 服务连通性…'
+  try {
+    const payload = collectOcrPayload()
+    const secret = byId('ocrSecret').value.trim()
+    if (secret) payload.secret = secret
+    const res = await api('/admin/ocr/test', { method: 'POST', body: JSON.stringify(payload) })
+    if (res.ok) {
+      statusEl.style.color = '#8fe0b0'
+      statusEl.textContent = '连通成功（耗时 ' + String(res.latencyMs || 0) + ' ms）'
+    } else {
+      statusEl.style.color = '#ff8a8a'
+      statusEl.textContent = '连通失败：' + String(res.error || '未知错误')
+    }
+  } catch (error) {
+    statusEl.style.color = '#ff8a8a'
+    statusEl.textContent = '探测异常：' + (error && error.message ? error.message : String(error))
+  } finally {
+    btn.disabled = false
+  }
+})
+
+byId('ocrClearKey').addEventListener('click', async function () {
+  if (!window.confirm('确认清除 OCR 服务的访问密钥？')) return
+  await act(function () { return api('/admin/ocr/credential', { method: 'DELETE' }) }, 'OCR 密钥已清除')
+})
+
+byId('ocrRefreshQueue').addEventListener('click', async function () {
+  try {
+    const res = await api('/admin/ocr/queue')
+    renderOcrQueue(res.queue)
+  } catch (error) {
+    errorBox.textContent = error && error.message ? error.message : String(error)
+  }
+})
+
 byId('signOut').addEventListener('click', async function () {
   await fetch('/logout', { method: 'POST' })
   location.replace('/login')
@@ -1229,6 +1350,7 @@ const SHELL = (member, organization) => `<!doctype html>
 <nav role="tablist">
   <button role="tab" aria-selected="true" data-tab="members">成员</button>
   <button role="tab" aria-selected="false" data-tab="models">模型</button>
+  <button role="tab" aria-selected="false" data-tab="ocr">文档解析 / OCR</button>
   <button role="tab" aria-selected="false" data-tab="capabilities">能力</button>
   <button role="tab" aria-selected="false" data-tab="plugins">插件</button>
   <button role="tab" aria-selected="false" data-tab="audit">审计</button>
@@ -1294,6 +1416,45 @@ const SHELL = (member, organization) => `<!doctype html>
       <label>提供商<select name="provider" id="defaultProvider"></select></label>
       <label>模型 id<input name="model" id="defaultModel" placeholder="deepseek-flash"></label>
       <button class="act primary" type="submit">保存默认模型</button>
+    </form>
+  </section>
+
+  <section data-tab="ocr">
+    <h2>离线文档解析与 OCR 服务</h2>
+    <p class="hint">组织级统一配置，由前台门集中实施三级优先级排队（对话 P0 &gt; 识别中心 P1 &gt; 知识库批量入库 P2）。保存后<strong>立即热生效，无需重启任何成员工作台服务</strong>；服务地址留空或宕机时自动故障开放，绝不阻塞发消息。</p>
+    <div class="card">
+      <h3>实时队列状态</h3>
+      <p class="hint" id="ocrQueueStatus" style="margin:.4rem 0 0">正在读取…</p>
+      <div class="row">
+        <button class="act" type="button" id="ocrRefreshQueue">刷新队列</button>
+      </div>
+    </div>
+    <form class="inline" id="ocrForm">
+      <label style="flex-direction:row;align-items:center;gap:.45rem;flex-basis:100%">
+        <input type="checkbox" id="ocrEnabled" style="width:auto;min-width:auto" checked>
+        <span>启用离线 OCR（对话图片/扫描 PDF 自动识别 + 资料与知识库后台低优入库）</span>
+      </label>
+      <label>引擎类型<select id="ocrProvider"><option value="paddleocr-vl">PaddleOCR-VL（离线版面解析）</option></select></label>
+      <label>服务地址（endpoint）<input id="ocrEndpoint" placeholder="如 http://127.0.0.1:8118" style="min-width:22rem" spellcheck="false"></label>
+      <label>访问密钥（可选）<span class="keyState" id="ocrKeyState"></span><input id="ocrSecret" type="password" autocomplete="new-password" placeholder="无鉴权可留空" style="min-width:14rem"></label>
+      <label>最大并发（1–8）<input id="ocrConcurrency" type="number" min="1" max="8" value="2" style="min-width:6rem;width:6.5rem"></label>
+      <label>PDF 批页数<input id="ocrBatchPages" type="number" min="1" max="100" value="10" style="min-width:6rem;width:6.5rem"></label>
+      <label>超时（秒）<input id="ocrTimeoutSec" type="number" min="5" max="600" value="180" style="min-width:6rem;width:6.5rem"></label>
+      <div style="flex-basis:100%;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:.35rem .8rem;margin:.4rem 0">
+        <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" id="ocrOptSeal" style="width:auto;min-width:auto" checked><span>印章识别（useSealRecognition）</span></label>
+        <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" id="ocrOptChart" style="width:auto;min-width:auto" checked><span>图表识别（useChartRecognition）</span></label>
+        <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" id="ocrOptMergeTables" style="width:auto;min-width:auto" checked><span>跨页表格合并（mergeTables）</span></label>
+        <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" id="ocrOptRelevelTitles" style="width:auto;min-width:auto" checked><span>标题层级重构（relevelTitles）</span></label>
+        <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" id="ocrOptImageBlock" style="width:auto;min-width:auto"><span>内嵌图片块文字识别</span></label>
+        <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" id="ocrOptOrient" style="width:auto;min-width:auto"><span>方向矫正（需服务端启用预处理器）</span></label>
+        <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" id="ocrOptUnwarp" style="width:auto;min-width:auto"><span>弯曲展平（需服务端启用预处理器）</span></label>
+      </div>
+      <div class="row" style="flex-basis:100%;align-items:center">
+        <button class="act primary" type="submit" id="ocrSaveBtn">保存配置（实时生效）</button>
+        <button class="act" type="button" id="ocrTestBtn">测试连通性</button>
+        <button class="act danger" type="button" id="ocrClearKey">清除密钥</button>
+        <span id="ocrTestResult" style="font-size:.84rem;margin-left:.4rem"></span>
+      </div>
     </form>
   </section>
 
