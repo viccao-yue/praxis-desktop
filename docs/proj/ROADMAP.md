@@ -219,9 +219,28 @@
 
 ---
 
-## 后续方向（M10+，按需排期）
+## M10：政企交付组合瘦身、出厂长关与管理员三态能力开关、可选内置技能/模板门控：进行中
 
-M10 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不要直接进代码。
+依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-005](../adr/batch1/B1-005：一份共享profile，每人一份门层.md) · [B1-012](../adr/batch1/B1-012：组合单一来源加对账闸门.md) · [B6-002](../adr/batch6/B6-002：Web组织管理模型变更显式二次确认与Host重启告知.md) · [B8-001](../adr/batch8/B8-001：清出桌面与浏览器自动化、外观插件与实验自动审批，并建立退役包退场清单.md) · [B8-002](../adr/batch8/B8-002：组合分级（必装、可切换、出厂长关）与管理员三态显式覆写模型.md) · [B8-003](../adr/batch8/B8-003：可选内置技能与专家模板的门层开关门控.md)
+
+目标：面向政企高频滚动发版，将预装体系收口为「彻底清除无用/重包 + 随包携带默认长关 + 管理员显式三态覆写」，并把 `libtv-skill` 与常青云内部技能/数字员工模板纳入同一管理员开关体系，同时保证老实例升级自动清理退役包且绝不冲掉管理员配置、关闭 `workdsh-plugin-experts` 时协同空间无报错降级。任务拆解与施工笔记见 [m10.md](m10.md)。
+
+范围：
+- **彻底清除（不进安装包与安装根）**：删除桌面/浏览器自动化栈（`computer-use`、`browser-use-playwright-mcp`、`workdsh-provider-browser-session`、`dsh-playwright-browser`、`ui-sidebar-browser`、`browser-view`、`AgentBrowserPage` 及英文浏览器引导词）、`dsh-ui-appearance`（连同 `patch-appearance-dark-dialog.mjs`）与 `@deepseek-ai/dsh-experimental-auto-review`；在 `composition.json` 建立 `retiredBundles`，供 `ensureSharedProfile()` 升级老实例时自动摘除历史残留包。
+- **组合分级与管理员三态显式覆写**：`composition.json` 声明 `optionalBundles`（14 项）与 `defaultDisabledBundles`（10 项出厂长关：`workdsh-plugin-experts`、`workdsh-plugin-workbenches`、`@cocofhu/skillhub`、`dshmarket`、`dsh-free-search`、`@xmanrui/dsh-im`、`dsh-remotion`、`dsh-comfyui`、`@bittersmilezzz/dsh-asr-voice`、`dsh-connect-workbuddy`），默认开机仅运行 **11 个核心活跃 bundle**。`instance.json` 引入 `bundleOverrides` / `featureOverrides` 三态模型（兼容老 `disabledBundles`），未触碰项跟随新版出厂默认，管理员亲手改过的项在发版升级时永久保留；`/admin`「能力」页签升级为中文分组控制台并接入 M8 重启进度弹窗。保留普通成员官方插件页策略不变。
+- **可选内置技能/专家门控与协同空间解耦**：将 `libtv-skill`（`libtv-video`）与常青云内部 4 项技能 + 3 个专家模板（`changqingyun-presets`）改为默认关闭的可选内置套件，经门层环境变量 `WORKDSH_ENABLED_OPTIONAL_SKILLS` / `WORKDSH_ENABLED_OPTIONAL_EXPERTS` 控制；修复 `workdsh-plugin-projects` 在 `workdsh-plugin-experts` 关闭时 `Promise.all` 崩溃问题，实现优雅降级。
+
+验收：
+- `pnpm run build:packages`、`pnpm run typecheck:packages`、`WORKDSH_PREPARE_FULL=1 pnpm run runtime`、`pnpm run check` 全绿，已删包与补丁全仓 0 残留。
+- 单元测试覆盖三态覆写、老实例 `disabledBundles` 兼容与退役包退场、可选技能/专家环境变量门控、协同空间无专家降级。
+- **Web 端真实 Chromium 实测**：默认开机 `/health` 报告 11 个活跃 bundle、界面干净无长关入口、协同空间在无专家时 0 报错；`/admin`「能力」页签开关 `workdsh-plugin-experts` 与 `changqingyun-presets` 触发重启弹窗并准确生效/关闭，0 `pageerror`。
+- 收口三件套：`batch8/` ADR、`docs/ARCHITECTURE.md`、[m10.md](m10.md) 与本文同步完成。
+
+---
+
+## 后续方向（M11+，按需排期）
+
+M11 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不要直接进代码。
 
 候选方向，按依赖顺序：
 
