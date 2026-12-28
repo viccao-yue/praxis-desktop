@@ -87,13 +87,15 @@ function installStyle(): void {
   document.head.append(style)
 }
 
-/** Auto-expand any truncated session list in single-workspace mode so all sessions show directly. */
+/** Auto-expand the single workspace row and any truncated session list so all sessions show directly. */
 function installAutoExpandSessions(): void {
   if (observerInstalled || typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
   observerInstalled = true
   let pending = false
   const expandAll = (): void => {
     pending = false
+    const collapsedWorkspaces = document.querySelectorAll<HTMLElement>("[data-row-key^='workspace:'][aria-expanded='false']")
+    for (const row of collapsedWorkspaces) row.click()
     const buttons = document.querySelectorAll<HTMLButtonElement>("button[data-row-key^='overflow:'][aria-expanded='false']")
     for (const btn of buttons) btn.click()
   }
