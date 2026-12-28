@@ -219,7 +219,7 @@
 
 ---
 
-## M10：政企交付组合瘦身、出厂长关与管理员三态能力开关、可选内置技能/模板门控：Web 端开发、实测与 `10.10.1.61` 滚动升级已完成（Desktop GUI 人工手点待测）
+## M10：政企交付组合瘦身、出厂长关与管理员三态能力开关、可选内置技能/模板门控：Web 端已验收上线（Desktop GUI 待人工实测）
 
 依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-005](../adr/batch1/B1-005：一份共享profile，每人一份门层.md) · [B1-012](../adr/batch1/B1-012：组合单一来源加对账闸门.md) · [B6-002](../adr/batch6/B6-002：Web组织管理模型变更显式二次确认与Host重启告知.md) · [B8-001](../adr/batch8/B8-001：清出桌面与浏览器自动化、外观插件与实验自动审批，并建立退役包退场清单.md) · [B8-002](../adr/batch8/B8-002：组合分级（必装、可切换、出厂长关）与管理员三态显式覆写模型.md) · [B8-003](../adr/batch8/B8-003：可选内置技能与专家模板的门层开关门控.md)
 
@@ -233,7 +233,7 @@
 验收：
 - `WORKDSH_PREPARE_FULL=1 pnpm run runtime`（13 个自有发布包一致，已删 Playwright/外观/浏览器栈 0 残留）、`pnpm run check`（退出 0：`check:composition` 4/4、`check:web-dsh-alignment` 360、`workdsh-web` 140/140、Desktop Vitest 195/195 + node:test 26/26）及 `workdsh-bundle` 23/23、`workdsh-plugin-skills` 2/2、`workdsh-plugin-experts` 2/2 全部通过。
 - **本机 Web 端真实 Chromium（`1440×900`）实测通过（0 `pageerror`）**：首次启动 `/health` 报 **11 个活跃 bundle**（成员 Host 冷启动 **4.5–4.9 s**），首页洁净无长关项、技能接口默认仅含通用技能、协同空间在无专家下创建与 `+` 菜单 0 报错；`/admin`「能力」页签开启 `workdsh-plugin-experts` + `changqingyun-presets` 后弹窗实时跟踪轮换就绪（`39400→39401→39402`，**4.7–5.3 s**）并立即可见 6 个数字员工与常青云 4 技能（`libtv-skill` 仍关）；点击「恢复出厂默认」轮换至 `39403` 并回退至 11 个活跃 bundle。
-- **`10.10.1.61`（海光 x86_64 断网环境）离线构建、滚动升级与实机验收通过**：`kaiwu-praxis-web:1.0.0`（`9eda6f520dba`，`1.21 GB`，较上版减 `50 MB`，回滚标签 `1.0.0-prev-968cf097`），容器 `kaiwu-praxis-m7`（`a3822bd5681b`）`healthy` 且 12 项退役/Playwright/外观/自动化包 0 残留；存量实例 `/home/kaiwu-neo-m7/instance/profile/package.json` 自动清理 5 个历史退役包并保留既有 `dsh-mnemon: disabled` 覆写（10 个活跃 bundle，0 退役漂移）；`http://10.10.1.61/` 真实 Chromium 访问 `/login` 与 `/health` 0 报错；同镜像隔离容器完成 3 轮 Linux Host 轮换（4.5 s / 6.0 s / 3.6 s）验证默认隐藏、开启 `experts + libtv-video + changqingyun-presets` 与恢复默认全通过。
+- **`10.10.1.61`（海光 x86_64 断网环境）离线构建、滚动升级、实机验收与真人确认通过（2026-12-28）**：`kaiwu-praxis-web:1.0.0`（`9eda6f520dba`，`1.21 GB`，较上版减 `50 MB`，回滚标签 `1.0.0-prev-968cf097`），容器 `kaiwu-praxis-m7`（`a3822bd5681b`）`healthy` 且 12 项退役/Playwright/外观/自动化包 0 残留；存量实例 `/home/kaiwu-neo-m7/instance/profile/package.json` 自动清理 5 个历史退役包并保留既有 `dsh-mnemon: disabled` 覆写（10 个活跃 bundle，0 退役漂移）；`http://10.10.1.61/` 真实 Chromium 访问 `/login` 与 `/health` 0 报错且已由项目负责人真人核验确认；同镜像隔离容器完成 3 轮 Linux Host 轮换（4.5 s / 6.0 s / 3.6 s）验证默认隐藏、开启 `experts + libtv-video + changqingyun-presets` 与恢复默认全通过。
 - **待完成验收（未宣称全端完成）**：Desktop Electron GUI 人工手点确认。
 - 收口三件套：`batch8/` ADR、`docs/ARCHITECTURE.md`、[m10.md](m10.md) 与本文同步完成。
 
