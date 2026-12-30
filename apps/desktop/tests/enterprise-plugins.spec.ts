@@ -178,6 +178,13 @@ it('falls back to the bundled installer Profile when personal Home declares conn
   writeConnectionProfile(personal);
   expect(resolveEnterprisePluginSource(personal,bundled,'0.2.0-rc.2')).toBe(personal);
   expect(resolveEnterprisePluginSource(personal,empty,'0.2.0-rc.2')).toBe(personal);
+  // Stale personal Home missing a transitive production dependency must fall back to bundled.
+  const personalCollab=join(personal,'node_modules','workdsh-enterprise-connection','node_modules','workdsh-plugin-enterprise-collaboration');
+  writeFileSync(join(personalCollab,'package.json'),JSON.stringify({
+   name:'workdsh-plugin-enterprise-collaboration',exports:{'./desktop':'./dist/desktop.js'},peerDependencies:{'@deepseek-ai/dsh':'0.2.0-rc.2'},
+   dependencies:{'@deepseek-ai/schemastery':'3.18.5'},
+  }));
+  expect(resolveEnterprisePluginSource(personal,bundled,'0.2.0-rc.2')).toBe(bundled);
  }finally{
   rmSync(personal,{recursive:true,force:true});
   rmSync(bundled,{recursive:true,force:true});
