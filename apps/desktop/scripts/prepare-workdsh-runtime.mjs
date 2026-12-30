@@ -14,7 +14,7 @@ import { materializeMissingRootPackages } from './materialize-profile-modules.mj
 import { materializeProfile, writeProfileManifest } from '../../../packages/instance/src/index.mjs'
 import { DSH_VERSION, OFFICIAL_PNPM_VERSION } from './runtime-version.mjs'
 import { CATALOG_PACKAGE_INSTALL_SPECS, CATALOG_PACKAGES, catalogDependencies, catalogDependencySpec, ENTERPRISE_PACKAGES, PERSONAL_DEFAULT_EXTRA_BUNDLES, PRODUCT_PACKAGES, RELEASE_PACKAGES } from './workdsh-package-boundary.mjs'
-import { composeProfilePatches, verifyContextComposition, verifyDefaultComposition, verifyDefaultProfile, verifyInstalledDshVersions, verifyOfficialWebPackages, verifyPackageDshReferences, verifyProfileRelease, verifyReleaseArchives } from './verify-profile-release.mjs'
+import { composeProfilePatches, verifyContextComposition, verifyDefaultComposition, verifyDefaultProfile, verifyInstalledDshVersions, verifyKaiwuPolicyComposition, verifyOfficialWebPackages, verifyPackageDshReferences, verifyProfileRelease, verifyReleaseArchives } from './verify-profile-release.mjs'
 import { runtimeArchitecture, runtimeArchitectureYaml } from './runtime-architecture.mjs'
 import { patchAccountMenuAt } from '../../../scripts/praxis/patch-account-menu.mjs'
 import { patchSignInWaitingAt } from '../../../scripts/praxis/patch-signin-waiting.mjs'
@@ -28,7 +28,6 @@ import { patchHidePluginsSidebarAt } from '../../../scripts/praxis/patch-hide-pl
 import { patchHideImSidebarAt } from '../../../scripts/praxis/patch-hide-im-sidebar.mjs'
 import { patchComfyuiSidebarAt } from '../../../scripts/praxis/patch-comfyui-sidebar.mjs'
 import { patchUnpinRemotionAt } from '../../../scripts/praxis/patch-unpin-remotion.mjs'
-import { patchAppearanceDarkDialogAt } from '../../../scripts/praxis/patch-appearance-dark-dialog.mjs'
 import { patchRemotionNativeAt } from '../../../scripts/praxis/patch-remotion-native.mjs'
 import { patchRemotionJobAt } from '../../../scripts/praxis/patch-remotion-job.mjs'
 import { patchRemotionJobBarAt } from '../../../scripts/praxis/patch-remotion-job-bar.mjs'
@@ -36,17 +35,22 @@ import { patchEmailNativeAt } from '../../../scripts/praxis/patch-email-native.m
 import { patchDshMailZhAt } from '../../../scripts/praxis/patch-dsh-mail-zh.mjs'
 import { patchSettingsNavIconsAt } from '../../../scripts/praxis/patch-settings-nav-icons.mjs'
 import { patchWorkspaceSessionResizeAt } from '../../../scripts/praxis/patch-workspace-session-resize.mjs'
+import { patchDisableToolOfficeAt } from '../../../scripts/praxis/patch-disable-tool-office.mjs'
 const architecture = runtimeArchitecture()
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const contextDefaultsFile = 'praxis-default-context.patch.yml'
 // The product defaults are shared with the Web shell, which projects the same rows
 // into every member profile; `profiles/` is where composition lives for both.
 const sharedDefaults = resolve(desktopRoot, '..', '..', 'profiles', 'shared', 'praxis-defaults')
+const sharedCompositionFile = 'composition.json'
+const sharedComposition = readFileSync(resolve(desktopRoot, '..', '..', 'profiles', 'shared', sharedCompositionFile), 'utf8')
 const contextDefaults = readFileSync(join(sharedDefaults, contextDefaultsFile), 'utf8')
 // Memory System defaults travel with the same contract files: the packaged profile
 // ships them, and the Home seeds them once. Web seeds the identical rows.
 const mnemonDefaultsFile = 'praxis-default-mnemon.patch.yml'
 const mnemonDefaults = readFileSync(join(sharedDefaults, mnemonDefaultsFile), 'utf8')
+const chatDefaultsFile = 'praxis-default-chat.patch.yml'
+const chatDefaults = readFileSync(join(sharedDefaults, chatDefaultsFile), 'utf8')
 const output = join(desktopRoot, 'build/workdsh-runtime')
 const profile = join(output, 'profiles/kaiwu')
 const legacyProfile = join(output, 'profiles/workdsh')
@@ -186,15 +190,27 @@ function verifyInstalled() {
   if (readFileSync(defaultsPath, 'utf8') !== contextDefaults) throw new Error('Packaged context defaults differ from source')
   const mnemonDefaultsPath = join(profile, mnemonDefaultsFile)
   if (readFileSync(mnemonDefaultsPath, 'utf8') !== mnemonDefaults) throw new Error('Packaged mnemon defaults differ from source')
+  // Praxis: permanently disable official dsh-tool-office inside agent presets
+  // and remove unused LibreOfficeKit native/wasm payloads (conflicts with kaiwu).
+  patchDisableToolOfficeAt(profile)
+  pruneLibreOfficeKit(profile)
   const config = spawnSync(process.execPath, [cli, '--profile', 'kaiwu', '--patch', defaultsPath, '--dump-config'], { env: { ...process.env, DSH_HOME: output }, encoding: 'utf8', timeout: 120_000, maxBuffer: 8 * 1024 * 1024 })
   if (config.error || config.status !== 0) throw new Error('Official runtime composition failed: ' + (config.error ?? config.stderr))
   verifyOfficialWebPackages(manifest, profile, config.stdout)
   verifyDefaultComposition(config.stdout)
   verifyContextComposition(config.stdout, contextDefaults)
-  for (const id of ['skillhub', 'dsh-market', 'playwright-browser', 'dsh-asr-voice', 'web-search-free', 'mnemon']) {
+  verifyKaiwuPolicyComposition(config.stdout)
+  const residualLibre = readdirSync(join(profile, 'node_modules', '@deepseek-ai')).filter(name => name === 'libreoffice-kit' || name.startsWith('libreoffice-kit-'))
+  if (residualLibre.length > 0) {
+    throw new Error('Unused LibreOfficeKit payload still present in runtime: ' + residualLibre.join(', '))
+  }
+  for (const id of ['skillhub', 'dsh-market', 'dsh-asr-voice', 'web-search-free', 'mnemon']) {
     if (!config.stdout.includes('id: ' + id)) throw new Error('Missing community catalog integration: ' + id)
   }
   if (config.stdout.includes('id: living-memory')) throw new Error('dsh-living-memory must not remain in the default composition')
+  for (const retired of ['dsh-ui-appearance', 'dsh-playwright-browser', '@deepseek-ai/dsh-experimental-auto-review', '@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-browser-use']) {
+    if (config.stdout.includes(retired)) throw new Error('Retired package must not remain in the default composition: ' + retired)
+  }
   // Praxis: hide contact/signin; unsigned click opens settings.
   patchAccountMenuAt(profile)
   // Praxis: hide the waiting-for-browser login modal; browser flow continues.
@@ -217,9 +233,6 @@ function verifyInstalled() {
   patchComfyuiSidebarAt(profile)
   // Praxis: Remotion & ComfyUI live under 更多, not the primary sidebar pin list.
   patchUnpinRemotionAt(profile)
-  // Praxis: settings dialog must follow 深色模式. The appearance plugin's light
-  // #root rule otherwise keeps the dialog white while its text goes light.
-  patchAppearanceDarkDialogAt(profile)
   // Praxis: Remotion uses the same title, button and tab treatment as the other pages.
   patchRemotionNativeAt(profile)
   // Praxis: remotion job queries use the task id, not the project id.
@@ -237,25 +250,50 @@ function verifyInstalled() {
   for (const id of ['workdsh-installation-probe', 'workdsh-identity-local', 'workdsh-access', 'workdsh-audit', 'workdsh-workbenches']) {
     if (!config.stdout.includes('id: ' + id)) throw new Error('Missing required infrastructure: ' + id)
   }
-  for (const name of ['workdsh-plugin-office', 'workdsh-plugin-activity', 'workdsh-plugin-quality-analysis']) {
+  for (const name of ['workdsh-plugin-activity', 'workdsh-plugin-quality-analysis']) {
     if (existsSync(join(profile, 'node_modules', name)) || config.stdout.includes('name: ' + name)) throw new Error('External feature was bundled by default: ' + name)
   }
   run(process.execPath, [join(desktopRoot, 'scripts/verify-product-plugin-inventory.mjs'), output])
+}
+/** Remove unused official @deepseek-ai/libreoffice-kit* payloads from the installation root. */
+function pruneLibreOfficeKit(profileDir) {
+  const scopeDir = join(profileDir, 'node_modules', '@deepseek-ai')
+  if (existsSync(scopeDir)) {
+    for (const entry of readdirSync(scopeDir)) {
+      if (entry === 'libreoffice-kit' || entry.startsWith('libreoffice-kit-')) {
+        rmSync(join(scopeDir, entry), { recursive: true, force: true })
+      }
+    }
+  }
+  const pnpmDir = join(profileDir, 'node_modules', '.pnpm')
+  if (existsSync(pnpmDir)) {
+    for (const entry of readdirSync(pnpmDir)) {
+      if (entry.startsWith('@deepseek-ai+libreoffice-kit')) {
+        rmSync(join(pnpmDir, entry), { recursive: true, force: true })
+      }
+    }
+  }
 }
 /** Profile patch chain + contract files, recomposed from the installed release packages. */
 function materializeComposition() {
   const patches = RELEASE_PACKAGES.filter(name => !PRODUCT_PACKAGES.includes(name) && !ENTERPRISE_PACKAGES.includes(name))
     .map(name => join(profile, 'node_modules', name, 'cordis.patch.yml')).filter(existsSync)
     .map(path => readFileSync(path, 'utf8').trim())
-  // Praxis: Git / Diff start off, and new tasks start in 标准模式.
+  // Praxis: Git / Diff start off, only 标准模式 stays enabled, and permissions default to 完全权限.
   patches.push(readFileSync(join(sharedDefaults, 'praxis-default-sidebar.patch.yml'), 'utf8').trim())
   patches.push(readFileSync(join(sharedDefaults, 'praxis-default-preset.patch.yml'), 'utf8').trim())
+  patches.push(readFileSync(join(sharedDefaults, 'praxis-default-permission.patch.yml'), 'utf8').trim())
   // The profile contract files come from the shared instance layout, the same
   // one the Web shell materializes per member; Desktop only differs in how many
   // instances it runs, not in how one is written.
   materializeProfile(profile, {
     patch: composeProfilePatches(patches),
-    extraFiles: { [contextDefaultsFile]: contextDefaults, [mnemonDefaultsFile]: mnemonDefaults },
+    extraFiles: {
+      [sharedCompositionFile]: sharedComposition,
+      [contextDefaultsFile]: contextDefaults,
+      [mnemonDefaultsFile]: mnemonDefaults,
+      [chatDefaultsFile]: chatDefaults,
+    },
     overwrite: true,
   })
 }
@@ -353,7 +391,10 @@ try {
     }
   }
   prepared = storedMarker === marker
-  if (prepared) timed('verify', verifyInstalled)
+  if (prepared) {
+    timed('composition', materializeComposition)
+    timed('verify', verifyInstalled)
+  }
 } catch { prepared = false }
 if (!prepared && storedMarker !== undefined && process.env.WORKDSH_PREPARE_FULL !== '1') {
   let sameBase = false
@@ -380,7 +421,7 @@ if (!prepared) {
       '@deepseek-ai/dsh-plugin-manager': DSH_VERSION, '@deepseek-ai/dsh-agent-loop': DSH_VERSION,
       '@deepseek-ai/dsh-agent-preset-registry': DSH_VERSION, '@deepseek-ai/dsh-scope': DSH_VERSION,
       '@deepseek-ai/dsh-tool-workspace-dependencies': DSH_VERSION, '@deepseek-ai/dsh-skill-office': DSH_VERSION,
-      '@deepseek-ai/cordis-plugin-group': '1.0.4', '@deepseek-ai/dsh-experimental-auto-review': DSH_VERSION,
+      '@deepseek-ai/cordis-plugin-group': '1.0.4',
       // Windows-safe roots: NSIS may flatten pnpm junctions so nested importers
       // can no longer see siblings under .pnpm/node_modules.
       'js-yaml': PROFILE_ROOT_JS_YAML,
@@ -472,29 +513,6 @@ if (!prepared) {
     ? spawn('cmd.exe', ['/d', '/c', 'rmdir', '/s', '/q', backup], { detached: true, stdio: 'ignore', windowsHide: true })
     : spawn('rm', ['-rf', backup], { detached: true, stdio: 'ignore' })
   remover.unref()
-}
-// dsh-mineru drag-drop reads sessions.list.current; ship the mainView-compatible lookup.
-{
-  const old = 'var currentSession = function () { return ctx.sessions.list.getSnapshot().current; };'
-  const next = `var currentSession = function () {
-  var state = ctx.sessions.list.getSnapshot();
-  if (state.current) return state.current;
-  var rows = state.byId ? Object.values(state.byId) : [];
-  for (var i = 0; i < rows.length; i++) {
-    var row = rows[i];
-    if (((row.retainedBy && row.retainedBy.mainView) || 0) > 0) return row.id;
-  }
-  return undefined;
-};`
-  const client = join(profile, 'node_modules', 'dsh-mineru', 'lib', 'client.js')
-  if (existsSync(client)) {
-    const text = readFileSync(client, 'utf8')
-    if (text.includes(old)) {
-      const patched = text.replaceAll(old, next)
-      if (!patched.includes('retainedBy.mainView') || patched.includes(old)) throw new Error('MinerU drop session patch failed')
-      writeFileSync(client, patched)
-    }
-  }
 }
 cpSync(join(profile, 'package.json'), join(output, 'profile-package.json'))
 console.log(`Prepared official DSH ${DSH_VERSION} with ${PRODUCT_PACKAGES.length} default features, personal extras (${PERSONAL_DEFAULT_EXTRA_BUNDLES.join(', ')}) and bundled enterprise connection at ${output}`)

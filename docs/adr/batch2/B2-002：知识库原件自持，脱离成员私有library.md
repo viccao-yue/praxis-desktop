@@ -1,3 +1,5 @@
+> **状态：已废弃（M7-3）** — 本决策中的「双库分立与各自维护存储/转换」已被 [B5-001](../batch5/B5-001：统一资产空间与解析内核，顶替attachment-local.md)（统一资产空间 `my`/`team` + 正交 `knowledgeIndex` + `sha256` 不可变派生缓存）正式替代；`workdsh-plugin-library` 与 `workdsh-plugin-knowledge` 已于 M7-3 删除，M6 存量实例通过独立离线脚本 `scripts/migrate-m6-to-m7.mjs` 升级。本篇仅作历史墓碑留档。
+
 # B2-002 知识库原件自持，脱离成员私有 library
 
 ## 背景

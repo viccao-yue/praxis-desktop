@@ -1,4 +1,11 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+/**
+ * Pull and apply organization-delivered MCP servers and Skills inside the Desktop Host.
+ *
+ * Organization plugin bundle distribution happens in Desktop Main before Host launch;
+ * this module deliberately handles only runtime MCP & Skill synchronization.
+ */
+import { randomBytes } from 'node:crypto';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { DesktopAuthority } from './desktop-authority.js';
 
@@ -22,21 +29,23 @@ export interface OrganizationSkill {
   kind?: string;
   body?: string | null;
 }
-export interface OrganizationPlugin {
-  id: string;
-  displayName?: string;
-  description?: string;
-  source: 'bundled' | 'uploaded';
-  packageName: string;
-  version?: string;
-  sha256?: string;
-}
 export interface OrganizationTooling {
   fingerprint: string;
   mcps: OrganizationMcp[];
   skills: OrganizationSkill[];
-  plugins?: OrganizationPlugin[];
-  pluginRevision?: number;
+}
+
+export interface OrganizationMcpSyncResult {
+  readonly applied: readonly string[];
+  readonly failed: readonly { id: string; reason: string }[];
+}
+
+export interface ToolingSyncReport {
+  readonly tooling: OrganizationTooling;
+  readonly skipped: boolean;
+  readonly partial: boolean;
+  readonly failedMcps: readonly { id: string; reason: string }[];
+  readonly failedSkills: readonly { id: string; reason: string }[];
 }
 
 interface ToolingState {
@@ -45,7 +54,7 @@ interface ToolingState {
 }
 
 interface ConnectorSync {
-  syncOrganization?(servers: readonly OrganizationMcp[]): Promise<readonly string[]>;
+  syncOrganization?(servers: readonly OrganizationMcp[]): Promise<readonly string[] | OrganizationMcpSyncResult>;
 }
 interface SkillSync {
   detail(name: string): Promise<{ revision?: string; state?: string; document?: string } | undefined>;
@@ -71,32 +80,6 @@ export function skillDocument(skill: OrganizationSkill): { name: string; documen
   return { name, document: `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n` };
 }
 
-const pluginIdPattern = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-const sha256Pattern = /^[a-f0-9]{64}$/i;
-
-export function parseOrganizationPlugins(value: unknown): OrganizationPlugin[] {
-  if (!Array.isArray(value)) throw new Error('organization tooling plugins invalid');
-  return value.map(item => {
-    if (!item || typeof item !== 'object') throw new Error('organization tooling plugins invalid');
-    const row = item as Record<string, unknown>;
-    if (typeof row.id !== 'string' || !pluginIdPattern.test(row.id)) throw new Error('organization tooling plugins invalid');
-    if (row.source !== 'bundled' && row.source !== 'uploaded') throw new Error('organization tooling plugins invalid');
-    const packageName = typeof row.packageName === 'string' && row.packageName ? row.packageName : row.id;
-    if (!pluginIdPattern.test(packageName)) throw new Error('organization tooling plugins invalid');
-    if (row.source === 'uploaded' && (typeof row.sha256 !== 'string' || !sha256Pattern.test(row.sha256)))
-      throw new Error('organization tooling plugins invalid');
-    return {
-      id: row.id,
-      source: row.source,
-      packageName,
-      ...(typeof row.displayName === 'string' ? { displayName: row.displayName } : {}),
-      ...(typeof row.description === 'string' ? { description: row.description } : {}),
-      ...(typeof row.version === 'string' ? { version: row.version } : {}),
-      ...(typeof row.sha256 === 'string' ? { sha256: row.sha256.toLowerCase() } : {}),
-    };
-  });
-}
-
 export function parseOrganizationTooling(value: unknown): OrganizationTooling {
   if (!value || typeof value !== 'object') throw new Error('organization tooling response invalid');
   const row = value as Record<string, unknown>;
@@ -106,8 +89,6 @@ export function parseOrganizationTooling(value: unknown): OrganizationTooling {
     fingerprint: row.fingerprint,
     mcps: row.mcps as OrganizationMcp[],
     skills: row.skills as OrganizationSkill[],
-    ...(row.plugins === undefined || row.plugins === null ? {} : { plugins: parseOrganizationPlugins(row.plugins) }),
-    ...(typeof row.pluginRevision === 'number' ? { pluginRevision: row.pluginRevision } : {}),
   };
 }
 
@@ -121,52 +102,102 @@ async function readState(path: string): Promise<ToolingState | undefined> {
 
 async function writeState(path: string, state: ToolingState): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
+  const temp = `${path}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
+  await writeFile(temp, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
+  await rename(temp, path);
 }
 
-async function applySkills(skills: SkillSync, delivered: readonly OrganizationSkill[], previous: readonly string[]): Promise<string[]> {
-  const wanted = new Set<string>();
+async function applySkills(
+  skills: SkillSync,
+  delivered: readonly OrganizationSkill[],
+  previous: readonly string[],
+): Promise<{ managed: string[]; failed: Array<{ id: string; reason: string }> }> {
+  const attempted = new Set<string>();
+  const managed = new Set<string>();
+  const failed: Array<{ id: string; reason: string }> = [];
+
   for (const skill of delivered) {
     if (skill.kind && skill.kind !== 'markdown') continue;
+    const candidateName = skillNameOf(skill.id);
+    if (skillNamePattern.test(candidateName)) attempted.add(candidateName);
     try {
       const { name, document } = skillDocument(skill);
-      wanted.add(name);
+      attempted.add(name);
       const current = await skills.detail(name);
       if (!current) {
         const draft = await skills.saveDraft({ name, document, scope: 'shared-agents' });
         await skills.publishDraft(draft.id, draft.revision);
+        managed.add(name);
         continue;
       }
       if (current.state === 'disabled') await skills.setEnabled(name, true);
       const latest = await skills.detail(name);
-      if (latest?.revision && latest.document !== document) await skills.update({ name, document, expectedRevision: latest.revision });
-    } catch { /* Keep other delivered skills even if one document cannot be installed. */ }
+      if (latest?.revision && latest.document !== document) {
+        await skills.update({ name, document, expectedRevision: latest.revision });
+      }
+      managed.add(name);
+    } catch (error) {
+      // Keep previously managed skill tracked so a transient update error does not disable it.
+      if (previous.includes(candidateName)) managed.add(candidateName);
+      failed.push({ id: skill.id, reason: error instanceof Error ? error.message : 'skill/apply-failed' });
+    }
   }
+
   for (const name of previous) {
-    if (wanted.has(name)) continue;
-    const current = await skills.detail(name);
-    if (current?.state === 'enabled' || current?.state === 'invalid') await skills.setEnabled(name, false).catch(() => undefined);
+    if (attempted.has(name)) continue;
+    try {
+      const current = await skills.detail(name);
+      if (current?.state === 'enabled' || current?.state === 'invalid') {
+        await skills.setEnabled(name, false);
+      }
+    } catch (error) {
+      managed.add(name);
+      failed.push({ id: name, reason: error instanceof Error ? error.message : 'skill/disable-failed' });
+    }
   }
-  return [...wanted];
+
+  return { managed: [...managed], failed };
 }
 
-/** Pull the member's effective MCP/Skill set and apply it to the local Desktop runtime. */
+/** Pull the member's effective MCP/Skill set and apply it incrementally to the local Desktop runtime. */
 export async function syncDesktopTooling(
   authority: DesktopAuthority,
   connectors: ConnectorSync | undefined,
   skills: SkillSync | undefined,
   stateFile: string,
   signal?: AbortSignal,
-): Promise<OrganizationTooling> {
+): Promise<ToolingSyncReport> {
   const delivered = parseOrganizationTooling(await authority.tooling(signal));
   const previous = await readState(stateFile);
-  if (previous?.fingerprint === delivered.fingerprint) return delivered;
-  if (delivered.mcps.length && !connectors?.syncOrganization) throw new Error('organization connectors unavailable');
-  if (connectors?.syncOrganization) await connectors.syncOrganization(delivered.mcps);
-  if (delivered.skills.length && !skills) throw new Error('organization skills unavailable');
-  const managedSkills = skills ? await applySkills(skills, delivered.skills, previous?.skills ?? []) : previous?.skills ?? [];
-  await writeState(stateFile, { fingerprint: delivered.fingerprint, skills: managedSkills });
-  return delivered;
+  if (previous?.fingerprint === delivered.fingerprint) {
+    return { tooling: delivered, skipped: true, partial: false, failedMcps: [], failedSkills: [] };
+  }
+
+  let failedMcps: Array<{ id: string; reason: string }> = [];
+  if (connectors?.syncOrganization) {
+    const mcpResult = await connectors.syncOrganization(delivered.mcps);
+    if (!Array.isArray(mcpResult) && 'failed' in mcpResult && Array.isArray(mcpResult.failed)) {
+      failedMcps = [...mcpResult.failed];
+    }
+  } else if (delivered.mcps.length > 0) {
+    throw new Error('organization connectors unavailable');
+  }
+
+  let managedSkills = previous?.skills ?? [];
+  let failedSkills: Array<{ id: string; reason: string }> = [];
+  if (skills) {
+    const skillResult = await applySkills(skills, delivered.skills, previous?.skills ?? []);
+    managedSkills = skillResult.managed;
+    failedSkills = skillResult.failed;
+  } else if (delivered.skills.length > 0 || (previous?.skills.length ?? 0) > 0) {
+    throw new Error('organization skills unavailable');
+  }
+
+  const partial = failedMcps.length > 0 || failedSkills.length > 0;
+  // Never advance the cached fingerprint on partial failure so the next poll retries automatically.
+  const nextFingerprint = partial ? (previous?.fingerprint ?? '') : delivered.fingerprint;
+  await writeState(stateFile, { fingerprint: nextFingerprint, skills: managedSkills });
+  return { tooling: delivered, skipped: false, partial, failedMcps, failedSkills };
 }
 
 export function toolingStateFile(authFile: string): string {

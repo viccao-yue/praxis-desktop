@@ -1,6 +1,6 @@
 {
   "name": "workdsh-web",
-  "version": "0.2.2",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "praxis Web instance: one organization, one Host process per member.",

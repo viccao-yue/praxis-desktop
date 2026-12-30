@@ -8,7 +8,7 @@ import type {Context} from '@deepseek-ai/cordis';
 import type {ISessions} from '@deepseek-ai/dsh-api-session-controller/client';
 import type {IConversation} from '@deepseek-ai/dsh-client-ui-conversation/client';
 import type {MainPanelId} from '@deepseek-ai/dsh-client-ui-layout/client';
-import {createLibraryClient,createLibraryNativeFileClient,LibraryOriginalSurface,type LibraryOriginalSurfaceProps} from 'workdsh-plugin-library/client';
+import {createAssetsClient as createLibraryClient,createAssetsNativeFileClient as createLibraryNativeFileClient,AssetsOriginalSurface as LibraryOriginalSurface,type AssetsOriginalSurfaceProps as LibraryOriginalSurfaceProps} from 'workdsh-plugin-assets/client';
 import type {LibraryOriginalPreviewRegistry} from 'workdsh-contracts/library';
 import type {WorkbenchDescriptor} from 'workdsh-contracts';
 import {QualityAnalysisBrowser,type QualityNavigation} from './client/QualityAnalysisBrowser.js';
@@ -17,7 +17,7 @@ import {createQualityIdentityScopeOwner} from './client/identity-scope.js';
 import type {QualityAiContext} from './client/ai-context.js';
 import {qualityNativeDraftState} from './client/native-draft-state.js';
 export const name='workdsh-quality-analysis-client';
-export const inject=['workdshWorkbenchClientRegistration','layout','workdshLibraryPreview','sessions','conversation','uiWorkspace','sidebarRight','workspaces','slots'];
+export const inject=['workdshWorkbenchClientRegistration','layout','workdshAssetsPreview','sessions','conversation','uiWorkspace','sidebarRight','workspaces','slots'];
 const descriptor:WorkbenchDescriptor={id:'workdsh.quality-analysis',title:'质量分析',description:'检验数据、缺陷分析和可追溯报告',protocolVersion:'1.0',layout:'full-page',hostCompatibility:{sdk:'^1.0.0',harness:'0.2.2-rc.5'},capabilities:[]};
 type ConversationBinding={sessionId:string;recordId:string;originRunId?:string;originContentHash?:string};
 const closeStyles=`.wd-quality-native-companion{position:relative}.wd-quality-companion-close{position:absolute;right:10px;top:7px;z-index:2;display:grid;place-items:center;width:30px;height:30px;border:0;border-radius:6px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-secondary,#657185);cursor:pointer;font:inherit}.wd-quality-companion-close:hover{background:var(--dsw-alias-bg-layer-1,#f2f3f5)}.wd-quality-companion-close:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#3d73ff);outline-offset:2px}`;
@@ -32,7 +32,7 @@ function QualityPage({native,nativeFiles,navigation}:{native:Context;nativeFiles
   return()=>{owner.dispose();window.removeEventListener('focus',check);document.removeEventListener('visibilitychange',visible);};
  },[attempt]);
  const management=useMemo(()=>createLibraryClient(native),[native]);
- const previewRegistry=native.get('workdshLibraryPreview') as LibraryOriginalPreviewRegistry;
+ const previewRegistry=native.get('workdshAssetsPreview') as LibraryOriginalPreviewRegistry;
  const [binding,setBinding]=useState<ConversationBinding>(),[draftRequest,setDraftRequest]=useState<NativeWorkbenchConversationDraft>(),[aiContext,setAiContext]=useState<QualityAiContext>();
  const [originalRevisionSaved,setOriginalRevisionSaved]=useState<import('workdsh-contracts/library').LibraryTreeEntry>();
  const [rightMode,setRightMode]=useState<'conversation'|'file'>(),[source,setSource]=useState<LibraryOriginalSurfaceProps['source']>(),[sourceBusy,setSourceBusy]=useState(false),[sourceNotice,setSourceNotice]=useState<string>(),[nativeError,setNativeError]=useState<string>(),[nativeNotice,setNativeNotice]=useState<string>();
@@ -114,7 +114,7 @@ function QualityPage({native,nativeFiles,navigation}:{native:Context;nativeFiles
      setNativeNotice(purpose==='focus'?(inputState==='busy'?'AI 正在处理当前任务，所选记录尚未交给 AI。请等待完成后再核查。':'已有输入已保留，所选记录尚未交给 AI。请处理当前输入后再核查。'):(inputState==='busy'?'当前对话暂不能接收新请求，已有输入已保留。':'已有输入已保留，请先完成当前对话。'));return;
     }
    }}
-   library={{management,previewRegistry,originalRevisionSaved,openLibrary:()=>{if(!sourceBusyRef.current)native.layout.selectPanel('workdsh-library' as MainPanelId);},openOriginal:async(next,signal)=>{signal?.throwIfAborted();if(sourceBusyRef.current)throw Error('quality/source-saving');await nativeFiles.open({assetId:next.assetId,revisionId:next.revisionId,sessionId:binding?.sessionId,returnPanel:{id:'workdsh-workbench:workdsh.quality-analysis',label:'返回质量分析'}},signal);}}}/></div>
+   library={{management,previewRegistry,originalRevisionSaved,openLibrary:()=>{if(!sourceBusyRef.current)native.layout.selectPanel('workdsh-assets' as MainPanelId);},openOriginal:async(next,signal)=>{signal?.throwIfAborted();if(sourceBusyRef.current)throw Error('quality/source-saving');await nativeFiles.open({assetId:next.assetId,revisionId:next.revisionId,sessionId:binding?.sessionId,returnPanel:{id:'workdsh-workbench:workdsh.quality-analysis',label:'返回质量分析'}},signal);}}}/></div>
    {binding&&<NativeWorkbenchConversation onClose={closeCompanion} active={rightMode==='conversation'} native={native} sessionId={binding.sessionId} identityScopeKey={scope} draftRequest={draftRequest} onDraftReady={id=>finishDraft(id)} onDraftError={(id,error)=>finishDraft(id,error)} onToolSettled={event=>void refreshFromTool(event)} onError={()=>setNativeError('原生会话暂时无法打开，请稍后重试。')}/>}
   <aside className="wd-quality-native-companion" aria-label="工作台协作区" hidden={rightMode!=='file'}><div className="wd-quality-companion-return"><button disabled={sourceBusy} onClick={closeCompanion}>返回分析</button></div>
    {rightMode==='conversation'&&<button type="button" className="wd-quality-companion-close" aria-label="收起右侧对话" title="收起对话，保留会话" disabled={sourceBusy} onClick={closeCompanion}><span aria-hidden="true">×</span></button>}

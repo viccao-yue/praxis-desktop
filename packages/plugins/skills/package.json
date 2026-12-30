@@ -24,6 +24,7 @@
     "locale/*.json"
   ],
   "scripts": {
+    "test": "pnpm run build && node --test tests/*.test.mjs",
     "build": "node ../../../packages/tooling/scripts/generate-builtin-skills.mjs && pnpm --filter workdsh-contracts build && pnpm --filter workdsh-ui build && tsc -p tsconfig.json && node ../../../packages/tooling/scripts/build-skills.mjs",
     "typecheck": "node ../../../packages/tooling/scripts/generate-builtin-skills.mjs && tsc -p tsconfig.json --noEmit"
   },

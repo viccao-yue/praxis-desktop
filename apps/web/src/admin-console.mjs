@@ -26,8 +26,24 @@ nav button{background:none;border:1px solid transparent;border-bottom:none;borde
 nav button[aria-selected=true]{color:#e9edf5;border-color:#2a3040;background:#151924}
 main{padding:1.2rem 1.4rem 4rem;max-width:64rem}
 section{display:none}
-#capabilityRows{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:.3rem .9rem;margin:.6rem 0}
-.capability{display:flex;gap:.5rem;align-items:center;font-size:.88rem;color:#c7d0e0}
+#capabilityRows{display:flex;flex-direction:column;gap:1rem;margin:.8rem 0}
+.cap-group{border:1px solid #222839;border-radius:12px;padding:.85rem 1rem;background:#121722}
+.cap-group h3{margin:0 0 .2rem;font-size:.9rem;color:#e9edf5}
+.cap-group .cap-group-hint{margin:0 0 .7rem;font-size:.8rem;color:#7d8798}
+.cap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:.55rem .8rem}
+label.cap-item{display:flex;flex-direction:row;gap:.65rem;align-items:flex-start;padding:.6rem .75rem;border:1px solid #1e2433;border-radius:9px;background:#0f131d;cursor:pointer;transition:border-color .15s}
+label.cap-item:hover{border-color:#34405c}
+label.cap-item input[type=checkbox]{width:auto;min-width:auto;margin:.22rem 0 0;cursor:pointer;flex:none}
+.cap-body{display:flex;flex-direction:column;gap:.18rem;min-width:0;flex:1}
+.cap-head{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem;font-size:.86rem;color:#e9edf5;font-weight:500}
+.cap-id{font-family:ui-monospace,Consolas,monospace;font-size:.73rem;color:#6f7b91;word-break:break-all}
+.cap-desc{font-size:.78rem;color:#93a0b8;line-height:1.45}
+.cap-tags{display:flex;flex-wrap:wrap;gap:.25rem;margin-top:.15rem}
+.cap-tag{font-size:.7rem;padding:.02rem .4rem;border-radius:999px;border:1px solid #2a3040;color:#8fa0bc;background:#151a27}
+.cap-tag.warn{color:#ffd479;border-color:#4a3d1d;background:#241c07}
+.cap-tag.default-off{color:#9ca6b8;border-color:#2a3040;background:#161b26}
+.cap-tag.override{color:#8fb6ff;border-color:#20304f;background:#0d1626}
+.cap-toolbar{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap;margin:.2rem 0 .6rem}
 section[data-active=true]{display:block}
 table{width:100%;border-collapse:collapse;font-size:.9rem}
 th,td{text-align:left;padding:.5rem .6rem;border-bottom:1px solid #1d2230;vertical-align:middle}
@@ -57,10 +73,23 @@ p.hint{color:#7d8798;font-size:.82rem;margin:.2rem 0 .8rem}
 .card dt{color:#7d8798}
 .card dd{margin:0;word-break:break-all}
 .card .row{display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.7rem}
-dialog.otp{border:1px solid #2a3040;border-radius:14px;background:#151924;color:#e9edf5;padding:1.2rem 1.3rem;min-width:min(88vw,22rem);max-width:32rem}
-dialog.otp::backdrop{background:#0009}
-.otp-title{margin:0 0 .6rem;font-weight:600}
-.otp-line{margin:.2rem 0;font-size:.85rem;color:#93a0b8}
+dialog.otp,dialog.modal{border:1px solid #2a3040;border-radius:14px;background:#151924;color:#e9edf5;padding:1.25rem 1.35rem;min-width:min(88vw,22rem);max-width:32rem;box-shadow:0 20px 56px rgba(0,0,0,.5)}
+dialog.otp::backdrop,dialog.modal::backdrop{background:#0009}
+.otp-title,.modal-title{margin:0 0 .65rem;font-size:1rem;font-weight:600}
+.otp-line,.modal-line{margin:.3rem 0;font-size:.86rem;color:#c7d0e0;line-height:1.55}
+.modal-detail{margin:.6rem 0;padding:.65rem .8rem;border:1px solid #222839;border-radius:9px;background:#0f1115;font-size:.83rem;color:#93a0b8}
+.modal-detail div{margin:.18rem 0;word-break:break-all}
+.modal-warn{margin:.65rem 0;padding:.6rem .8rem;border:1px solid #593b14;border-radius:9px;background:#241908;color:#ffd479;font-size:.83rem;line-height:1.5}
+.modal-danger-note{margin:.65rem 0;padding:.6rem .8rem;border:1px solid #5a2424;border-radius:9px;background:#260f10;color:#ffb4b4;font-size:.83rem;line-height:1.5}
+.modal-status{display:flex;align-items:center;gap:.55rem;margin:.75rem 0 .2rem;padding:.65rem .8rem;border:1px solid #222839;border-radius:9px;background:#0f1115;font-size:.84rem;color:#cfd8ea}
+.modal-status[data-state=ready]{border-color:#1d4a33;background:#0c2117;color:#8fe0b0}
+.modal-status[data-state=error]{border-color:#5a2424;background:#260f10;color:#ffb4b4}
+.modal-spinner{width:14px;height:14px;border-radius:50%;border:2px solid #3c73e044;border-top-color:#6ca0ff;flex:none;animation:admin-spin .85s linear infinite}
+.modal-status[data-state=ready] .modal-spinner,.modal-status[data-state=error] .modal-spinner{display:none}
+@keyframes admin-spin{to{transform:rotate(360deg)}}
+.modal-actions{display:flex;justify-content:flex-end;gap:.5rem;margin-top:1rem}
+button.act.danger-solid{background:#b4232c;border-color:#b4232c;color:#fff}
+button.act.danger-solid:hover{background:#cc2c36;border-color:#cc2c36}
 code.otp-code{display:block;margin:.7rem 0;padding:.6rem .8rem;border:1px solid #2a3040;border-radius:9px;background:#0f1115;font:600 1.05rem/1.4 ui-monospace,Consolas,monospace;letter-spacing:.06em;user-select:all}
 /* Route mode: two seat-shaped buttons, one form underneath. */
 .segmented{display:inline-flex;gap:.2rem;padding:.2rem;margin:.4rem 0 .2rem;border:1px solid #222839;border-radius:10px;background:#0f1115}
@@ -86,7 +115,7 @@ span.keyState{margin-left:.4rem;color:#7d8798;font-size:.75rem}
 
 const SCRIPT = String.raw`
 const ROLE_RANK = { member: 1, admin: 2, owner: 3 }
-const state = { self: null, owner: null, members: [], models: { providers: [], defaultModel: null }, catalog: { generatedFrom: null, providers: {} } }
+const state = { self: null, owner: null, members: [], models: { providers: [], defaultModel: null }, ocr: null, catalog: { generatedFrom: null, providers: {} } }
 
 const byId = id => document.getElementById(id)
 const errorBox = byId('error')
@@ -282,12 +311,10 @@ function providerCard(provider) {
   if (keyed) {
     row.append(el('button', {
       className: 'act danger',
-      onClick: () => act(function () {
-        return api('/admin/models/credential?route=' + encodeURIComponent(provider.route), { method: 'DELETE' })
-      }, '密钥已清除'),
+      onClick: () => clearKey(provider),
     }, '清除密钥'))
   }
-  row.append(el('button', { className: 'act', onClick: () => removeProvider(provider) }, '移除提供商'))
+  row.append(el('button', { className: 'act danger', onClick: () => removeProvider(provider) }, '移除提供商'))
 
   const extras = []
   if (provider.compat && Object.keys(provider.compat).length > 0) extras.push('compat')
@@ -532,40 +559,120 @@ function renderAudit(entries) {
   })
 }
 
-function renderCapabilities() {
-  const capabilities = state.capabilities
-  const running = capabilities.effective.bundles
-  byId('capabilitySummary').textContent = '运行中 ' + running.length + ' 个插件包 · DSH ' + capabilities.effective.dshVersion
-    + (capabilities.drift.length > 0 ? ' · 与创建时记录不一致：' + capabilities.drift.join('、') : ' · 与创建时记录一致')
-  const host = byId('capabilityRows')
-  host.replaceChildren()
-  const off = capabilities.switchable.filter(name => running.indexOf(name) < 0)
-  if (capabilities.switchable.length === 0) {
-    host.append(el('p', { className: 'hint' }, '这套部署没有可关闭的社区插件。'))
-    return
-  }
-  capabilities.switchable.forEach(function (name) {
-    const box = el('input', { type: 'checkbox' })
-    box.checked = running.indexOf(name) >= 0
-    box.onchange = function () { return toggleBundle(name, box.checked) }
-    host.append(el('label', { className: 'capability' }, box, el('span', {}, name)))
+function renderCapabilityCard(item, onToggle) {
+  const box = el('input', { type: 'checkbox' })
+  box.checked = Boolean(item.enabled)
+  box.onchange = function () { return onToggle(item, box.checked, box) }
+  const tags = []
+  ;(item.tags || []).forEach(function (t) {
+    const isWarn = /外网|外部|桥接|HTTPS/.test(t)
+    tags.push(el('span', { className: 'cap-tag' + (isWarn ? ' warn' : '') }, t))
   })
-  if (off.length > 0) host.append(el('p', { className: 'hint' }, '已关闭：' + off.join('、')))
+  tags.push(el('span', { className: 'cap-tag default-off' }, item.defaultEnabled ? '出厂默认启用' : '出厂默认关闭'))
+  if (item.source === 'override') {
+    tags.push(el('span', { className: 'cap-tag override' }, '管理员已覆盖'))
+  }
+  return el('label', { className: 'cap-item', 'data-cap-id': item.name || item.id },
+    box,
+    el('span', { className: 'cap-body' },
+      el('span', { className: 'cap-head' }, item.title || item.name || item.id),
+      el('span', { className: 'cap-id' }, item.name || item.id),
+      item.description ? el('span', { className: 'cap-desc' }, item.description) : null,
+      el('span', { className: 'cap-tags' }, tags)))
 }
 
-async function toggleBundle(name, enabled) {
-  const disabled = state.capabilities.switchable.filter(function (candidate) {
-    return candidate === name ? !enabled : state.capabilities.effective.bundles.indexOf(candidate) < 0
-  })
-  await act(function () {
-    return api('/admin/capabilities', { method: 'PUT', body: JSON.stringify({ disabledBundles: disabled }) })
-  }, enabled ? '已启用 ' + name : '已关闭 ' + name + '，成员 Host 将重启')
+function renderCapabilities() {
+  const capabilities = state.capabilities
+  if (!capabilities) return
+  const running = capabilities.effective.bundles || []
+  const totalShipped = capabilities.totalShippedBundles || running.length
+  const mandatoryCount = (capabilities.mandatoryBundles || []).length
+  const hasOverrides = Object.keys(capabilities.bundleOverrides || {}).length > 0
+    || Object.keys(capabilities.featureOverrides || {}).length > 0
+  byId('capabilitySummary').textContent = '运行中 ' + running.length + ' / ' + totalShipped + ' 个预装插件包（核心必装 ' + mandatoryCount + ' 个） · DSH ' + capabilities.effective.dshVersion
+    + (capabilities.drift && capabilities.drift.length > 0 ? ' · 与创建时记录差异：' + capabilities.drift.join('、') : ' · 状态正常')
+  const resetBtn = byId('capabilityReset')
+  if (resetBtn) resetBtn.disabled = !hasOverrides
+  const host = byId('capabilityRows')
+  host.replaceChildren()
+  const bundles = capabilities.bundles || []
+  const productBundles = bundles.filter(function (b) { return b.category === 'product' })
+  const communityBundles = bundles.filter(function (b) { return b.category !== 'product' })
+  const featurePacks = capabilities.featurePacks || []
+
+  if (productBundles.length > 0) {
+    host.append(el('div', { className: 'cap-group' },
+      el('h3', {}, '可选产品能力'),
+      el('p', { className: 'cap-group-hint' }, '随安装包携带、出厂默认关闭；管理员启用后全组织立即可用，后续升级发版保留管理员选择。'),
+      el('div', { className: 'cap-grid' }, productBundles.map(function (item) {
+        return renderCapabilityCard(item, toggleBundle)
+      }))))
+  }
+
+  if (featurePacks.length > 0) {
+    host.append(el('div', { className: 'cap-group' },
+      el('h3', {}, '可选内置技能与模板套件'),
+      el('p', { className: 'cap-group-hint' }, '控制是否向成员暴露特定内置技能与默认数字员工模板（默认关闭，保护政企现场洁净度）。'),
+      el('div', { className: 'cap-grid' }, featurePacks.map(function (pack) {
+        return renderCapabilityCard(pack, toggleFeaturePack)
+      }))))
+  }
+
+  if (communityBundles.length > 0) {
+    host.append(el('div', { className: 'cap-group' },
+      el('h3', {}, '社区扩展插件'),
+      el('p', { className: 'cap-group-hint' }, '关闭后成员 Host 不加载该包（零内存、零入口、零外网请求）；需要时可随时重新启用。'),
+      el('div', { className: 'cap-grid' }, communityBundles.map(function (item) {
+        return renderCapabilityCard(item, toggleBundle)
+      }))))
+  }
+}
+
+async function applyCapabilityMutation(payload, label, checkbox) {
+  errorBox.textContent = ''
+  if (checkbox) checkbox.disabled = true
+  try {
+    const baseline = await readCurrentHostBaseline()
+    const result = await api('/admin/capabilities', { method: 'PUT', body: JSON.stringify(payload) })
+    await refresh()
+    const replaced = Number(result && result.hostsReplaced || 0)
+    if (replaced > 0) {
+      notifyOuterShellRestarting(label, replaced)
+      showRestartModal({
+        actionLabel: label,
+        changeKind: '能力与插件配置',
+        hostsReplaced: replaced,
+        memberRestarting: Boolean(result.memberHostRestarting || (baseline && baseline.hadHost)),
+        baseline: baseline,
+      })
+    } else {
+      toast(label + '（已保存，将在成员下次进入时生效）')
+    }
+  } catch (error) {
+    errorBox.textContent = error && error.message ? error.message : String(error)
+    await refresh().catch(function () {})
+  } finally {
+    if (checkbox) checkbox.disabled = false
+  }
+}
+
+async function toggleBundle(item, enabled, checkbox) {
+  const stateValue = enabled ? 'enabled' : 'disabled'
+  const label = (enabled ? '已启用「' : '已关闭「') + (item.title || item.name) + '」'
+  await applyCapabilityMutation({ bundleOverrides: { [item.name]: stateValue } }, label, checkbox)
+}
+
+async function toggleFeaturePack(pack, enabled, checkbox) {
+  const stateValue = enabled ? 'enabled' : 'disabled'
+  const label = (enabled ? '已启用套件「' : '已关闭套件「') + (pack.title || pack.id) + '」'
+  await applyCapabilityMutation({ featureOverrides: { [pack.id]: stateValue } }, label, checkbox)
 }
 
 async function refresh() {
   const results = await Promise.all([
     api('/admin/self'), api('/admin/members'), api('/admin/models'),
     api('/admin/capabilities'), api('/admin/plugins'), api('/admin/model-catalog'),
+    api('/admin/ocr').catch(() => null),
   ])
   const self = results[0]
   const members = results[1]
@@ -577,6 +684,7 @@ async function refresh() {
   state.capabilities = results[3]
   state.plugins = results[4]
   state.catalog = results[5]
+  state.ocr = results[6]
   const whoName = byId('whoName')
   if (whoName) whoName.textContent = memberLabel(self.member)
   const rolePill = byId('rolePill')
@@ -584,9 +692,68 @@ async function refresh() {
   rolePill.className = 'pill ' + self.member.role
   renderMembers()
   renderModels()
+  renderOcr()
   renderCapabilities()
   renderPlugins()
   renderAudit((await api('/admin/audit?limit=50')).entries)
+}
+
+function renderOcr() {
+  const cfg = state.ocr
+  if (!cfg) return
+  byId('ocrEnabled').checked = cfg.enabled !== false
+  byId('ocrProvider').value = cfg.provider || 'paddleocr-vl'
+  byId('ocrEndpoint').value = cfg.endpoint || ''
+  byId('ocrConcurrency').value = String(cfg.maxConcurrency || 2)
+  byId('ocrBatchPages').value = String(cfg.pdfBatchPages || 10)
+  byId('ocrTimeoutSec').value = String(Math.round((cfg.timeoutMs || 180000) / 1000))
+  const opts = cfg.options || {}
+  byId('ocrOptSeal').checked = opts.useSealRecognition !== false
+  byId('ocrOptChart').checked = opts.useChartRecognition !== false
+  byId('ocrOptMergeTables').checked = opts.mergeTables !== false
+  byId('ocrOptRelevelTitles').checked = opts.relevelTitles !== false
+  byId('ocrOptImageBlock').checked = opts.useOcrForImageBlock === true
+  byId('ocrOptOrient').checked = opts.useDocOrientationClassify === true
+  byId('ocrOptUnwarp').checked = opts.useDocUnwarping === true
+  byId('ocrKeyState').textContent = cfg.credentialSet ? '（已设置密钥）' : '（未设置，可选）'
+  byId('ocrClearKey').disabled = !cfg.credentialSet
+  renderOcrQueue(cfg.queue)
+}
+
+function renderOcrQueue(q) {
+  const box = byId('ocrQueueStatus')
+  if (!box) return
+  if (!q) { box.textContent = '队列信息暂不可用'; return }
+  const p = q.byPriority || {}
+  box.textContent =
+    '状态：' + (state.ocr && state.ocr.configured ? '已启用' : '未配置服务地址')
+    + ' · 运行中 ' + String(q.running || 0) + '/' + String(q.maxConcurrency || 2)
+    + ' · 排队 ' + String(q.queued || 0)
+    + '（对话 P0=' + String(p[0] || 0) + '，面板 P1=' + String(p[1] || 0) + '，知识库 P2=' + String(p[2] || 0) + '）'
+    + ' · 累计完成 ' + String(q.totalCompleted || 0) + ' / 失败 ' + String(q.totalFailed || 0)
+}
+
+function collectOcrPayload() {
+  return {
+    enabled: byId('ocrEnabled').checked,
+    provider: byId('ocrProvider').value || 'paddleocr-vl',
+    endpoint: byId('ocrEndpoint').value.trim(),
+    maxConcurrency: Math.max(1, Math.min(8, Number(byId('ocrConcurrency').value) || 2)),
+    pdfBatchPages: Math.max(1, Math.min(100, Number(byId('ocrBatchPages').value) || 10)),
+    timeoutMs: Math.max(5000, Math.min(600000, Math.round((Number(byId('ocrTimeoutSec').value) || 180) * 1000))),
+    options: {
+      useLayoutDetection: true,
+      useSealRecognition: byId('ocrOptSeal').checked,
+      useChartRecognition: byId('ocrOptChart').checked,
+      mergeTables: byId('ocrOptMergeTables').checked,
+      relevelTitles: byId('ocrOptRelevelTitles').checked,
+      restructurePages: true,
+      prettifyMarkdown: true,
+      useOcrForImageBlock: byId('ocrOptImageBlock').checked,
+      useDocOrientationClassify: byId('ocrOptOrient').checked,
+      useDocUnwarping: byId('ocrOptUnwarp').checked,
+    },
+  }
 }
 
 /**
@@ -733,6 +900,207 @@ async function removeMember(member) {
   }, '已删除')
 }
 
+function confirmModal(options) {
+  return new Promise(function (resolve) {
+    const dialog = document.createElement('dialog')
+    dialog.className = 'modal'
+    dialog.setAttribute('data-admin-modal', options.kind || 'confirm')
+    let settled = false
+    const finish = function (accepted) {
+      if (settled) return
+      settled = true
+      dialog.close()
+      dialog.remove()
+      resolve(accepted)
+    }
+    dialog.append(el('p', { className: 'modal-title' }, options.title))
+    ;(options.lines || []).forEach(function (line) {
+      if (line) dialog.append(el('p', { className: 'modal-line' }, line))
+    })
+    if (options.details && options.details.length > 0) {
+      dialog.append(el('div', { className: 'modal-detail' }, options.details.map(function (item) {
+        return el('div', {}, item)
+      })))
+    }
+    if (options.warning) {
+      dialog.append(el('div', { className: 'modal-warn' }, options.warning))
+    }
+    if (options.dangerNote) {
+      dialog.append(el('div', { className: 'modal-danger-note' }, options.dangerNote))
+    }
+    const cancelBtn = el('button', { className: 'act', type: 'button', onClick: function () { finish(false) } }, options.cancelLabel || '取消')
+    const confirmBtn = el('button', {
+      className: options.danger ? 'act danger-solid' : 'act primary',
+      type: 'button',
+      onClick: function () { finish(true) },
+    }, options.confirmLabel || '确认')
+    dialog.append(el('div', { className: 'modal-actions' }, cancelBtn, confirmBtn))
+    document.body.append(dialog)
+    dialog.addEventListener('cancel', function (event) { event.preventDefault(); finish(false) })
+    dialog.addEventListener('click', function (event) { if (event.target === dialog) finish(false) })
+    dialog.showModal()
+    cancelBtn.focus()
+  })
+}
+
+async function readCurrentHostBaseline() {
+  try {
+    const response = await fetch('/whoami', { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } })
+    if (!response.ok) return null
+    const body = await response.json().catch(() => null)
+    if (!body) return null
+    const memberId = (body.member && body.member.id) || body.id
+    const fromHosts = Array.isArray(body.hosts) ? body.hosts.find(item => item.member === memberId) : null
+    const hs = body.hostState || null
+    return {
+      memberId: memberId,
+      port: (hs && hs.port) || (fromHosts && fromHosts.port) || null,
+      revision: (hs && hs.revision) || (fromHosts && fromHosts.revision) || null,
+      hadHost: Boolean((hs && hs.phase === 'ready') || (fromHosts && fromHosts.ready)),
+    }
+  } catch {
+    return null
+  }
+}
+
+function notifyOuterShellRestarting(actionLabel, hostsReplaced) {
+  if (window.parent && window.parent !== window) {
+    try {
+      window.parent.postMessage({
+        type: 'workdsh:host-restarting',
+        reason: 'models',
+        action: actionLabel,
+        hostsReplaced: hostsReplaced,
+      }, window.location.origin)
+    } catch {
+      // Ignore cross-origin or detached parent errors.
+    }
+  }
+}
+
+function showRestartModal(options) {
+  const hostsReplaced = Number(options.hostsReplaced || 0)
+  const memberRestarting = options.memberRestarting === true
+  const baseline = options.baseline || null
+  const changeKind = options.changeKind || '模型配置'
+  const dialog = document.createElement('dialog')
+  dialog.className = 'modal'
+  dialog.setAttribute('data-admin-modal', 'host-restart')
+
+  const title = el('p', { className: 'modal-title' }, '服务正在重启')
+  const summary = el('p', { className: 'modal-line' },
+    (options.actionLabel || (changeKind + '已更新')) + '。' + changeKind + '变更会立即重启受影响的 ' + hostsReplaced + ' 个在线工作台服务（通常需要约 15–40 秒），期间正在进行的对话会短暂中断并自动重连。')
+  const extraNode = options.extraNote ? el('div', { className: 'modal-warn' }, options.extraNote) : null
+  const spinner = el('span', { className: 'modal-spinner', 'aria-hidden': 'true' })
+  const statusText = el('span', {}, memberRestarting
+    ? '正在重启当前工作台服务，请稍候…'
+    : '已触发在线成员的工作台服务重启，对方页面将在重连后自动加载最新' + changeKind + '。')
+  const statusBox = el('div', { className: 'modal-status', 'data-state': memberRestarting ? 'restarting' : 'ready', role: 'status' }, spinner, statusText)
+  const closeBtn = el('button', { className: 'act primary', type: 'button', onClick: function () { dialog.close() } }, '知道了')
+
+  dialog.append(title, summary)
+  if (extraNode) dialog.append(extraNode)
+  dialog.append(statusBox, el('div', { className: 'modal-actions' }, closeBtn))
+  document.body.append(dialog)
+
+  let stopped = false
+  let pollTimer = null
+  const startedAt = Date.now()
+  let sawTransition = false
+
+  const cleanup = function () {
+    stopped = true
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer)
+      pollTimer = null
+    }
+    dialog.remove()
+  }
+  dialog.addEventListener('close', cleanup)
+
+  const poll = async function () {
+    if (stopped || !memberRestarting) return
+    const elapsedSec = Math.max(1, Math.floor((Date.now() - startedAt) / 1000))
+    try {
+      const response = await fetch('/whoami', { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } })
+      if (stopped) return
+      if (response.status === 401 || response.status === 403) {
+        location.replace('/login')
+        return
+      }
+      if (response.ok) {
+        const body = await response.json().catch(() => null)
+        const hs = body && body.hostState ? body.hostState : null
+        const memberId = (body && body.member && body.member.id) || (baseline && baseline.memberId)
+        const hostRow = body && Array.isArray(body.hosts) ? body.hosts.find(item => item.member === memberId) : null
+        const phase = hs ? hs.phase : (hostRow ? (hostRow.stale ? 'restarting' : (hostRow.ready ? 'ready' : 'starting')) : 'stopped')
+        const portNow = (hs && hs.port) || (hostRow && hostRow.port) || null
+        const revNow = (hs && hs.revision) || (hostRow && hostRow.revision) || null
+
+        if (phase === 'restarting' || phase === 'starting' || phase === 'stopped') {
+          sawTransition = true
+          statusBox.dataset.state = 'restarting'
+          statusText.textContent = phase === 'starting'
+            ? '新工作台服务正在启动中（已等待 ' + elapsedSec + ' 秒）…'
+            : '正在停止旧服务并准备重启（已等待 ' + elapsedSec + ' 秒）…'
+        } else if (phase === 'error') {
+          title.textContent = '服务重启失败'
+          statusBox.dataset.state = 'error'
+          statusText.textContent = '工作台服务重启失败：' + ((hs && hs.error) || '未知错误') + '，请稍后刷新重试。'
+          return
+        } else if (phase === 'ready') {
+          const changed = Boolean(
+            sawTransition ||
+            (baseline && baseline.port && portNow && portNow !== baseline.port) ||
+            (baseline && baseline.revision && revNow && revNow !== baseline.revision) ||
+            elapsedSec >= 4
+          )
+          if (changed) {
+            title.textContent = '服务已重启就绪'
+            statusBox.dataset.state = 'ready'
+            statusText.textContent = '当前工作台服务已重启完成（耗时约 ' + elapsedSec + ' 秒），现在可以正常使用最新' + changeKind + '。'
+            return
+          }
+          statusText.textContent = '正在等待旧工作台排空并重启（已等待 ' + elapsedSec + ' 秒）…'
+        }
+      }
+    } catch {
+      if (stopped) return
+      statusText.textContent = '正在等待工作台服务恢复连接（已等待 ' + elapsedSec + ' 秒）…'
+    }
+    if (!stopped && elapsedSec < 180) {
+      pollTimer = setTimeout(poll, 1200)
+    } else if (!stopped) {
+      statusText.textContent = '重启耗时较长，你可以关闭弹窗稍后刷新工作台查看状态。'
+    }
+  }
+
+  dialog.showModal()
+  closeBtn.focus()
+  if (memberRestarting) {
+    pollTimer = setTimeout(poll, 700)
+  }
+}
+
+async function clearKey(provider) {
+  const confirmed = await confirmModal({
+    kind: 'clear-key',
+    title: '确认清除「' + (provider.displayName || provider.route) + '」的密钥？',
+    lines: ['确认后将立即从组织凭据库移除该提供商的 API Key，使用该提供商的模型请求将无法通过鉴权。'],
+    details: [
+      '提供商：' + provider.route,
+      '密钥引用：' + provider.credentialRef,
+    ],
+    warning: '此操作只清除凭据，不会重启工作台服务；之后可在卡片上重新设置密钥。',
+    confirmLabel: '确认清除密钥',
+    danger: true,
+  })
+  if (!confirmed) return
+  await act(function () {
+    return api('/admin/models/credential?route=' + encodeURIComponent(provider.route), { method: 'DELETE' })
+  }, '密钥已清除')
+}
+
 async function setKey(provider) {
   const secret = window.prompt('输入 ' + provider.route + ' 的 API Key（写入组织凭据库，不会回显）')
   if (secret === null || secret === '') return
@@ -742,16 +1110,50 @@ async function setKey(provider) {
 }
 
 async function removeProvider(provider) {
+  const current = state.models.defaultModel
+  const clearsDefault = Boolean(current && current.provider === provider.route)
+  const confirmed = await confirmModal({
+    kind: 'remove-provider',
+    title: '确认移除提供商「' + (provider.displayName || provider.route) + '」？',
+    lines: ['移除后该提供商及其模型配置将从组织策略中删除，所有成员将不再看到该提供商的模型。'],
+    details: [
+      '提供商 ID：' + provider.route,
+      '包含模型：' + modelsText(provider),
+      'API 类型：' + apiText(provider),
+    ],
+    warning: clearsDefault ? '注意：当前默认模型（' + current.provider + ' / ' + current.model + '）归属于此提供商，移除后默认模型将被清空！' : null,
+    dangerNote: '服务重启提醒：确认移除后将立即重启所有在线成员的工作台服务（预计约 15–40 秒），正在进行的对话会短暂中断并自动重连。',
+    confirmLabel: '确认移除并重启服务',
+    danger: true,
+  })
+  if (!confirmed) return
+
   const providers = providerMap()
   delete providers[provider.route]
-  const current = state.models.defaultModel
-  const nextDefault = current && current.provider === provider.route ? null : current
+  const nextDefault = clearsDefault ? null : current
   // Removing the provider the form is editing would leave it editing something that
   // no longer exists; drop back to the add form in that case.
   if (editing === provider.route) resetForm()
-  await act(function () {
-    return api('/admin/models', { method: 'PUT', body: JSON.stringify({ providers: providers, defaultModel: nextDefault }) })
-  }, '提供商已移除')
+  errorBox.textContent = ''
+  try {
+    const baseline = await readCurrentHostBaseline()
+    const result = await api('/admin/models', { method: 'PUT', body: JSON.stringify({ providers: providers, defaultModel: nextDefault }) })
+    await refresh()
+    const replaced = Number(result && result.hostsReplaced || 0)
+    if (replaced > 0) {
+      notifyOuterShellRestarting('移除提供商 ' + provider.route, replaced)
+      showRestartModal({
+        actionLabel: '提供商「' + (provider.displayName || provider.route) + '」已移除',
+        hostsReplaced: replaced,
+        memberRestarting: Boolean(result.memberHostRestarting || (baseline && baseline.hadHost)),
+        baseline: baseline,
+      })
+    } else {
+      toast('提供商已移除（当前无在线工作台服务需要重启）')
+    }
+  } catch (error) {
+    errorBox.textContent = error && error.message ? error.message : String(error)
+  }
 }
 
 const TABS = document.querySelectorAll('nav button')
@@ -844,7 +1246,8 @@ byId('addProvider').addEventListener('submit', async function (event) {
   providers[route] = entry
   byId('saveRoute').disabled = true
   try {
-    await api('/admin/models', {
+    const baseline = await readCurrentHostBaseline()
+    const savedResult = await api('/admin/models', {
       method: 'PUT',
       body: JSON.stringify({ providers: providers, defaultModel: state.models.defaultModel }),
     })
@@ -865,13 +1268,30 @@ byId('addProvider').addEventListener('submit', async function (event) {
     const isLoopback = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(baseURL || '')
     resetForm()
     await refresh()
-    toast(keptOrUnset
-      ? (hasKeyNow
-        ? '提供商 ' + saved + ' 已保存（密钥未改动），成员 Host 正在轮换'
-        : isLoopback
-          ? '提供商 ' + saved + ' 已保存（未填密钥；若使用本地无鉴权接口如 vLLM 需确保服务不需要或已配占位头），成员 Host 正在轮换'
-          : '提供商 ' + saved + ' 已保存（未配置 API Key，远端服务请在卡片上补填密钥），成员 Host 正在轮换')
-      : '提供商 ' + saved + ' 与密钥已保存，成员 Host 正在轮换')
+    const keyNote = keptOrUnset && !hasKeyNow
+      ? (isLoopback
+        ? '未填密钥：若使用本地无鉴权接口（如 vLLM）请确保服务端免鉴权或已配置占位头。'
+        : '尚未配置 API Key，远端服务请在上方提供商卡片上补填密钥。')
+      : null
+    const replaced = Number(savedResult && savedResult.hostsReplaced || 0)
+    if (replaced > 0) {
+      notifyOuterShellRestarting('保存提供商 ' + saved, replaced)
+      showRestartModal({
+        actionLabel: (keptOrUnset ? '提供商「' + saved + '」已保存' : '提供商「' + saved + '」与密钥已保存'),
+        hostsReplaced: replaced,
+        memberRestarting: Boolean(savedResult.memberHostRestarting || (baseline && baseline.hadHost)),
+        baseline: baseline,
+        extraNote: keyNote,
+      })
+    } else {
+      toast(keptOrUnset
+        ? (hasKeyNow
+          ? '提供商 ' + saved + ' 已保存（密钥未改动）'
+          : isLoopback
+            ? '提供商 ' + saved + ' 已保存（未填密钥；若使用本地无鉴权接口如 vLLM 需确保服务不需要或已配占位头）'
+            : '提供商 ' + saved + ' 已保存（未配置 API Key，远端服务请在卡片上补填密钥）')
+        : '提供商 ' + saved + ' 与密钥已保存')
+    }
   } catch (error) {
     showFormError(error && error.message ? error.message : String(error))
   } finally {
@@ -886,18 +1306,33 @@ byId('setDefault').addEventListener('submit', function (event) {
   // provider map from whatever this tab last rendered would silently undo a route
   // saved a moment ago (for example the baseURL typed into the form above).
   void (async function () {
+    errorBox.textContent = ''
     try {
+      const baseline = await readCurrentHostBaseline()
       const current = await api('/admin/models')
       state.models = current
-      await act(function () {
-        return api('/admin/models', {
-          method: 'PUT',
-          body: JSON.stringify({
-            providers: providerMap(),
-            defaultModel: { provider: form.get('provider'), model: form.get('model') },
-          }),
+      const nextProvider = form.get('provider')
+      const nextModel = form.get('model')
+      const result = await api('/admin/models', {
+        method: 'PUT',
+        body: JSON.stringify({
+          providers: providerMap(),
+          defaultModel: { provider: nextProvider, model: nextModel },
+        }),
+      })
+      await refresh()
+      const replaced = Number(result && result.hostsReplaced || 0)
+      if (replaced > 0) {
+        notifyOuterShellRestarting('更新默认模型', replaced)
+        showRestartModal({
+          actionLabel: '默认模型已切换为 ' + nextProvider + ' / ' + nextModel,
+          hostsReplaced: replaced,
+          memberRestarting: Boolean(result.memberHostRestarting || (baseline && baseline.hadHost)),
+          baseline: baseline,
         })
-      }, '默认模型已保存')
+      } else {
+        toast('默认模型已保存')
+      }
     } catch (error) {
       errorBox.textContent = error && error.message ? error.message : String(error)
     }
@@ -929,6 +1364,71 @@ byId('pluginClearBreaker').addEventListener('click', function () {
   }, '熔断记录已清除，下一次启动失败会再自动回滚一次')
 })
 
+byId('capabilityReset').addEventListener('click', function () {
+  if (!window.confirm('恢复全部插件与内置套件为出厂默认状态？已运行的成员 Host 将重启生效。')) return
+  void applyCapabilityMutation({ resetDefaults: true }, '已恢复全部能力为出厂默认')
+})
+
+byId('ocrForm').addEventListener('submit', async function (event) {
+  event.preventDefault()
+  const statusEl = byId('ocrTestResult')
+  statusEl.textContent = ''
+  errorBox.textContent = ''
+  const payload = collectOcrPayload()
+  const secret = byId('ocrSecret').value.trim()
+  try {
+    state.ocr = await api('/admin/ocr', { method: 'PUT', body: JSON.stringify(payload) })
+    if (secret) {
+      state.ocr = await api('/admin/ocr/credential', { method: 'PUT', body: JSON.stringify({ secret: secret }) })
+      byId('ocrSecret').value = ''
+    }
+    renderOcr()
+    toast('OCR 配置已保存并实时生效（无需重启工作台服务）')
+  } catch (error) {
+    errorBox.textContent = error && error.message ? error.message : String(error)
+  }
+})
+
+byId('ocrTestBtn').addEventListener('click', async function () {
+  const statusEl = byId('ocrTestResult')
+  const btn = byId('ocrTestBtn')
+  btn.disabled = true
+  statusEl.style.color = '#93a0b8'
+  statusEl.textContent = '正在探测 OCR 服务连通性…'
+  try {
+    const payload = collectOcrPayload()
+    const secret = byId('ocrSecret').value.trim()
+    if (secret) payload.secret = secret
+    const res = await api('/admin/ocr/test', { method: 'POST', body: JSON.stringify(payload) })
+    if (res.ok) {
+      statusEl.style.color = '#8fe0b0'
+      statusEl.textContent = '连通成功（耗时 ' + String(res.latencyMs || 0) + ' ms）'
+    } else {
+      statusEl.style.color = '#ff8a8a'
+      statusEl.textContent = '连通失败：' + String(res.error || '未知错误')
+    }
+  } catch (error) {
+    statusEl.style.color = '#ff8a8a'
+    statusEl.textContent = '探测异常：' + (error && error.message ? error.message : String(error))
+  } finally {
+    btn.disabled = false
+  }
+})
+
+byId('ocrClearKey').addEventListener('click', async function () {
+  if (!window.confirm('确认清除 OCR 服务的访问密钥？')) return
+  await act(function () { return api('/admin/ocr/credential', { method: 'DELETE' }) }, 'OCR 密钥已清除')
+})
+
+byId('ocrRefreshQueue').addEventListener('click', async function () {
+  try {
+    const res = await api('/admin/ocr/queue')
+    renderOcrQueue(res.queue)
+  } catch (error) {
+    errorBox.textContent = error && error.message ? error.message : String(error)
+  }
+})
+
 byId('signOut').addEventListener('click', async function () {
   await fetch('/logout', { method: 'POST' })
   location.replace('/login')
@@ -951,6 +1451,7 @@ const SHELL = (member, organization) => `<!doctype html>
 <nav role="tablist">
   <button role="tab" aria-selected="true" data-tab="members">成员</button>
   <button role="tab" aria-selected="false" data-tab="models">模型</button>
+  <button role="tab" aria-selected="false" data-tab="ocr">文档解析 / OCR</button>
   <button role="tab" aria-selected="false" data-tab="capabilities">能力</button>
   <button role="tab" aria-selected="false" data-tab="plugins">插件</button>
   <button role="tab" aria-selected="false" data-tab="audit">审计</button>
@@ -1019,10 +1520,52 @@ const SHELL = (member, organization) => `<!doctype html>
     </form>
   </section>
 
+  <section data-tab="ocr">
+    <h2>离线文档解析与 OCR 服务</h2>
+    <p class="hint">组织级统一配置，由前台门集中实施三级优先级排队（对话 P0 &gt; 识别中心 P1 &gt; 知识库批量入库 P2）。保存后<strong>立即热生效，无需重启任何成员工作台服务</strong>；服务地址留空或宕机时自动故障开放，绝不阻塞发消息。</p>
+    <div class="card">
+      <h3>实时队列状态</h3>
+      <p class="hint" id="ocrQueueStatus" style="margin:.4rem 0 0">正在读取…</p>
+      <div class="row">
+        <button class="act" type="button" id="ocrRefreshQueue">刷新队列</button>
+      </div>
+    </div>
+    <form class="inline" id="ocrForm">
+      <label style="flex-direction:row;align-items:center;gap:.45rem;flex-basis:100%">
+        <input type="checkbox" id="ocrEnabled" style="width:auto;min-width:auto" checked>
+        <span>启用离线 OCR（对话图片/扫描 PDF 自动识别 + 资料与知识库后台低优入库）</span>
+      </label>
+      <label>引擎类型<select id="ocrProvider"><option value="paddleocr-vl">PaddleOCR-VL（离线版面解析）</option></select></label>
+      <label>服务地址（endpoint）<input id="ocrEndpoint" placeholder="如 http://127.0.0.1:8118" style="min-width:22rem" spellcheck="false"></label>
+      <label>访问密钥（可选）<span class="keyState" id="ocrKeyState"></span><input id="ocrSecret" type="password" autocomplete="new-password" placeholder="无鉴权可留空" style="min-width:14rem"></label>
+      <label>最大并发（1–8）<input id="ocrConcurrency" type="number" min="1" max="8" value="2" style="min-width:6rem;width:6.5rem"></label>
+      <label>PDF 批页数<input id="ocrBatchPages" type="number" min="1" max="100" value="10" style="min-width:6rem;width:6.5rem"></label>
+      <label>超时（秒）<input id="ocrTimeoutSec" type="number" min="5" max="600" value="180" style="min-width:6rem;width:6.5rem"></label>
+      <div style="flex-basis:100%;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:.35rem .8rem;margin:.4rem 0">
+        <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" id="ocrOptSeal" style="width:auto;min-width:auto" checked><span>印章识别（useSealRecognition）</span></label>
+        <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" id="ocrOptChart" style="width:auto;min-width:auto" checked><span>图表识别（useChartRecognition）</span></label>
+        <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" id="ocrOptMergeTables" style="width:auto;min-width:auto" checked><span>跨页表格合并（mergeTables）</span></label>
+        <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" id="ocrOptRelevelTitles" style="width:auto;min-width:auto" checked><span>标题层级重构（relevelTitles）</span></label>
+        <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" id="ocrOptImageBlock" style="width:auto;min-width:auto"><span>内嵌图片块文字识别</span></label>
+        <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" id="ocrOptOrient" style="width:auto;min-width:auto"><span>方向矫正（需服务端启用预处理器）</span></label>
+        <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" id="ocrOptUnwarp" style="width:auto;min-width:auto"><span>弯曲展平（需服务端启用预处理器）</span></label>
+      </div>
+      <div class="row" style="flex-basis:100%;align-items:center">
+        <button class="act primary" type="submit" id="ocrSaveBtn">保存配置（实时生效）</button>
+        <button class="act" type="button" id="ocrTestBtn">测试连通性</button>
+        <button class="act danger" type="button" id="ocrClearKey">清除密钥</button>
+        <span id="ocrTestResult" style="font-size:.84rem;margin-left:.4rem"></span>
+      </div>
+    </form>
+  </section>
+
   <section data-tab="capabilities">
-    <h2>插件能力</h2>
-    <p class="hint">这套能力由部署提供，组织只能关掉其中占资源较重的社区插件；官方组件与开物功能不在此列，它们属于产品本身。关闭或启用后，成员 Host 会在空闲时被替换。</p>
-    <p class="hint" id="capabilitySummary"></p>
+    <h2>能力与插件开关</h2>
+    <p class="hint">核心底座与资料/公文/技能/连接器/协同空间始终保持启用；下方为随包携带的可选产品能力、内置技能/模板套件与社区扩展插件。<strong>默认关闭项只有在管理员亲自启用后才会加载</strong>；凡管理员手动切换过的项，后续升级新版镜像时均永久保留。</p>
+    <div class="cap-toolbar">
+      <p class="hint" id="capabilitySummary" style="margin:0"></p>
+      <button class="act" type="button" id="capabilityReset" disabled>恢复出厂默认</button>
+    </div>
     <div id="capabilityRows"></div>
   </section>
 

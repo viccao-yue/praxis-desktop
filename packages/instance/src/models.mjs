@@ -47,11 +47,12 @@ export const PROVIDER_APIS = Object.freeze([
 const ROUTE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const CREDENTIAL_REF = /^[A-Za-z_][A-Za-z0-9_]*$/
 
-/** The two instance-owned model files. */
+/** The instance-owned model, credential, and OCR policy files. */
 export function instanceFilesOf(instanceRoot) {
   return {
     credentials: join(instanceRoot, CREDENTIALS_FILE),
     models: join(instanceRoot, MODEL_POLICY_FILE),
+    ocr: join(instanceRoot, 'ocr.yml'),
   }
 }
 

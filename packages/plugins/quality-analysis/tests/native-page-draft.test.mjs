@@ -10,14 +10,14 @@ const declaredDescriptor=JSON.parse(await readFile(new URL('../package.json',imp
 const built=await require('esbuild').build({entryPoints:[fileURLToPath(new URL('../src/client.tsx',import.meta.url))],bundle:true,platform:'node',format:'esm',write:false,jsx:'transform',tsconfigRaw:{compilerOptions:{jsx:'react',jsxFactory:'React.createElement',jsxFragmentFactory:'React.Fragment'}},plugins:[{name:'native-quality-page-fixture',setup(b){
  b.onResolve({filter:/^react$/},()=>({path:'react',namespace:'fixture'}));
  b.onResolve({filter:/^workdsh-plugin-workbenches\/client$/},()=>({path:'workbenches',namespace:'fixture'}));
- b.onResolve({filter:/^workdsh-plugin-library\/client$/},()=>({path:'library',namespace:'fixture'}));
+ b.onResolve({filter:/^workdsh-plugin-assets\/client$/},()=>({path:'assets',namespace:'fixture'}));
  b.onResolve({filter:/\/QualityAnalysisBrowser\.js$/},()=>({path:'browser',namespace:'fixture'}));
  b.onResolve({filter:/\/record-client\.js$/},()=>({path:'client',namespace:'fixture'}));
  b.onResolve({filter:/\/identity-scope\.js$/},()=>({path:'identity',namespace:'fixture'}));
  b.onResolve({filter:/\/analysis-instruction\.js$/},()=>({path:'instruction',namespace:'fixture'}));
  b.onLoad({filter:/.*/,namespace:'fixture'},({path})=>({loader:'js',contents:{
  react:`const R={createElement:(type,props,...children)=>({type,props:{...props,children}}),Fragment:'fragment'};export default R;export const useState=(...a)=>globalThis.__nativePageHooks.useState(...a),useRef=(...a)=>globalThis.__nativePageHooks.useRef(...a),useEffect=(...a)=>globalThis.__nativePageHooks.useEffect(...a),useMemo=(...a)=>globalThis.__nativePageHooks.useMemo(...a),useCallback=(...a)=>globalThis.__nativePageHooks.useCallback(...a);`,
- workbenches:`export const NativeWorkbenchConversation='native:conversation';`,library:`export const createLibraryClient=()=>({}),createLibraryNativeFileClient=()=>({open:(...args)=>globalThis.__nativePageClient.openOriginal(...args)}),LibraryOriginalSurface='native:original';`,browser:`export const QualityAnalysisBrowser='quality:browser';`,client:`export const createQualityRecordClient=()=>globalThis.__nativePageClient;export class QualityRecordRequestError extends Error{}`,identity:`export const createQualityIdentityScopeOwner=(fetch,change)=>({check(){change({scope:'member',error:false,checking:false})},dispose(){}});`,instruction:`export const createQualityToolInstruction=()=> 'starter';`
+ workbenches:`export const NativeWorkbenchConversation='native:conversation';`,assets:`export const createAssetsClient=()=>({}),createAssetsNativeFileClient=()=>({open:(...args)=>globalThis.__nativePageClient.openOriginal(...args)}),AssetsOriginalSurface='native:original';`,browser:`export const QualityAnalysisBrowser='quality:browser';`,client:`export const createQualityRecordClient=()=>globalThis.__nativePageClient;export class QualityRecordRequestError extends Error{}`,identity:`export const createQualityIdentityScopeOwner=(fetch,change)=>({check(){change({scope:'member',error:false,checking:false})},dispose(){}});`,instruction:`export const createQualityToolInstruction=()=> 'starter';`
  }[path]}));
 }}]});
 const {apply}=await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);

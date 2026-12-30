@@ -1,9 +1,9 @@
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { load } from 'js-yaml'
-import { desktopEnterprisePatch, enterpriseEnvironment, enterpriseSpace, fixMineruDropSession, hideEmailWorkbench, materializeRuntimeProfile, markProfileUpdated, officialLauncher, officialHostLauncher } from '../src/local-runtime.ts'
+import { desktopEnterprisePatch, enterpriseEnvironment, enterpriseSpace, hideEmailWorkbench, materializeRuntimeProfile, markProfileUpdated, officialLauncher, officialHostLauncher } from '../src/local-runtime.ts'
 
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
@@ -265,24 +265,6 @@ it('strips dsh-email sidebar/workbench registration while keeping 设置', () =>
   expect(readFileSync(client, 'utf8')).toBe(next)
 })
 
-it('rewrites MinerU drag-drop session lookup to mainView retention', () => {
-  const { home, source } = fixture()
-  const broken = 'var currentSession = function () { return ctx.sessions.list.getSnapshot().current; };'
-  for (const root of [join(home, 'profiles/kaiwu'), source]) {
-    const client = join(root, 'node_modules/dsh-mineru/lib/client.js')
-    mkdirSync(dirname(client), { recursive: true })
-    writeFileSync(client, `prefix\n${broken}\nsuffix\n`)
-  }
-  fixMineruDropSession(home, source)
-  for (const root of [join(home, 'profiles/kaiwu'), source]) {
-    const next = readFileSync(join(root, 'node_modules/dsh-mineru/lib/client.js'), 'utf8')
-    expect(next).toContain('retainedBy.mainView')
-    expect(next).not.toContain('getSnapshot().current; };')
-  }
-  fixMineruDropSession(home, source)
-  expect(readFileSync(join(home, 'profiles/kaiwu/node_modules/dsh-mineru/lib/client.js'), 'utf8')).toContain('retainedBy.mainView')
-})
-
 it('isolates account/backend directories, device records and credential/skill environments', () => {
   const { root } = fixture()
   const actor = { id: 'A', organizationId: 'org', organizationName: 'Company', email: 'a@test', displayName: 'A', role: 'MEMBER' as const, mustChangePassword: false }
@@ -316,9 +298,7 @@ it('delegates startup and plugin installation to official runCli using one packa
   expect(host).toContain("process.argv[2] === 'plugin'")
   expect(host).toContain('await runCli({ manageDesktopProfile: true, packageManager })')
   expect(host).toContain('hideEmailWorkbench()')
-  expect(host).toContain('fixMineruDropSession()')
   expect(host).toContain('dsh-email.workbench')
-  expect(host).toContain('retainedBy.mainView')
   expect(host).toContain('runProfile({ environment: loadLayeredEnv')
   expect(host).toContain('flushCompileCache')
   expect(host).toContain('resolvedProfile: { profile, installAnchor }')
@@ -451,4 +431,27 @@ it.each(['pnpm@10.34.5', 'yarn@4.18.0', undefined])('keeps a user-owned package 
   expect(JSON.parse(readFileSync(manifest, 'utf8')).packageManager).toBe(custom)
   expect(materializeRuntimeProfile(source, home).changed).toBe(false)
   expect(JSON.parse(readFileSync(manifest, 'utf8')).packageManager).toBe(custom)
+})
+
+it('seeds compact ui-chat defaults once into the Home patch and preserves user overrides', () => {
+  const { source, home } = fixture()
+  writeFileSync(
+    join(source, 'praxis-default-chat.patch.yml'),
+    readFileSync(new URL('../../../profiles/shared/praxis-defaults/praxis-default-chat.patch.yml', import.meta.url)),
+  )
+  const { profile } = materializeRuntimeProfile(source, home)
+  const patchPath = join(profile, 'cordis.patch.yml')
+  const rows = load(readFileSync(patchPath, 'utf8')) as Array<{ id?: string; config?: Record<string, unknown> }>
+  const chatRow = rows.find(row => row?.id === 'ui-chat')
+  expect(chatRow?.config).toEqual({ transcriptView: 'compact', performanceUsage: 'compact' })
+
+  // User switches back to detailed in Settings: next materialize must NOT overwrite it.
+  const edited = readFileSync(patchPath, 'utf8').replace('transcriptView: compact', 'transcriptView: detailed')
+  writeFileSync(patchPath, edited)
+  materializeRuntimeProfile(source, home)
+  const after = load(readFileSync(patchPath, 'utf8')) as Array<{ id?: string; config?: Record<string, unknown> }>
+  expect(after.find(row => row?.id === 'ui-chat')?.config).toEqual({
+    transcriptView: 'detailed',
+    performanceUsage: 'compact',
+  })
 })

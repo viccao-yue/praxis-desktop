@@ -17,7 +17,7 @@ const built=await build({
   alias:{'workdsh-contracts':fileURLToPath(new URL('../../../contracts/src/index.ts',import.meta.url))},
   plugins:[{name:'published-runtime-owner',setup(builder){
     builder.onResolve({filter:/^(?:@deepseek-ai\/cordis|@deepseek-ai\/dsh-storage-domain|zod)$/},args=>({path:pathToFileURL(runtimeRequire.resolve(args.path)).href,external:true}));
-    builder.onResolve({filter:/^(?:workdsh-tabular|jszip|pdfjs-dist(?:\/.*)?)$/},args=>({path:pathToFileURL(libraryRequire.resolve(args.path)).href,external:true}));
+    builder.onResolve({filter:/^(?:workdsh-asset-core(?:\/.*)?|jszip|pdfjs-dist(?:\/.*)?)$/},args=>({path:pathToFileURL(libraryRequire.resolve(args.path)).href,external:true}));
   }}],
 });
 const bundleRoot=await mkdtemp(join(tmpdir(),'quality-report-host-bundle-'));

@@ -3,10 +3,9 @@ import { dirname, join, delimiter } from 'node:path'
 import { PRODUCT_PACKAGES } from './workdsh-package-boundary.mjs'
 
 export const PRODUCT_SERVICES = Object.freeze({
+  'workdsh-plugin-assets': 'workdshAssets',
   'workdsh-plugin-connectors': 'workdshConnectors',
   'workdsh-plugin-experts': 'workdshExperts',
-  'workdsh-plugin-library': 'workdshLibrary',
-  'workdsh-plugin-knowledge': 'workdshKnowledge',
   'workdsh-plugin-official-writing': null,
   'workdsh-plugin-projects': 'workdshProjects',
   'workdsh-plugin-skills': 'workdshSkills',

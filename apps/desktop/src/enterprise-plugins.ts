@@ -163,7 +163,13 @@ export function enterprisePluginsHostReady(profile:string,version:string):boolea
 export function resolveEnterprisePluginSource(personalProfile:string,bundledProfile:string,version:string):string|undefined{
  for(const profile of [personalProfile,bundledProfile]){
   try{
-   if(installedEnterprisePlugins(profile,version).includes(enterprisePluginNames[0]))return profile;
+   const names=installedEnterprisePlugins(profile,version);
+   if(names.includes(enterprisePluginNames[0])){
+    // Ensure the candidate actually carries the full transitive dependency closure
+    // (e.g. @deepseek-ai/schemastery); stale personal Homes from older builds may not.
+    collectEnterprisePluginPackages(profile,names);
+    return profile;
+   }
   }catch{
    // Try the next candidate; half-installed personal Homes are common before first plugin sync.
   }

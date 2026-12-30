@@ -19,6 +19,7 @@ import {
   resolveAccountLookup,
 } from './migration/migrate-core.mjs'
 import { migrateAllMemberDomains } from './migration/migrate-domains.mjs'
+import { repairInstanceWorkspacePaths } from './migration/repair-workspace-paths.mjs'
 import { buildDefaultPlan, loadPlanFile, parseAccountsMapFile, savePlanFile, validatePlan } from './migration/plan.mjs'
 import { formatScanSummary, scanLegacyEnvironment } from './migration/scan.mjs'
 import { runInteractiveWizard } from './migration/wizard.mjs'
@@ -42,6 +43,7 @@ const USAGE = `kaiwu 老版 Web (praxis_web) 离线迁移工具
   --private-kb-mode <mode>       personal 库策略：include-all（默认）| shared-only
   --accounts-map <file>          JSON 账号映射表（{ "oldId": "newId" }）
   --official-doc-template <id>   公文默认模板：gb9704（默认）| gddf-internal
+  --runtime-root <dir>           运行时容器/进程看到的实例根路径（默认与 --target 相同；宿主机迁移给 Docker 挂载时传 /var/lib/kaiwu-instance）
   --enable-mineru                不在 disabledBundles 默认关闭 dsh-mineru
   --installation <dir>           已构建的 kaiwu 运行时安装根路径（容器内按此加载插件模块）
   --help, -h                     显示帮助
@@ -78,6 +80,7 @@ export function parseCliArgs(argv) {
     else if (flag === '--private-kb-mode') opts.privateKbMode = nextVal()
     else if (flag === '--accounts-map') opts.accountsMapFile = nextVal()
     else if (flag === '--official-doc-template') opts.officialDocTemplate = nextVal()
+    else if (flag === '--runtime-root') opts.runtimeRoot = nextVal()
     else if (flag === '--installation') opts.installation = nextVal()
     else throw new Error(`未知参数：${flag}\n\n${USAGE}`)
   }
@@ -184,6 +187,20 @@ export async function migrateLegacyWeb(options) {
     installationDir: options.installation ?? process.env.WORKDSH_WEB_INSTALLATION,
     report,
   })
+
+  if (options.runtimeRoot && options.runtimeRoot !== layout.root) {
+    const repaired = repairInstanceWorkspacePaths({
+      instanceDir: layout.root,
+      targetRoot: options.runtimeRoot,
+      dryRun: false,
+    })
+    report.addMigrated(
+      '运行时路径规范化',
+      `已将成员工作区与会话 cwd 规范化至运行根 ${repaired.targetRoot}（workspace.json ${repaired.workspaceFilesRewritten} 份、会话 ${repaired.sessionsRewritten} 份、projcache ${repaired.projCacheRewritten} 份）`,
+    )
+    for (const w of repaired.warnings) report.addWarning('路径规范化', w)
+    for (const e of repaired.errors) report.addWarning('路径规范化错误', e)
+  }
 
   report.finishedAt = new Date().toISOString()
   const reportMarkdown = renderMigrationReport(report)

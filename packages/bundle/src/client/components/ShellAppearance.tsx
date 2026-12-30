@@ -1,5 +1,17 @@
 import * as React from 'react';
 
+/** Renders nothing when shadowing an official UI slot we intentionally hide. */
+export function EmptySlot(): null {
+  return null;
+}
+
+/** Marker rendered inside `settings.section.icon` so CSS hides the owning nav button across locales. */
+export function hiddenSettingsSectionMarker(sectionId: string): () => React.ReactElement {
+  return function HiddenSettingsSectionMarker() {
+    return <span data-praxis-hidden-settings-section={sectionId} />;
+  };
+}
+
 /** Presentation-only adapter for the pinned Harness layout. Never changes hit areas. */
 export function ShellAppearance() {
   return <style>{`
@@ -17,6 +29,19 @@ export function ShellAppearance() {
       width: 24px !important;
       overflow: hidden;
     }
+    /* Hide permission selector in composer and collapse its wrapper when no sibling control renders. */
+    [data-slot="conversation.input.permission"] { display: none !important; }
+    [class*="_modes"]:has(> [data-slot="conversation.input.permission"]):not(:has(> [data-slot="conversation.input.plan"] > *)) {
+      display: none !important;
+    }
+    /* Hide native agent-preset mode switcher above composer (keep summoned digital employee indicator). */
+    [data-slot="conversation.hero.agentPreset"]:not(:has([data-praxis-summoned-expert])) {
+      display: none !important;
+    }
+    /* Hide Agent Presets navigation item in Settings dialog (standard mode only). */
+    button:has([data-praxis-hidden-settings-section="agent-presets"]) {
+      display: none !important;
+    }
     /* Hide thumbs-up / thumbs-down feedback buttons across all turns. */
     [data-turn-tail] [data-clock="end"] button[aria-label="好的回答"],
     [data-turn-tail] [data-clock="end"] button[aria-label="有问题的回答"],
@@ -26,8 +51,8 @@ export function ShellAppearance() {
     [data-turn-tail] [data-clock="end"] button[aria-label="Remove rating"] {
       display: none !important;
     }
-    /* On turns with KB sources, hide the un-sourced built-in copy icon only once KB copy-with-sources is rendered. */
-    [data-turn-tail]:has([data-source="kb-turn-tail"]):has([data-action="copy-answer-with-sources"]) [data-clock="end"] > button:is(
+    /* On turns with asset/KB sources, hide the un-sourced built-in copy icon only once copy-with-sources is rendered. */
+    [data-turn-tail]:has(:is([data-source="assets-turn-tail"], [data-source="kb-turn-tail"])):has([data-action="copy-answer-with-sources"]) [data-clock="end"] > button:not([data-action="copy-answer-with-sources"]):is(
       [aria-label="复制"],
       [aria-label="复制成功"],
       [aria-label="已复制"],

@@ -54,11 +54,17 @@ test('省动防模板生成确定性 OOXML，含红头空行、行内加粗、�
 
   const zip = await JSZip.loadAsync(first.bytes);
   const docXml = await zip.file('word/document.xml').async('string');
+  const stylesXml = await zip.file('word/styles.xml').async('string');
+  const relsXml = await zip.file('word/_rels/document.xml.rels').async('string');
+  const contentTypesXml = await zip.file('[Content_Types].xml').async('string');
   const footerOdd = await zip.file('word/footer1.xml').async('string');
   const footerEven = await zip.file('word/footer2.xml').async('string');
+  const footerFirst = await zip.file('word/footer3.xml').async('string');
 
-  // 30pt 固定行距 = 600 twips
-  assert.match(docXml, /w:line="600" w:lineRule="exact"/);
+  // 28pt 固定行距 = 560 twips（正文段落、样式默认与文档网格一致）
+  assert.match(docXml, /w:line="560" w:lineRule="exact"/);
+  assert.match(docXml, /w:linePitch="560"/);
+  assert.match(stylesXml, /w:line="560" w:lineRule="exact"/);
   // 页边距 上30/右27/下25/左29mm
   assert.match(docXml, /w:top="1701" w:right="1531" w:bottom="1417" w:left="1644"/);
   // 标题二号小标宋 (22pt = 44 half-points)
@@ -73,10 +79,16 @@ test('省动防模板生成确定性 OOXML，含红头空行、行内加粗、�
   assert.match(docXml, /<w:tbl>[\s\S]*?查云峰[\s\S]*?<\/w:tbl>/);
   // 抄送悬挂 3 字符
   assert.match(docXml, /w:hangingChars="300"/);
-  // 奇偶页脚外侧页码
+  // 首页不同（第 1 页无页码）+ 第 2 页起奇右偶左一字线页码
+  assert.match(docXml, /<w:footerReference w:type="first" r:id="rIdFooterFirst"\/>/);
+  assert.match(docXml, /<w:titlePg\/>/);
+  assert.match(relsXml, /Id="rIdFooterFirst"[^>]*Target="footer3\.xml"/);
+  assert.match(contentTypesXml, /PartName="\/word\/footer3\.xml"/);
+  assert.doesNotMatch(footerFirst, /PAGE/, '首页页脚不得包含页码域');
   assert.match(footerOdd, /w:jc w:val="right"/);
   assert.match(footerEven, /w:jc w:val="left"/);
-  assert.doesNotMatch(footerOdd, /—/, '省动防模板页码默认不加一字线');
+  assert.match(footerOdd, /— /);
+  assert.match(footerEven, /— /);
 });
 
 test('gb9704 模板支持完整电子红头（密级、红头机关、发文字号、签发人、红线）与一字线页码', async () => {
@@ -106,4 +118,6 @@ test('gb9704 模板支持完整电子红头（密级、红头机关、发文字�
   assert.match(docXml, /张明/);
   assert.match(docXml, /秘密★3年/);
   assert.match(footerOdd, /— /);
+  assert.doesNotMatch(docXml, /<w:titlePg\/>/, 'gb9704 模板不启用首页隐藏页码');
+  assert.equal(zip.file('word/footer3.xml'), null);
 });

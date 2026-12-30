@@ -75,20 +75,40 @@ export default class EnterpriseDesktopIdentity extends Service implements Identi
       } catch { this.syncError = '正文同步初始化失败；请检查企业认证及受保护的本机同步文件。'; }
     });
     this.ctx.inject(['workdshConnectors', 'workdshSkills'], async ready => {
+      let running = false;
+      let disposed = false;
       const apply = async () => {
+        if (running || disposed) return;
+        running = true;
         try {
           await this.resolve();
-          await syncDesktopTooling(
+          const report = await syncDesktopTooling(
             this.authority,
-            (ready as Context & { workdshConnectors: { syncOrganization?(servers: readonly unknown[]): Promise<readonly string[]> } }).workdshConnectors,
+            (ready as Context & { workdshConnectors: { syncOrganization?(servers: readonly unknown[]): Promise<readonly string[] | { applied: readonly string[]; failed: readonly { id: string; reason: string }[] }> } }).workdshConnectors,
             (ready as Context & { workdshSkills: { detail(name: string): Promise<{ revision?: string; state?: string; document?: string } | undefined>; update(request: { name: string; document: string; expectedRevision: string }): Promise<unknown>; saveDraft(request: { name: string; document: string; scope?: 'shared-agents' | 'profile' }): Promise<{ id: string; revision: string }>; publishDraft(id: string, expectedRevision: string): Promise<unknown>; setEnabled(name: string, enabled: boolean): Promise<unknown> } }).workdshSkills,
             toolingStateFile(this.authority.config.authFile),
           );
-        } catch { /* Keep the last applied organization tools if the pull fails. */ }
+          if (report.partial) {
+            console.warn(
+              `[enterprise-tooling] partial sync: failedMcps=${report.failedMcps.length}, failedSkills=${report.failedSkills.length}`,
+            );
+          }
+        } catch (error) {
+          // Keep the last applied organization tools if the pull fails.
+          console.warn(
+            `[enterprise-tooling] sync skipped: ${error instanceof Error ? error.message : 'unavailable'}`,
+          );
+        } finally {
+          running = false;
+        }
       };
       await apply();
+      if (disposed) return;
       this.toolingTimer = setInterval(() => { void apply(); }, 30_000);
-      ready.effect(() => () => { if (this.toolingTimer) { clearInterval(this.toolingTimer); this.toolingTimer = undefined; } }, 'workdsh.enterprise-desktop.tooling');
+      ready.effect(() => () => {
+        disposed = true;
+        if (this.toolingTimer) { clearInterval(this.toolingTimer); this.toolingTimer = undefined; }
+      }, 'workdsh.enterprise-desktop.tooling');
     });
   }
   async enterpriseIdentity(signal?: AbortSignal) {

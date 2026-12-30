@@ -18,7 +18,7 @@ export async function apply(ctx:Context,options:ProjectOptions={}){
   });
   await ctx.plugin({
     name:'workdsh-projects-attribution',
-    inject:['fs','workdshLibrary','workdshProjects','workdshIdentity'],
+    inject:['fs','workdshAssets','workdshProjects','workdshIdentity'],
     apply(attribution:Context){registerDeliverableAttribution(attribution);},
   });
 }

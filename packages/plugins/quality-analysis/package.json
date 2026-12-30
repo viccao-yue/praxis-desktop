@@ -33,7 +33,7 @@
         "@deepseek-ai/dsh-client-ui-workspace"
       ],
       "external": [
-        "workdsh-plugin-library/client",
+        "workdsh-plugin-assets/client",
         "workdsh-plugin-workbenches/client"
       ]
     }
@@ -68,7 +68,7 @@
     "@deepseek-ai/cordis": "4.1.0",
     "@deepseek-ai/dsh-storage-domain": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-connection": "0.2.2-rc.5",
-    "workdsh-plugin-library": "0.1.0-alpha.8",
+    "workdsh-plugin-assets": "1.0.0",
     "workdsh-plugin-workbenches": "3.0.0-alpha.49",
     "@deepseek-ai/dsh-client-ui-layout": "0.2.2-rc.5",
     "@deepseek-ai/dsh-api-session-controller": "0.2.2-rc.5",
@@ -84,9 +84,9 @@
     "@types/react": "19.2.14",
     "react": "19.2.4",
     "workdsh-contracts": "workspace:*",
-    "workdsh-plugin-library": "workspace:*",
+    "workdsh-plugin-assets": "workspace:*",
     "@deepseek-ai/dsh-client-ui-layout": "0.2.2-rc.5",
-    "workdsh-tabular": "workspace:*",
+    "workdsh-asset-core": "workspace:*",
     "workdsh-plugin-workbenches": "workspace:*",
     "@deepseek-ai/dsh-api-session-controller": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-conversation": "0.2.2-rc.5",

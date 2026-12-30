@@ -230,13 +230,28 @@ const normalizeCapabilities = value => {
   }
 }
 
-/** Normalize the resources an organization switched off; only the catalog may be switched off. */
+/** Normalize the legacy list of disabled bundles (retained for old instances). */
 const normalizeDisabledBundles = value => {
   if (value === undefined) return []
   if (!Array.isArray(value) || value.some(name => typeof name !== 'string' || !name)) {
     throw new Error('instance: disabledBundles must be a list of package names')
   }
   return [...new Set(value)]
+}
+
+/** Normalize tri-state explicit overrides (`enabled` | `disabled`) keyed by id. */
+const normalizeOverrideMap = (value, field) => {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) throw new Error(`instance: ${field} must be an object`)
+  const out = {}
+  for (const [key, state] of Object.entries(value)) {
+    if (!key) throw new Error(`instance: ${field} keys must be non-empty strings`)
+    if (state !== 'enabled' && state !== 'disabled') {
+      throw new Error(`instance: ${field}.${key} must be "enabled" or "disabled"`)
+    }
+    out[key] = state
+  }
+  return Object.keys(out).length === 0 ? undefined : out
 }
 
 /** Validate an outstanding one-time password record. */
@@ -304,6 +319,8 @@ export function normalizeRoster(document) {
   }
   const capabilities = normalizeCapabilities(document.capabilities)
   const disabledBundles = normalizeDisabledBundles(document.disabledBundles)
+  const bundleOverrides = normalizeOverrideMap(document.bundleOverrides, 'bundleOverrides')
+  const featureOverrides = normalizeOverrideMap(document.featureOverrides, 'featureOverrides')
   return {
     version: ROSTER_VERSION,
     id: typeof document.id === 'string' && document.id ? document.id : 'organization',
@@ -312,6 +329,8 @@ export function normalizeRoster(document) {
     idleMinutes: Number.isFinite(document.idleMinutes) ? document.idleMinutes : DEFAULT_IDLE_MINUTES,
     ...(capabilities === undefined ? {} : { capabilities }),
     ...(disabledBundles.length === 0 ? {} : { disabledBundles }),
+    ...(bundleOverrides === undefined ? {} : { bundleOverrides }),
+    ...(featureOverrides === undefined ? {} : { featureOverrides }),
   }
 }
 

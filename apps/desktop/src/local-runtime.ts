@@ -71,38 +71,6 @@ export function hideEmailWorkbench(home: string): void {
   writeFileSync(client, next, { mode: 0o600 })
 }
 
-/** dsh-mineru drop uses sessions.list.current; 0.2.1 exposes the open Session via mainView. */
-const MINERU_SESSION_OLD = 'var currentSession = function () { return ctx.sessions.list.getSnapshot().current; };'
-const MINERU_SESSION_NEW = `var currentSession = function () {
-  var state = ctx.sessions.list.getSnapshot();
-  if (state.current) return state.current;
-  var rows = state.byId ? Object.values(state.byId) : [];
-  for (var i = 0; i < rows.length; i++) {
-    var row = rows[i];
-    if (((row.retainedBy && row.retainedBy.mainView) || 0) > 0) return row.id;
-  }
-  return undefined;
-};`
-
-/** Patch MinerU drag-drop session lookup in Home and/or bundled Profile trees. */
-export function fixMineruDropSession(...roots: string[]): void {
-  for (const root of roots) {
-    for (const client of [
-      join(root, 'profiles', 'kaiwu', 'node_modules', 'dsh-mineru', 'lib', 'client.js'),
-      join(root, 'node_modules', 'dsh-mineru', 'lib', 'client.js'),
-    ]) {
-      if (!existsSync(client)) continue
-      const source = readFileSync(client, 'utf8')
-      if (!source.includes(MINERU_SESSION_OLD)) continue
-      const next = source.replaceAll(MINERU_SESSION_OLD, MINERU_SESSION_NEW)
-      if (!next.includes('retainedBy.mainView') || next.includes(MINERU_SESSION_OLD)) {
-        throw new Error('MinerU 拖入会话判定补丁未完整应用')
-      }
-      writeFileSync(client, next, { mode: 0o600 })
-    }
-  }
-}
-
 /** Fresh personal Profiles hide better-sidebar Git / Diff tabs; settings can re-enable. */
 const PERSONAL_SIDEBAR_DEFAULTS = `- id: better-sidebar
   config:
@@ -114,6 +82,7 @@ const PERSONAL_SIDEBAR_DEFAULTS = `- id: better-sidebar
 const CONTEXT_PACKAGE = 'dsh-context'
 const CONTEXT_DEFAULTS = 'praxis-default-context.patch.yml'
 const MNEMON_DEFAULTS = 'praxis-default-mnemon.patch.yml'
+const CHAT_DEFAULTS = 'praxis-default-chat.patch.yml'
 const MNEMON_DEFAULT_IDS = new Set(['mnemon', 'mnemon-strategy-auto-capture', 'mnemon-strategy-light-context', 'mnemon-source-skills'])
 // The official Profile accepts !!js expressions. Preserve the tag without evaluating it.
 // Avoid TypeScript parameter properties: packaged Host checks run this file under
@@ -155,6 +124,22 @@ function seedMnemonDefaults(source: string, profile: string): void {
   if (patches.some(row => typeof row?.id === 'string' && MNEMON_DEFAULT_IDS.has(row.id))) return
   const defaults = readProfilePatches(join(source, MNEMON_DEFAULTS))
   if (defaults.length === 0 || defaults[0]?.id !== 'mnemon' || !defaults[0].config) throw new Error('安装包缺少记忆系统默认配置')
+  writeFileSync(filename, dump([...patches, ...defaults], { schema: PROFILE_PATCH_SCHEMA }), { mode: 0o600 })
+}
+
+/**
+ * Seed Chat display defaults (compact 工作步骤展示 & 性能与用量) once into the writable Home patch.
+ * Skips when the user already saved a `ui-chat` row so Settings edits keep winning.
+ */
+function seedChatDefaults(source: string, profile: string): void {
+  const defaultsPath = join(source, CHAT_DEFAULTS)
+  if (!existsSync(defaultsPath)) return
+  const filename = join(profile, 'cordis.patch.yml')
+  const patches = readProfilePatches(filename)
+  if (patches.some(row => row?.id === 'ui-chat'
+    || Array.isArray(row?.insert) && row.insert.some(entry => entry?.id === 'ui-chat'))) return
+  const defaults = readProfilePatches(defaultsPath)
+  if (defaults.length === 0 || defaults[0]?.id !== 'ui-chat' || !defaults[0].config) throw new Error('安装包缺少对话显示默认配置')
   writeFileSync(filename, dump([...patches, ...defaults], { schema: PROFILE_PATCH_SCHEMA }), { mode: 0o600 })
 }
 
@@ -481,6 +466,8 @@ export function materializeRuntimeProfile(source: string, home: string): { profi
   // Memory System: seed Mac product baseline into any Home that has not saved mnemon settings yet
   // (covers existing Win Homes after upgrade, plus fresh personal/enterprise Profiles).
   if (base.dsh?.profile?.bundles?.includes(MNEMON_PACKAGE)) seedMnemonDefaults(source, target)
+  // Chat display: seed compact 工作步骤展示 & 性能与用量 once when the Home has not customized ui-chat yet.
+  seedChatDefaults(source, target)
   const hasModules = existsSync(modules)
   const policyChanged = (fresh || previous?.digest !== digest || previous?.pendingInstallation === true || hasModules || !existsSync(join(target, 'pnpm-workspace.yaml')))
     ? updatePackagePolicy(source, target)
@@ -499,7 +486,6 @@ export function materializeRuntimeProfile(source: string, home: string): { profi
   hideImSidebar(home)
   // Settings owns 邮件; plugin reinstall must not leave a sidebar workbench.
   hideEmailWorkbench(home)
-  fixMineruDropSession(home, source)
   // 会话回收站: remount + heal broken member shadows on personal and enterprise Homes.
   if (ensureSessionCleaner(release, target)) changed = true
   // Caller installs changed dependencies with the pinned official package manager before marking success.
@@ -529,7 +515,6 @@ export function enterpriseSpace(userData: string, backend: string, actor: Enterp
   // Settings already contains IM机器人. Enterprise login does not add a second sidebar entry.
   hideImSidebar(home)
   hideEmailWorkbench(home)
-  fixMineruDropSession(home)
   return { root, home, deviceId }
 }
 
@@ -574,10 +559,7 @@ export function officialHostLauncher(source: string, home: string, executable: s
   // plugin command keeps 邮件 under 设置 only (Electron may also strip earlier).
   const emailClient = join(profile, 'node_modules', 'dsh-email', 'lib', 'client.js')
   const hideEmail = `function hideEmailWorkbench(){const client=${JSON.stringify(emailClient)};if(!existsSync(client))return;const source=readFileSync(client,'utf8');let next=source;const sidebar=${JSON.stringify(EMAIL_SIDEBAR)};const workbench=${JSON.stringify(EMAIL_WORKBENCH)};if(next.includes(sidebar))next=next.replaceAll(sidebar,'');if(next.includes(workbench))next=next.replaceAll(workbench,'');if(next===source)return;if(!next.includes('settings.section')||next.includes('dsh-email.workbench')||next.includes("ctx.slots.inject('sidebar.panellist'")||next.includes('ctx.slots.inject("sidebar.panellist"'))throw new Error('邮件侧栏隐藏未完整应用');writeFileSync(client,next);}`
-  const mineruOld = MINERU_SESSION_OLD
-  const mineruNew = MINERU_SESSION_NEW
-  const fixMineru = `function fixMineruDropSession(){for(const client of[${JSON.stringify(join(profile, 'node_modules', 'dsh-mineru', 'lib', 'client.js'))},${JSON.stringify(join(source, 'node_modules', 'dsh-mineru', 'lib', 'client.js'))}]){if(!existsSync(client))continue;const text=readFileSync(client,'utf8');const old=${JSON.stringify(mineruOld)};if(!text.includes(old))continue;const next=text.replaceAll(old,${JSON.stringify(mineruNew)});if(!next.includes('retainedBy.mainView')||next.includes(old))throw new Error('MinerU 拖入会话判定补丁未完整应用');writeFileSync(client,next);}}`
-  writeIfChanged(launcher, `import { existsSync, readFileSync, writeFileSync } from 'node:fs';\nimport { flushCompileCache } from 'node:module';\nimport { runCli } from ${JSON.stringify(pathToFileURL(cli).href)};\nimport { runProfile } from ${JSON.stringify(pathToFileURL(boot).href)};\nimport { loadProfileDirectory, loadLayeredEnv, reportSkippedBundles } from ${JSON.stringify(pathToFileURL(appBoot).href)};\nconst installAnchor = ${JSON.stringify(anchor)};\nconst profile = loadProfileDirectory('dsh', ${JSON.stringify(profile)}, installAnchor);\nconst packageManager = ${packageManagerLiteral};\n${hideEmail}\n${fixMineru}\nif (process.argv[2] === 'plugin') { await runCli({ manageDesktopProfile: true, packageManager }); hideEmailWorkbench(); fixMineruDropSession(); }\nelse { hideEmailWorkbench(); fixMineruDropSession(); reportSkippedBundles('dsh', profile);\nconst flushCache = () => { try { flushCompileCache?.(); } catch {} };\nconst flushTimer = process.env.NODE_COMPILE_CACHE ? setTimeout(flushCache, 30_000) : undefined; flushTimer?.unref?.();\nawait runProfile({ environment: loadLayeredEnv('dsh'), profile: 'kaiwu', resolvedProfile: { profile, installAnchor }, patchFiles: ${JSON.stringify(patches)}, args: process.argv.slice(2), packageManager }); flushCache(); }\n`)
+  writeIfChanged(launcher, `import { existsSync, readFileSync, writeFileSync } from 'node:fs';\nimport { flushCompileCache } from 'node:module';\nimport { runCli } from ${JSON.stringify(pathToFileURL(cli).href)};\nimport { runProfile } from ${JSON.stringify(pathToFileURL(boot).href)};\nimport { loadProfileDirectory, loadLayeredEnv, reportSkippedBundles } from ${JSON.stringify(pathToFileURL(appBoot).href)};\nconst installAnchor = ${JSON.stringify(anchor)};\nconst profile = loadProfileDirectory('dsh', ${JSON.stringify(profile)}, installAnchor);\nconst packageManager = ${packageManagerLiteral};\n${hideEmail}\nif (process.argv[2] === 'plugin') { await runCli({ manageDesktopProfile: true, packageManager }); hideEmailWorkbench(); }\nelse { hideEmailWorkbench(); reportSkippedBundles('dsh', profile);\nconst flushCache = () => { try { flushCompileCache?.(); } catch {} };\nconst flushTimer = process.env.NODE_COMPILE_CACHE ? setTimeout(flushCache, 30_000) : undefined; flushTimer?.unref?.();\nawait runProfile({ environment: loadLayeredEnv('dsh'), profile: 'kaiwu', resolvedProfile: { profile, installAnchor }, patchFiles: ${JSON.stringify(patches)}, args: process.argv.slice(2), packageManager }); flushCache(); }\n`)
   return launcher
 }
 

@@ -84,3 +84,127 @@ test('door helper skips /whoami when frontDoor is false and shares one /whoami f
     globalThis.fetch = originalFetch;
   }
 });
+
+test('door recovery redirects to /login on 401 after outage, reloads on bootId change, and reconnects when host recovers', async () => {
+  const {
+    evaluateDoorProbe,
+    loginUrlForLocation,
+    startDoorRecoveryWatcher,
+  } = await import('../dist/client/harness/door-recovery.js');
+
+  assert.equal(loginUrlForLocation({ pathname: '/', search: '' }), '/login');
+  assert.equal(loginUrlForLocation({ pathname: '/login', search: '?next=/x' }), '/login');
+  assert.equal(loginUrlForLocation({ pathname: '/', search: '?view=assets' }), '/login?next=%2F%3Fview%3Dassets');
+
+  // 1. Outage (502 / network) waits without redirecting
+  assert.deepEqual(
+    evaluateDoorProbe({ kind: 'network-error' }, {
+      initialBootId: 'boot-1',
+      connectionState: 'connecting',
+      sawOutage: false,
+      loginUrl: '/login',
+      lastReconnectAt: 0,
+      now: 1000,
+    }),
+    { action: 'wait', markOutage: true },
+  );
+  assert.deepEqual(
+    evaluateDoorProbe({ kind: 'response', status: 502 }, {
+      initialBootId: 'boot-1',
+      connectionState: 'connecting',
+      sawOutage: false,
+      loginUrl: '/login',
+      lastReconnectAt: 0,
+      now: 1000,
+    }),
+    { action: 'wait', markOutage: true },
+  );
+
+  // 2. 401 after front-door restart redirects straight to login
+  assert.deepEqual(
+    evaluateDoorProbe({ kind: 'response', status: 401, body: { error: 'not-signed-in' } }, {
+      initialBootId: 'boot-1',
+      connectionState: 'connecting',
+      sawOutage: true,
+      loginUrl: '/login?next=%2Fc%2F123',
+      lastReconnectAt: 0,
+      now: 2000,
+    }),
+    { action: 'redirect', url: '/login?next=%2Fc%2F123' },
+  );
+
+  // 3. 200 with changed bootId triggers full reload for fresh client bundles
+  assert.deepEqual(
+    evaluateDoorProbe({ kind: 'response', status: 200, body: { bootId: 'boot-2' } }, {
+      initialBootId: 'boot-1',
+      connectionState: 'connecting',
+      sawOutage: true,
+      loginUrl: '/login',
+      lastReconnectAt: 0,
+      now: 2000,
+    }),
+    { action: 'reload' },
+  );
+
+  // 4. 200 with same bootId after outage or ready host triggers reconnect (with cooldown)
+  assert.deepEqual(
+    evaluateDoorProbe({ kind: 'response', status: 200, body: { bootId: 'boot-1', hosts: [{ member: 'alice', ready: true }] } }, {
+      initialBootId: 'boot-1',
+      memberId: 'alice',
+      connectionState: 'connecting',
+      sawOutage: false,
+      loginUrl: '/login',
+      lastReconnectAt: 0,
+      now: 20_000,
+    }),
+    { action: 'reconnect' },
+  );
+  assert.deepEqual(
+    evaluateDoorProbe({ kind: 'response', status: 200, body: { bootId: 'boot-1', hosts: [{ member: 'alice', ready: true }] } }, {
+      initialBootId: 'boot-1',
+      memberId: 'alice',
+      connectionState: 'connecting',
+      sawOutage: false,
+      loginUrl: '/login',
+      lastReconnectAt: 15_000,
+      now: 20_000,
+    }),
+    { action: 'wait' },
+  );
+
+  // 5. End-to-end watcher: connected -> connecting -> 502 -> 401 => navigate('/login?next=...')
+  let state = 'connected';
+  const listeners = new Set();
+  let reconnectCalls = 0;
+  const fakeConnection = {
+    state: {
+      getSnapshot: () => state,
+      subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn); },
+    },
+    reconnect: () => { reconnectCalls += 1; },
+  };
+  const setState = next => { state = next; for (const fn of listeners) fn(); };
+
+  let probeIndex = 0;
+  const navigated = [];
+  const stop = startDoorRecoveryWatcher(fakeConnection, { bootId: 'boot-1', memberId: 'alice' }, {
+    fetchImpl: async () => {
+      probeIndex += 1;
+      if (probeIndex === 1) return new Response('', { status: 502 });
+      return Response.json({ error: 'not-signed-in', bootId: 'boot-2' }, { status: 401 });
+    },
+    navigate: url => navigated.push(url),
+    reload: () => navigated.push('RELOAD'),
+    currentLocation: () => ({ pathname: '/chat', search: '?s=1' }),
+    initialDelayMs: 10,
+    probeIntervalMs: 15,
+  });
+  try {
+    setState('connecting');
+    await new Promise(resolve => setTimeout(resolve, 90));
+    assert.deepEqual(navigated, ['/login?next=%2Fchat%3Fs%3D1']);
+    assert.equal(reconnectCalls, 0);
+  } finally {
+    stop();
+  }
+});

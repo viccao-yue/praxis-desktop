@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-client-connection';
-import { convertToMarkdown } from 'workdsh-converters';
+import { convertToMarkdown } from 'workdsh-asset-core';
 import { renderOfficialDocx } from '../export/docx.js';
 import { listTemplates } from '../templates/index.js';
 import type { DocBlock, OfficialDocType } from '../types.js';

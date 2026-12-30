@@ -502,6 +502,7 @@ export function OfficialDocPaper({
                 style={{
                   justifyContent: pageNumJustify,
                   ...pageNumPadding,
+                  minHeight: ptToPx(template.pageNumber.sizePt),
                   fontFamily: fontFamilyCss({
                     eastAsia: template.pageNumber.fontEastAsia,
                     latin: 'Times New Roman',
@@ -510,7 +511,11 @@ export function OfficialDocPaper({
                   fontSize: ptToPx(template.pageNumber.sizePt),
                 }}
               >
-                {template.pageNumber.decorator === '一字线' ? `— ${pageNo} —` : String(pageNo)}
+                {template.pageNumber.omitFirstPage === true && pageNo === 1
+                  ? '\u00a0'
+                  : template.pageNumber.decorator === '一字线'
+                    ? `— ${pageNo} —`
+                    : String(pageNo)}
               </div>
             </article>
           );

@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createSupervisor, memberHostEnv, staleReplaced } from '../src/supervisor.mjs'
 import { doorLayerOf, instanceLayout, prepareMemberInstance, sharedProfileOf } from '../src/instance.mjs'
+import { readRoster, writeRoster } from '../src/roster.mjs'
 import { readProfileManifest, setCredentialRef, writeModelPolicy, writeProfileManifest } from 'workdsh-instance'
 
 const workspace = () => mkdtempSync(join(tmpdir(), 'workdsh-supervisor-'))
@@ -134,6 +135,8 @@ test('no host is reported before one is started', () => {
   try {
     const { supervisor } = supervisorFor(root)
     assert.deepEqual(supervisor.status(), [])
+    assert.equal(supervisor.isReady('alice'), false)
+    assert.deepEqual(supervisor.memberState('alice'), { phase: 'stopped' })
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -193,15 +196,30 @@ test('a stale host is replaced even while a page keeps its stream open', () => {
   assert.equal(staleReplaced(undefined, now), false)
 })
 
-test('member host env isolates DSH_AGENTS_HOME and injects shared knowledge storage root', () => {
+test('member host env isolates DSH_AGENTS_HOME, injects shared roots, and projects optional feature gates', () => {
   const root = workspace()
   try {
-    const layout = instanceLayout(root)
+    const { layout, supervisor } = supervisorFor(root)
     const home = layout.memberHome('alice')
-    const env = memberHostEnv(layout, home, { PATH: '/usr/bin', DSH_AGENTS_HOME: '/root/.agents' })
-    assert.equal(env.DSH_HOME, home)
-    assert.equal(env.DSH_AGENTS_HOME, join(home, 'agents'))
-    assert.equal(env.WORKDSH_KNOWLEDGE_STORAGE_ROOT, layout.sharedKnowledge)
+    const defaultEnv = memberHostEnv(layout, home, { PATH: '/usr/bin', DSH_AGENTS_HOME: '/root/.agents' })
+    assert.equal(defaultEnv.DSH_HOME, home)
+    assert.equal(defaultEnv.DSH_AGENTS_HOME, join(home, 'agents'))
+    assert.equal(defaultEnv.WORKDSH_ASSETS_SHARED_ROOT, layout.sharedAssets)
+    assert.equal(defaultEnv.WORKDSH_ASSETS_CACHE_ROOT, join(home, 'assets-cache'))
+    assert.equal(defaultEnv.WORKDSH_ASSETS_TEAM_CACHE_ROOT, layout.assetsCache)
+    assert.equal(defaultEnv.WORKDSH_ENABLED_OPTIONAL_SKILLS, '')
+    assert.equal(defaultEnv.WORKDSH_ENABLED_OPTIONAL_EXPERTS, '')
+
+    const beforeRev = supervisor.revision('alice')
+    writeRoster(layout, {
+      ...readRoster(layout),
+      featureOverrides: { 'libtv-video': 'enabled', 'changqingyun-presets': 'enabled' },
+    })
+    assert.notEqual(supervisor.revision('alice'), beforeRev, 'toggling optional feature packs must invalidate revision')
+    const enabledEnv = memberHostEnv(layout, home, { PATH: '/usr/bin' })
+    assert.ok(enabledEnv.WORKDSH_ENABLED_OPTIONAL_SKILLS.split(',').includes('libtv-skill'))
+    assert.ok(enabledEnv.WORKDSH_ENABLED_OPTIONAL_SKILLS.split(',').includes('changqingyun-product-intro'))
+    assert.ok(enabledEnv.WORKDSH_ENABLED_OPTIONAL_EXPERTS.split(',').includes('changqingyun-product-advisor'))
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

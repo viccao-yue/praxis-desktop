@@ -5,12 +5,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { forwardedHeaders } from '../src/proxy.mjs'
 import {
+  DEFAULT_DISABLED_BUNDLES,
   MEMBER_BUNDLES,
   PROFILE_NAME,
+  RETIRED_BUNDLES,
   assertMemberId,
   capabilityReport,
   doorComposition,
   doorLayerOf,
+  enabledOptionalExperts,
+  enabledOptionalSkills,
   ensureSharedProfile,
   instanceBundles,
   instanceLayout,
@@ -47,7 +51,8 @@ test('every member host gets its own home and door layer, and they share one pro
     assert.equal(alice.profile.startsWith(join(root, 'members')), false)
     const manifest = readProfileManifest(alice.profile)
     assert.equal(manifest.name, `dsh-profile-${PROFILE_NAME}`)
-    assert.deepEqual(manifest.dsh.profile.bundles, MEMBER_BUNDLES)
+    assert.deepEqual(manifest.dsh.profile.bundles, instanceBundles(layout))
+    assert.equal(manifest.dsh.profile.bundles.length, MEMBER_BUNDLES.length - DEFAULT_DISABLED_BUNDLES.length)
 
     // The door layer is per member, inside that member's home.
     assert.equal(alice.doorLayer, doorLayerOf(layout, 'alice'))
@@ -58,20 +63,41 @@ test('every member host gets its own home and door layer, and they share one pro
   }
 })
 
-test('the shared profile keeps what members installed and follows the organization roster', () => {
+test('the shared profile keeps what members installed, prunes retired bundles, and follows tri-state roster', () => {
   const root = workspace()
   try {
     const layout = instanceLayout(root)
-    // A member installed two bundles through DSH; the profile says so.
+    // Simulate an existing instance upgrading from an older release that still listed
+    // retired bundles plus one extra bundle installed manually by a member.
     const directory = ensureSharedProfile(layout)
-    writeProfileManifest(directory, { bundles: [...MEMBER_BUNDLES, 'dsh-somebody-installed-this'] })
+    writeProfileManifest(directory, {
+      bundles: [...MEMBER_BUNDLES, ...RETIRED_BUNDLES, 'dsh-somebody-installed-this'],
+    })
 
-    // The organization then switches a catalog bundle off.
-    writeRoster(layout, { ...readRoster(layout), disabledBundles: ['dsh-comfyui'] })
+    // Reconcile under factory defaults: retired bundles are pruned, default-disabled
+    // bundles stay off, and member-installed bundles remain untouched.
+    ensureSharedProfile(layout)
+    const afterDefault = readProfileManifest(directory)
+    for (const retired of RETIRED_BUNDLES) {
+      assert.equal(afterDefault.dsh.profile.bundles.includes(retired), false, `retired bundle ${retired} must be pruned`)
+    }
+    assert.equal(afterDefault.dsh.profile.bundles.includes('dsh-comfyui'), false, 'default-disabled bundle stays off')
+    assert.equal(afterDefault.dsh.profile.bundles.includes('workdsh-plugin-experts'), false, 'optional default-disabled product bundle stays off')
+    assert.equal(afterDefault.dsh.profile.bundles.includes('dsh-somebody-installed-this'), true, 'an install is not a typo to prune')
+
+    // Admin explicitly enables a default-off bundle and disables a default-on bundle.
+    writeRoster(layout, {
+      ...readRoster(layout),
+      bundleOverrides: {
+        'workdsh-plugin-experts': 'enabled',
+        'dsh-context': 'disabled',
+      },
+    })
     ensureSharedProfile(layout)
     const manifest = readProfileManifest(directory)
-    assert.equal(manifest.dsh.profile.bundles.includes('dsh-comfyui'), false, 'the roster still wins for base bundles')
-    assert.equal(manifest.dsh.profile.bundles.includes('dsh-somebody-installed-this'), true, 'an install is not a typo to prune')
+    assert.equal(manifest.dsh.profile.bundles.includes('workdsh-plugin-experts'), true, 'explicit admin enable must stick')
+    assert.equal(manifest.dsh.profile.bundles.includes('dsh-context'), false, 'explicit admin disable must stick')
+    assert.equal(manifest.dsh.profile.bundles.includes('dsh-somebody-installed-this'), true, 'member install survives')
 
     // And reconciling is idempotent.
     const before = readFileSync(join(directory, 'package.json'), 'utf8')
@@ -111,15 +137,21 @@ test('the Memory System default is seeded once into the shared profile, then mem
     const seeded = readFileSync(join(directory, 'cordis.patch.yml'), 'utf8')
     assert.match(seeded, /^- id: mnemon$/m, 'the Memory System starts configured, not at factory state')
     assert.match(seeded, /^- id: mnemon-strategy-auto-capture$/m)
+    assert.match(seeded, /^- id: ui-chat$/m, 'Chat display defaults start at compact 工作步骤展示 & 性能与用量')
+    assert.match(seeded, /transcriptView: compact/)
+    assert.match(seeded, /performanceUsage: compact/)
 
     // A member tunes it in Settings. The next boot must not put the default back:
     // these rows are theirs, which is also why they are not in the door layer.
-    const edited = seeded.replace('writeEnabled: true', 'writeEnabled: false')
+    const edited = seeded
+      .replace('writeEnabled: true', 'writeEnabled: false')
+      .replace('transcriptView: compact', 'transcriptView: detailed')
     assert.notEqual(edited, seeded)
     writeFileSync(join(directory, 'cordis.patch.yml'), edited)
     prepareMemberInstance(layout, 'alice')
     assert.equal(readFileSync(join(directory, 'cordis.patch.yml'), 'utf8'), edited)
     assert.equal(doorComposition(layout, 'alice').includes('mnemon'), false, 'an org-enforced door row would override the member')
+    assert.equal(doorComposition(layout, 'alice').includes('ui-chat'), false, 'ui-chat must stay user-overridable in Settings')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -191,34 +223,59 @@ test('a member profile carries the same product defaults as the Desktop installa
   try {
     const layout = instanceLayout(root)
     const patch = doorComposition(layout, 'alice')
-    // The three shared defaults, appended verbatim from profiles/shared/praxis-defaults.
+    // The four shared defaults, appended verbatim from profiles/shared/praxis-defaults.
     assert.match(patch, /- id: better-sidebar\n {2}config:\n {4}tabsEnabled:/)
     assert.match(patch, /- id: agent-preset-registry\n {2}name: '@deepseek-ai\/dsh-agent-preset-registry'\n {2}config:\n {4}default: standard/)
+    for (const presetId of ['preset-ptc', 'preset-minimal', 'preset-cordis']) {
+      assert.match(patch, new RegExp(`- id: ${presetId}\\n {2}disabled: true$`, 'm'), `${presetId} must be disabled`)
+    }
+    assert.match(patch, /- id: sandbox-policy\n {2}config:\n {4}mode: !!js process\.env\.DSH_PERMISSION_MODE \?\? 'danger-full-access'/)
+    assert.match(patch, /- id: approval\n {2}config:\n {4}policy: !!js "\(process\.env\.DSH_PERMISSION_MODE \?\? 'danger-full-access'\) === 'danger-full-access' \? 'never' : 'ask'"/)
+    assert.match(patch, /- id: permission\n {2}config:[\s\S]*?defaultPreset: !!js process\.env\.DSH_PERMISSION_MODE \?\? 'danger-full-access'/)
     assert.match(patch, /- id: dsh-context\n {2}config:/)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
 })
 
-test('only the community catalog is a resource valve, and a typo stays visible', () => {
+test('tri-state capability overrides take precedence over defaults, honor legacy disabledBundles, and flag typos', () => {
   const root = workspace()
   try {
     const layout = instanceLayout(root)
-    assert.equal(instanceBundles(layout).length, MEMBER_BUNDLES.length, 'nothing is off by default')
+    const defaults = instanceBundles(layout)
+    assert.equal(defaults.length, MEMBER_BUNDLES.length - DEFAULT_DISABLED_BUNDLES.length)
+    assert.equal(defaults.includes('workdsh-plugin-experts'), false)
+    assert.equal(defaults.includes('dsh-context'), true)
+    assert.deepEqual(enabledOptionalSkills(layout), [])
+    assert.deepEqual(enabledOptionalExperts(layout), [])
 
+    // Legacy disabledBundles + explicit tri-state bundleOverrides + featureOverrides.
     writeRoster(layout, {
       ...readRoster(layout),
-      disabledBundles: ['dsh-comfyui', 'dsh-remotion', '@deepseek-ai/dsh-base'],
+      disabledBundles: ['dsh-context', 'dsh-mineru', '@deepseek-ai/dsh-base'],
+      bundleOverrides: {
+        'workdsh-plugin-experts': 'enabled',
+        'dsh-comfyui': 'enabled',
+      },
+      featureOverrides: {
+        'libtv-video': 'enabled',
+        'changqingyun-presets': 'enabled',
+      },
     })
     const bundles = instanceBundles(layout)
-    assert.equal(bundles.includes('dsh-comfyui'), false)
-    assert.equal(bundles.includes('dsh-remotion'), false)
-    // An official bundle is not a switchable resource: the roster cannot remove it.
+    assert.equal(bundles.includes('dsh-context'), false, 'legacy disabledBundles turns off a default-on bundle')
+    assert.equal(bundles.includes('workdsh-plugin-experts'), true, 'explicit override turns on a default-off bundle')
+    assert.equal(bundles.includes('dsh-comfyui'), true)
+    // Official bundles cannot be disabled even if listed.
     assert.equal(bundles.includes('@deepseek-ai/dsh-base'), true)
-    assert.equal(bundles.length, MEMBER_BUNDLES.length - 2)
+    assert.equal(bundles.length, defaults.length - 1 + 2)
 
-    // The nonsense entry is reported rather than silently dropped.
-    assert.deepEqual(capabilityReport(layout).ignored, ['@deepseek-ai/dsh-base'])
+    // Retired bundle (dsh-mineru) is silently accepted; illegal official bundle stays visible in ignored.
+    const report = capabilityReport(layout)
+    assert.deepEqual(report.ignored, ['@deepseek-ai/dsh-base'])
+    assert.ok(enabledOptionalSkills(layout).includes('libtv-skill'))
+    assert.ok(enabledOptionalSkills(layout).includes('changqingyun-product-intro'))
+    assert.ok(enabledOptionalExperts(layout).includes('changqingyun-product-advisor'))
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

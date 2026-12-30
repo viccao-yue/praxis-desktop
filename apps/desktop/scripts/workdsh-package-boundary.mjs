@@ -1,10 +1,9 @@
 // Review this inventory when the kaiwu release adds or removes a package.
 // Only product packages are selected or exposed by the default personal Profile.
 export const PRODUCT_PACKAGES = Object.freeze([
+  'workdsh-plugin-assets',
   'workdsh-plugin-connectors',
   'workdsh-plugin-experts',
-  'workdsh-plugin-library',
-  'workdsh-plugin-knowledge',
   'workdsh-plugin-official-writing',
   'workdsh-plugin-projects',
   'workdsh-plugin-skills',
@@ -19,9 +18,7 @@ export const ENTERPRISE_PACKAGES = Object.freeze([
 ])
 
 /** Non-workdsh bundles activated for the default personal Profile. */
-export const PERSONAL_DEFAULT_EXTRA_BUNDLES = Object.freeze([
-  '@deepseek-ai/dsh-experimental-auto-review',
-])
+export const PERSONAL_DEFAULT_EXTRA_BUNDLES = Object.freeze([])
 
 // Keep the already shipped community catalog integrations on the same Profile.
 export const CATALOG_PACKAGES = Object.freeze({
@@ -29,23 +26,15 @@ export const CATALOG_PACKAGES = Object.freeze({
   dshmarket: '1.66.8',
   // Praxis plugins that shipped preinstalled. Versions track DSH 0.2.1;
   // the 0.1.7 pins no longer resolve on this runtime.
-  'dsh-ui-appearance': '0.1.23',
   'dsh-better-sidebar': '0.28.0',
   '@xmanrui/dsh-im': '5.4.0',
   // Praxis: layered memory + self-evolving skills (replaces dsh-living-memory).
   // Overlay upgrades strip living-memory and enable mnemon via local-runtime migration.
   'dsh-mnemon': '0.5.47',
-  // Praxis: image transcription for text-only models (设置 → 视觉增强).
-  'dsh-vision-plugin': '1.4.0',
-  // Praxis default community plugins (personal base installer).
-  'dsh-mineru': '0.1.15',
   // 0.8+ requires DSH >=0.2.1-rc.3. This runtime is 0.2.2-rc.5.
   'dsh-remotion': '0.7.0',
   // https://www.npmjs.com/package/dsh-comfyui
   'dsh-comfyui': '0.5.5',
-  // Native browser_* tools for personal and enterprise Profiles.
-  // https://www.npmjs.com/package/dsh-playwright-browser — verified on DSH 0.2.2-rc.5
-  'dsh-playwright-browser': '0.1.3',
   // Praxis: conversation mic → 语音输入（浏览器 Web Speech / 云端 ASR）。
   // https://www.npmjs.com/package/@bittersmilezzz/dsh-asr-voice
   // https://github.com/bitterSmilezzz/dsh-asr-voice — peer range ^0.2.0-rc.2
@@ -87,14 +76,12 @@ export const RELEASE_PACKAGES = Object.freeze([
   'workdsh-contracts',
   'workdsh-ui',
   'workdsh-provider-identity-local',
-  'workdsh-provider-browser-session',
   'workdsh-plugin-audit',
   'workdsh-plugin-access',
+  'workdsh-plugin-assets',
   'workdsh-plugin-skills',
   'workdsh-plugin-experts',
   'workdsh-plugin-connectors',
-  'workdsh-plugin-library',
-  'workdsh-plugin-knowledge',
   'workdsh-plugin-official-writing',
   'workdsh-bundle',
   'workdsh-plugin-projects',
@@ -105,14 +92,12 @@ export const PACKAGE_DIRECTORIES = Object.freeze({
   'workdsh-contracts': './contracts',
   'workdsh-ui': './ui',
   'workdsh-provider-identity-local': './providers/identity-local',
-  'workdsh-provider-browser-session': './providers/browser-session',
   'workdsh-plugin-audit': './plugins/audit',
   'workdsh-plugin-access': './plugins/access',
+  'workdsh-plugin-assets': './plugins/assets',
   'workdsh-plugin-skills': './plugins/skills',
   'workdsh-plugin-experts': './plugins/experts',
   'workdsh-plugin-connectors': './plugins/connectors',
-  'workdsh-plugin-library': './plugins/library',
-  'workdsh-plugin-knowledge': './plugins/knowledge',
   'workdsh-plugin-official-writing': './plugins/official-writing',
   'workdsh-bundle': './bundle',
   'workdsh-plugin-projects': './plugins/projects',

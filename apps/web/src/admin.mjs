@@ -12,13 +12,19 @@
  */
 import {
   PROVIDER_APIS,
+  createPaddleOcrClient,
   credentialRefConfigured,
   credentialRefOf,
   normalizeModelPolicy,
+  normalizeOcrPolicy,
+  ocrPolicyFingerprint,
+  readCredentials,
   readModelPolicy,
+  readOcrPolicy,
   setCredentialRef,
   unsetCredentialRef,
   writeModelPolicy,
+  writeOcrPolicy,
 } from 'workdsh-instance'
 import { ControlError, answerOf, controlError } from './errors.mjs'
 import { json, readJson } from './http.mjs'
@@ -42,7 +48,12 @@ import {
 } from './roster.mjs'
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { capabilityReport, SWITCHABLE_BUNDLES } from './instance.mjs'
+import {
+  OPTIONAL_FEATURE_PACKS,
+  SWITCHABLE_BUNDLES,
+  capabilityReport,
+  effectiveBundleOverrides,
+} from './instance.mjs'
 import { REPOSITORY_ROOT } from './composition.mjs'
 import {
   clearBreaker,
@@ -93,7 +104,7 @@ const decode = value => {
  * @param options - `{ layout, sessions, supervisor, audit, log }`.
  */
 export function createAdminApi(options) {
-  const { layout, sessions, supervisor, audit } = options
+  const { layout, sessions, supervisor, audit, ocrProxy } = options
   const log = options.log ?? (() => {})
   /** Re-read on every request: the document is the authority, not a cache. */
   const rosterNow = () => readRoster(layout)
@@ -312,11 +323,24 @@ export function createAdminApi(options) {
       throw controlError('invalid-input', String(error?.message ?? error))
     }
     // Immediately, not at the next idle sweep: the member's page is already open, so
-    // waiting would mean "I saved a model and nothing happened".
+    // waiting would mean "I saved a model and nothing happened". Warm up the acting
+    // administrator's own host right after its stale process drains so the restart
+    // progress modal and outer shell reconnect without waiting for backoff timers.
+    const actorHadHost = supervisor.status().some(host => host.member === actor.id && host.ready)
     const replaced = supervisor.invalidate()
+    if (replaced > 0 && actorHadHost && typeof supervisor.warmup === 'function') {
+      void supervisor.warmup(actor.id)
+    }
     audit.record(actor.id, 'model.policy', { routes: Object.keys(policy.providers), defaultModel: policy.defaultModel })
     log('model-policy', { routes: Object.keys(policy.providers), replaced })
-    return { status: 200, body: { ...modelView(), hostsReplaced: replaced } }
+    return {
+      status: 200,
+      body: {
+        ...modelView(),
+        hostsReplaced: replaced,
+        memberHostRestarting: replaced > 0 && actorHadHost,
+      },
+    }
   }
 
   const setModelCredential = async (actor, request) => {
@@ -353,13 +377,109 @@ export function createAdminApi(options) {
     return { status: 200, body: modelView() }
   }
 
+  /** Organization-level offline OCR policy & live queue status (hot-reloaded, zero Host restart). */
+  const ocrView = () => {
+    if (ocrProxy && typeof ocrProxy.view === 'function') return ocrProxy.view()
+    const policy = readOcrPolicy(layout.ocrFile)
+    const configured = Boolean(policy.enabled && policy.endpoint)
+    return {
+      ...policy,
+      configured,
+      credentialSet: credentialRefConfigured(layout.credentialsFile, policy.credentialRef),
+      fingerprint: configured ? ocrPolicyFingerprint(policy) : '',
+      queue: { running: 0, queued: 0, byPriority: { 0: 0, 1: 0, 2: 0 }, maxConcurrency: policy.maxConcurrency, totalCompleted: 0, totalFailed: 0 },
+    }
+  }
+
+  const readOcr = actor => {
+    assertAdministrator(actor)
+    return ocrView()
+  }
+
+  const writeOcr = async (actor, request) => {
+    assertAdministrator(actor)
+    const body = await readJson(request)
+    if (!body.ok) throw controlError('invalid-input', body.error)
+    let normalized
+    try {
+      const current = readOcrPolicy(layout.ocrFile)
+      const merged = {
+        ...current,
+        ...body.value,
+        options: { ...current.options, ...(body.value?.options && typeof body.value.options === 'object' ? body.value.options : {}) },
+      }
+      normalized = normalizeOcrPolicy(merged)
+    } catch (error) {
+      throw controlError('invalid-input', String(error?.message ?? error))
+    }
+    const saved = writeOcrPolicy(layout.ocrFile, normalized)
+    if (ocrProxy && typeof ocrProxy.reload === 'function') ocrProxy.reload()
+    audit.record(actor.id, 'ocr.policy', {
+      enabled: saved.enabled,
+      provider: saved.provider,
+      configured: Boolean(saved.endpoint),
+      maxConcurrency: saved.maxConcurrency,
+    })
+    log('ocr-policy', { enabled: saved.enabled, configured: Boolean(saved.endpoint), maxConcurrency: saved.maxConcurrency })
+    return { status: 200, body: { ...ocrView(), hotReloaded: true } }
+  }
+
+  const setOcrCredential = async (actor, request) => {
+    assertAdministrator(actor)
+    const body = await readJson(request)
+    if (!body.ok) throw controlError('invalid-input', body.error)
+    const secret = body.value?.secret
+    const policy = readOcrPolicy(layout.ocrFile)
+    try {
+      setCredentialRef(layout.credentialsFile, policy.credentialRef, secret)
+    } catch (error) {
+      throw controlError('invalid-input', String(error?.message ?? error))
+    }
+    if (ocrProxy && typeof ocrProxy.reload === 'function') ocrProxy.reload()
+    audit.record(actor.id, 'ocr.credential.set', { ref: policy.credentialRef })
+    return { status: 200, body: ocrView() }
+  }
+
+  const clearOcrCredential = actor => {
+    assertAdministrator(actor)
+    const policy = readOcrPolicy(layout.ocrFile)
+    const removed = unsetCredentialRef(layout.credentialsFile, policy.credentialRef)
+    if (ocrProxy && typeof ocrProxy.reload === 'function') ocrProxy.reload()
+    audit.record(actor.id, 'ocr.credential.clear', { ref: policy.credentialRef, removed })
+    return { status: 200, body: ocrView() }
+  }
+
+  const testOcr = async (actor, request) => {
+    assertAdministrator(actor)
+    const body = await readJson(request)
+    if (!body.ok) throw controlError('invalid-input', body.error)
+    if (ocrProxy && typeof ocrProxy.testConnection === 'function') {
+      const result = await ocrProxy.testConnection(body.value)
+      return { status: 200, body: result }
+    }
+    const current = readOcrPolicy(layout.ocrFile)
+    let candidate
+    try {
+      candidate = normalizeOcrPolicy({ ...current, ...(body.value ?? {}) })
+    } catch (error) {
+      throw controlError('invalid-input', String(error?.message ?? error))
+    }
+    if (!candidate.endpoint) return { status: 200, body: { ok: false, latencyMs: 0, error: '尚未填写 OCR 服务地址' } }
+    const token = typeof body.value?.secret === 'string' && body.value.secret.trim()
+      ? body.value.secret.trim()
+      : readCredentials(layout.credentialsFile).refs?.[candidate.credentialRef]
+    const client = createPaddleOcrClient({ ...candidate, ...(token ? { token } : {}) })
+    return { status: 200, body: await client.healthCheck() }
+  }
+
+  const readOcrQueue = actor => {
+    assertAdministrator(actor)
+    return { queue: ocrProxy?.queueSnapshot ? ocrProxy.queueSnapshot() : ocrView().queue }
+  }
+
   /**
-   * What this organization runs, and which catalog packages it switched off.
-   *
-   * The valve is not a permission: it removes a resource-hungry community plugin
-   * from every member's composition so a small machine can carry the product. It is
-   * deliberately limited to the catalog — the official bundles and the kaiwu
-   * features are the product, and a deployment that wants less builds less.
+   * What this organization runs, which optional bundles/feature packs are enabled,
+   * and which are explicitly overridden by an administrator (B8-002 / B8-003).
    */
   const readCapabilities = actor => {
     assertAdministrator(actor)
@@ -370,21 +490,101 @@ export function createAdminApi(options) {
     assertAdministrator(actor)
     const body = await readJson(request)
     if (!body.ok) throw controlError('invalid-input', body.error)
-    const requested = body.value?.disabledBundles
-    if (requested !== undefined && (!Array.isArray(requested) || requested.some(name => typeof name !== 'string' || !name))) {
-      throw controlError('invalid-input', 'disabledBundles must be a list of package names')
+    const payload = body.value && typeof body.value === 'object' && !Array.isArray(body.value) ? body.value : {}
+    const current = rosterNow()
+    const next = { ...current }
+    const packIds = Object.keys(OPTIONAL_FEATURE_PACKS)
+
+    if (payload.resetDefaults === true) {
+      delete next.disabledBundles
+      delete next.bundleOverrides
+      delete next.featureOverrides
+    } else {
+      // Tri-state explicit overrides (`bundleOverrides` / `featureOverrides`).
+      const hasNewOverrides = payload.bundleOverrides !== undefined || payload.featureOverrides !== undefined
+      if (hasNewOverrides) {
+        if (payload.bundleOverrides !== undefined) {
+          if (payload.bundleOverrides === null || typeof payload.bundleOverrides !== 'object' || Array.isArray(payload.bundleOverrides)) {
+            throw controlError('invalid-input', 'bundleOverrides must be an object')
+          }
+          const merged = { ...effectiveBundleOverrides(current) }
+          // Drop legacy entries that are no longer switchable when rewriting overrides.
+          for (const key of Object.keys(merged)) {
+            if (!SWITCHABLE_BUNDLES.includes(key)) delete merged[key]
+          }
+          for (const [name, state] of Object.entries(payload.bundleOverrides)) {
+            if (!SWITCHABLE_BUNDLES.includes(name)) {
+              throw controlError('invalid-input', `not a switchable package: ${name}`)
+            }
+            if (state === null || state === 'default') delete merged[name]
+            else if (state === 'enabled' || state === 'disabled') merged[name] = state
+            else throw controlError('invalid-input', `invalid override state for ${name}: ${String(state)}`)
+          }
+          delete next.disabledBundles
+          if (Object.keys(merged).length === 0) delete next.bundleOverrides
+          else next.bundleOverrides = merged
+        }
+        if (payload.featureOverrides !== undefined) {
+          if (payload.featureOverrides === null || typeof payload.featureOverrides !== 'object' || Array.isArray(payload.featureOverrides)) {
+            throw controlError('invalid-input', 'featureOverrides must be an object')
+          }
+          const merged = { ...(current.featureOverrides ?? {}) }
+          for (const [id, state] of Object.entries(payload.featureOverrides)) {
+            if (!packIds.includes(id)) {
+              throw controlError('invalid-input', `not a switchable feature pack: ${id}`)
+            }
+            if (state === null || state === 'default') delete merged[id]
+            else if (state === 'enabled' || state === 'disabled') merged[id] = state
+            else throw controlError('invalid-input', `invalid override state for ${id}: ${String(state)}`)
+          }
+          if (Object.keys(merged).length === 0) delete next.featureOverrides
+          else next.featureOverrides = merged
+        }
+      } else {
+        // Legacy API compatibility: `{ disabledBundles: string[] }` treats the omitted
+        // switchable bundles as explicitly enabled and listed ones as explicitly disabled.
+        const requested = payload.disabledBundles
+        if (requested !== undefined && (!Array.isArray(requested) || requested.some(name => typeof name !== 'string' || !name))) {
+          throw controlError('invalid-input', 'disabledBundles must be a list of package names')
+        }
+        const unknown = (requested ?? []).filter(name => !SWITCHABLE_BUNDLES.includes(name))
+        if (unknown.length > 0) throw controlError('invalid-input', `not a switchable package: ${unknown.join(', ')}`)
+        const disabled = [...new Set(requested ?? [])]
+        const disabledSet = new Set(disabled)
+        const overrides = {}
+        for (const name of SWITCHABLE_BUNDLES) {
+          overrides[name] = disabledSet.has(name) ? 'disabled' : 'enabled'
+        }
+        if (disabled.length === 0) delete next.disabledBundles
+        else next.disabledBundles = disabled
+        next.bundleOverrides = overrides
+      }
     }
-    const unknown = (requested ?? []).filter(name => !SWITCHABLE_BUNDLES.includes(name))
-    if (unknown.length > 0) throw controlError('invalid-input', `not a switchable package: ${unknown.join(', ')}`)
-    const next = { ...rosterNow() }
-    const disabled = [...new Set(requested ?? [])]
-    if (disabled.length === 0) delete next.disabledBundles
-    else next.disabledBundles = disabled
+
     writeRoster(layout, next)
+    const actorHadHost = supervisor.status().some(host => host.member === actor.id && host.ready)
     const replaced = supervisor.invalidate()
-    audit.record(actor.id, 'capabilities.switch', { disabled })
-    log('capabilities', { disabled, replaced })
-    return { status: 200, body: { ...capabilityReport(layout), hostsReplaced: replaced } }
+    if (replaced > 0 && actorHadHost && typeof supervisor.warmup === 'function') {
+      void supervisor.warmup(actor.id)
+    }
+    audit.record(actor.id, 'capabilities.switch', {
+      ...(payload.resetDefaults === true ? { resetDefaults: true } : {}),
+      bundleOverrides: next.bundleOverrides ?? {},
+      featureOverrides: next.featureOverrides ?? {},
+    })
+    log('capabilities', {
+      bundleOverrides: next.bundleOverrides ?? {},
+      featureOverrides: next.featureOverrides ?? {},
+      replaced,
+    })
+    return {
+      status: 200,
+      body: {
+        ...capabilityReport(layout),
+        hostsReplaced: replaced,
+        memberHostRestarting: replaced > 0 && actorHadHost,
+      },
+    }
   }
 
   const listAudit = (actor, url) => {    assertAdministrator(actor)
@@ -475,6 +675,12 @@ export function createAdminApi(options) {
       else if (pathname === '/admin/model-catalog' && method === 'GET') result = { body: readModelCatalog(actor) }
       else if (pathname === '/admin/models/credential' && method === 'PUT') result = await setModelCredential(actor, request)
       else if (pathname === '/admin/models/credential' && method === 'DELETE') result = clearModelCredential(actor, url)
+      else if (pathname === '/admin/ocr' && method === 'GET') result = { body: readOcr(actor) }
+      else if (pathname === '/admin/ocr' && method === 'PUT') result = await writeOcr(actor, request)
+      else if (pathname === '/admin/ocr/credential' && method === 'PUT') result = await setOcrCredential(actor, request)
+      else if (pathname === '/admin/ocr/credential' && method === 'DELETE') result = clearOcrCredential(actor)
+      else if (pathname === '/admin/ocr/test' && method === 'POST') result = await testOcr(actor, request)
+      else if (pathname === '/admin/ocr/queue' && method === 'GET') result = { body: readOcrQueue(actor) }
       else if (pathname === '/admin/audit' && method === 'GET') result = { body: listAudit(actor, url) }
       else if (pathname === '/admin/capabilities' && method === 'GET') result = { body: readCapabilities(actor) }
       else if (pathname === '/admin/capabilities' && method === 'PUT') result = await writeCapabilities(actor, request)

@@ -14,6 +14,30 @@ export interface DefaultTemplate {
   readonly definition: ExpertDefinition;
 }
 
+/**
+ * Default expert templates gated behind the administrator `changqingyun-presets`
+ * feature-pack toggle (B8-003). Disabled by default so enterprise deployments
+ * only expose generic advisors unless explicitly enabled in `/admin`.
+ */
+export const OPTIONAL_DEFAULT_TEMPLATE_IDS: ReadonlySet<string> = new Set([
+  'changqingyun-product-advisor',
+  'expense-reimbursement-advisor',
+  'changqingyun-container-advisor',
+]);
+
+export function parseEnabledOptionalExperts(raw: string | undefined = process.env.WORKDSH_ENABLED_OPTIONAL_EXPERTS): ReadonlySet<string> {
+  if (!raw) return new Set();
+  return new Set(raw.split(',').map(item => item.trim()).filter(Boolean));
+}
+
+export function isDefaultTemplateEnabled(templateId: string, enabledOptional: ReadonlySet<string> = parseEnabledOptionalExperts()): boolean {
+  return !OPTIONAL_DEFAULT_TEMPLATE_IDS.has(templateId) || enabledOptional.has(templateId);
+}
+
+export function activeDefaultTemplates(enabledOptional: ReadonlySet<string> = parseEnabledOptionalExperts()): readonly DefaultTemplate[] {
+  return DEFAULT_TEMPLATES.filter(template => isDefaultTemplateEnabled(template.id, enabledOptional));
+}
+
 /** Catalog order for shipped defaults. Personal and enterprise homes share this list. */
 export const DEFAULT_TEMPLATE_ORDER: readonly string[] = [
   'changqingyun-product-advisor',

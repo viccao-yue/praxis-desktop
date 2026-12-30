@@ -16,7 +16,14 @@ import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { contentRevision } from 'workdsh-instance'
-import { doorComposition, instanceBundles, prepareMemberInstance, sharedProfileOf } from './instance.mjs'
+import {
+  doorComposition,
+  enabledOptionalExperts,
+  enabledOptionalSkills,
+  instanceBundles,
+  prepareMemberInstance,
+  sharedProfileOf,
+} from './instance.mjs'
 import { writeMemberHostLauncher } from './launcher.mjs'
 import { recoverFromFailedBoot, rememberWorkingComposition, toggleSignatureOf } from './plugins.mjs'
 
@@ -42,12 +49,21 @@ const STALE_DRAIN_MS = 2_000
  * @param host - one host record.
  * @param now - current time in ms, for the tests.
  */
-export function memberHostEnv(layout, home, baseEnv = process.env) {
+export function memberHostEnv(layout, home, baseEnv = process.env, extras = {}) {
   return {
     ...baseEnv,
     DSH_HOME: home,
     DSH_AGENTS_HOME: join(home, 'agents'),
-    WORKDSH_KNOWLEDGE_STORAGE_ROOT: layout.sharedKnowledge,
+    WORKDSH_ASSETS_SHARED_ROOT: layout.sharedAssets,
+    // Private member derived cache (chat uploads & `my` assets stay strictly member-private);
+    // `team` shared derived cache is passed separately via `WORKDSH_ASSETS_TEAM_CACHE_ROOT` (B7-003).
+    WORKDSH_ASSETS_CACHE_ROOT: join(home, 'assets-cache'),
+    WORKDSH_ASSETS_TEAM_CACHE_ROOT: layout.assetsCache,
+    // Optional built-in skill & expert preset gates projected by the front door (B8-003).
+    WORKDSH_ENABLED_OPTIONAL_SKILLS: enabledOptionalSkills(layout).join(','),
+    WORKDSH_ENABLED_OPTIONAL_EXPERTS: enabledOptionalExperts(layout).join(','),
+    ...(extras?.ocrProxyUrl ? { WORKDSH_OCR_PROXY_URL: extras.ocrProxyUrl } : {}),
+    ...(extras?.ocrProxyToken ? { WORKDSH_OCR_PROXY_TOKEN: extras.ocrProxyToken } : {}),
   }
 }
 
@@ -96,6 +112,7 @@ export function createSupervisor(options) {
   const portBase = options.portBase ?? 39_400
   const log = options.log ?? (() => {})
   const idleMs = Math.max(0, (options.idleMinutes ?? 15) * 60_000)
+  const getOcrProxy = typeof options.getOcrProxy === 'function' ? options.getOcrProxy : () => undefined
   /**
    * The supervisor's own state, per member:
    * `{ child, port, cookie, revision, lastUsed, ready, unary, streams, stale }`.
@@ -104,6 +121,8 @@ export function createSupervisor(options) {
    */
   const hosts = new Map()
   const starting = new Map()
+  const pendingWarmup = new Set()
+  const lastErrors = new Map()
   let nextPort = portBase
   let closing = false
 
@@ -144,9 +163,10 @@ export function createSupervisor(options) {
   }
   const revisionOf = memberId =>
     contentRevision(
-      // The bundles an organization actually runs, so switching one off is a
-      // deployment change like any other.
+      // The bundles and optional built-in feature packs an organization runs, so
+      // toggling any of them in `/admin` immediately triggers Host rotation.
       instanceBundles(layout).join('\n'),
+      `skills=${enabledOptionalSkills(layout).join(',')}\nexperts=${enabledOptionalExperts(layout).join(',')}`,
       doorComposition(layout, memberId),
       `${installation.anchor}\n${lockText()}`,
       sharedProfileText(sharedProfileOf(layout)),
@@ -179,14 +199,18 @@ export function createSupervisor(options) {
   const stop = memberId => {
     const host = hosts.get(memberId)
     hosts.delete(memberId)
-    if (host === undefined) return
-    host.ready = false
-    try {
-      host.child.kill()
-    } catch {
-      // Already gone.
+    if (host !== undefined) {
+      host.ready = false
+      try {
+        host.child.kill()
+      } catch {
+        // Already gone.
+      }
+      log('stop', { member: memberId, port: host.port })
     }
-    log('stop', { member: memberId, port: host.port })
+    if (!closing && pendingWarmup.delete(memberId)) {
+      queueMicrotask(() => { void startWarmup(memberId) })
+    }
   }
 
   /**
@@ -249,7 +273,7 @@ export function createSupervisor(options) {
       // A member's tools run in that member's own home, never the deployment's.
       cwd: home,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: memberHostEnv(layout, home),
+      env: memberHostEnv(layout, home, process.env, getOcrProxy()),
     })
     const host = { child, port, cookie: undefined, revision: revisionOf(memberId), lastUsed: Date.now(), ready: false, unary: 0, streams: 0, stale: false, staleSince: 0 }
     hosts.set(memberId, host)
@@ -361,8 +385,16 @@ export function createSupervisor(options) {
     }
     const pending = starting.get(memberId)
     if (pending === undefined) {
+      lastErrors.delete(memberId)
       const startingPromise = spawnWithBreaker(memberId)
-        .then(host => lease(host))
+        .then(host => {
+          lastErrors.delete(memberId)
+          return lease(host)
+        })
+        .catch(error => {
+          lastErrors.set(memberId, { at: Date.now(), message: String(error?.message ?? error) })
+          throw error
+        })
         .finally(() => starting.delete(memberId))
       starting.set(memberId, startingPromise)
       return startingPromise
@@ -407,8 +439,63 @@ export function createSupervisor(options) {
 
   const shutdown = () => {
     closing = true
+    pendingWarmup.clear()
     clearInterval(timer)
     for (const memberId of [...hosts.keys()]) stop(memberId)
+  }
+
+  const isReady = memberId => {
+    const host = hosts.get(memberId)
+    return host !== undefined && host.ready === true && host.stale !== true
+  }
+
+  const startWarmup = async memberId => {
+    if (closing || isReady(memberId)) return false
+    try {
+      const target = await ensure(memberId)
+      target.release()
+      return true
+    } catch (error) {
+      log('warmup-failed', { member: memberId, error: String(error?.message ?? error) })
+      return false
+    }
+  }
+
+  /**
+   * Ensure a member host boots in the background without blocking the caller.
+   *
+   * If a stale host is still draining before `sweep` stops it, defer startup until
+   * `stop()` clears the stale slot so warmup always spawns the fresh revision.
+   */
+  const warmup = memberId => {
+    if (closing) return Promise.resolve(false)
+    const host = hosts.get(memberId)
+    if (host !== undefined && host.ready === true && host.stale !== true) return Promise.resolve(false)
+    if (host !== undefined && host.stale === true) {
+      pendingWarmup.add(memberId)
+      setTimeout(sweep, 0).unref()
+      return Promise.resolve(true)
+    }
+    void startWarmup(memberId)
+    return Promise.resolve(true)
+  }
+
+  const memberState = memberId => {
+    const host = hosts.get(memberId)
+    if (host !== undefined) {
+      if (host.stale === true) {
+        return { phase: 'restarting', port: host.port, revision: host.revision }
+      }
+      if (host.ready === true) {
+        return { phase: 'ready', port: host.port, revision: host.revision }
+      }
+      return { phase: 'starting', port: host.port, revision: host.revision }
+    }
+    if (pendingWarmup.has(memberId)) return { phase: 'restarting' }
+    if (starting.has(memberId)) return { phase: 'starting' }
+    const failure = lastErrors.get(memberId)
+    if (failure !== undefined) return { phase: 'error', error: failure.message, at: failure.at }
+    return { phase: 'stopped' }
   }
 
   /**
@@ -444,6 +531,9 @@ export function createSupervisor(options) {
     stop,
     shutdown,
     invalidate,
+    isReady,
+    warmup,
+    memberState,
     idleMs,
     revision: revisionOf,
     status: () => [...hosts].map(([memberId, host]) => ({ member: memberId, port: host.port, ready: host.ready, revision: host.revision, stale: host.stale === true, unary: host.unary, streams: host.streams })),

@@ -1,0 +1,7 @@
+# Shared product defaults for Chat display (工作步骤展示 / 性能与用量).
+# Seeded once into the writable layer of every Home (Desktop) and of the shared
+# profile (Web), so enterprise users start in 简洁 mode while Settings edits keep winning.
+- id: ui-chat
+  config:
+    transcriptView: compact
+    performanceUsage: compact

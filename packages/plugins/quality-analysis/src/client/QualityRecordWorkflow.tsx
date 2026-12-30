@@ -68,7 +68,7 @@ function Workflow(props:QualityRecordWorkflowProps){
    const confirmed=await props.client.get(record.id,controller.signal);controller.signal.throwIfAborted();
    if(confirmed.generation!==config.generation||confirmed.configuration?.sourceSnapshotId!==config.sourceSnapshotId)throw Error('changed-data');
    updated(confirmed);setConfiguration(config);setLoading(false);
-   try{setSavedOfficeChoice(undefined);const choice=await qualitySourceLibraryChoice(config.inspections,id=>props.management.list(id),controller.signal,next=>{controller.signal.throwIfAborted();setSavedOfficeChoice(next);});controller.signal.throwIfAborted();setSourceChoice(previous=>previous?.assetId===choice?.assetId&&previous?.revisionId===choice?.revisionId&&previous?.title===choice?.title?previous:choice);}
+   try{setSavedOfficeChoice(undefined);const choice=await qualitySourceLibraryChoice(config.inspections,id=>props.management.list(id) as Promise<any>,controller.signal,next=>{controller.signal.throwIfAborted();setSavedOfficeChoice(next);});controller.signal.throwIfAborted();setSourceChoice(previous=>previous?.assetId===choice?.assetId&&previous?.revisionId===choice?.revisionId&&previous?.title===choice?.title?previous:choice);}
    catch{controller.signal.throwIfAborted();}
   })().catch(()=>{if(!controller.signal.aborted)setLoadError('检验文件暂时无法读取，请重试。');}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
   return()=>controller.abort();
@@ -85,7 +85,7 @@ function Workflow(props:QualityRecordWorkflowProps){
     current.inspections.provenance?.assetId!==saved.assetId||!current.inspections.format||
     current.inspections.provenance.revisionId===saved.revisionId)return;
    let latest:QualityLibraryChoice|undefined;
-   await qualitySourceLibraryChoice(current.inspections,id=>props.management.list(id),signal,choice=>{latest=choice;});signal.throwIfAborted();
+   await qualitySourceLibraryChoice(current.inspections,id=>props.management.list(id) as Promise<any>,signal,choice=>{latest=choice;});signal.throwIfAborted();
    if(!latest)return;
    const confirmed=await props.client.get(record.id,signal);signal.throwIfAborted();
    if(confirmed.generation!==generation||confirmed.configuration?.sourceSnapshotId!==snapshot)return;

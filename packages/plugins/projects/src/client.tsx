@@ -57,10 +57,10 @@ export function apply(ctx: Context): void {
       if (!response.ok || !result?.ok) throw new Error(result?.error?.message ?? `任务选择同步失败（${response.status}）`);
     };
     const selectedAssetIds = new Set(validated.filter(row => row.kind === 'asset').map(row => row.id)), assets = snapshot.assets.filter(row => selectedAssetIds.has(row.id));
-    if (assets.length) await invoke('/api/workdsh-library', 'set-task-selection', { sessionId: id, nodeIds: assets.map(row => row.nodeId) });
+    if (assets.length) await invoke('/api/workdsh-assets', 'set-task-selection', { sessionId: id, nodeIds: assets.map(row => row.nodeId) });
     const connectors = snapshot.config.capabilities.filter(row => row.kind === 'connector').map(row => row.id);
     if (connectors.length) await invoke('/api/workdsh-connectors', 'set-selection', { sessionId: id, connectorIds: connectors });
-    const visibleReferences = validated.map(row => row.kind==='skill'?`/${row.id}`:`${row.kind === 'asset' ? '@资料库' : '@协同空间'}/${row.label}`).join(' ');
+    const visibleReferences = validated.map(row => row.kind==='skill'?`/${row.id}`:`${row.kind === 'asset' ? '@资料' : '@协同空间'}/${row.label}`).join(' ');
     // alpha.2: scopes only borrow retained generations, so hold an owned reference across
     // the shared initial open and the send, releasing it on every path. Session scopes
     // expose services through get(); property access needs an inject accessor those contexts never get.
@@ -128,11 +128,11 @@ export function apply(ctx: Context): void {
       const binding=sessions.binding(sessionId);if(!binding)throw new Error('协同空间会话尚未就绪');
       return {management,startExpert,controller:ctx.inputTriggers.sessionOf(binding.ctx),
         mountChrome:(anchor:(element:HTMLDivElement|null)=>void)=>{
-          const disposers=[ctx.slots.register({name:'conversation.input.left',id:'workdsh-connectors-picker',priority:-20},()=>null),ctx.slots.register({name:'conversation.input.left',id:'workdsh-library-picker',priority:-20},()=>null),ctx.slots.register({name:'conversation.input.dock',id:'workdsh-project-selection-chips'},()=> <div style={{width:'100%',maxWidth:'var(--dsh-composer-card-max-width)',margin:'0 auto',boxSizing:'border-box'}} ref={anchor}/>)];
+          const disposers=[ctx.slots.register({name:'conversation.input.left',id:'workdsh-connectors-picker',priority:-20},()=>null),ctx.slots.register({name:'conversation.input.left',id:'workdsh-assets-picker',priority:-20},()=>null),ctx.slots.register({name:'conversation.input.dock',id:'workdsh-project-selection-chips'},()=> <div style={{width:'100%',maxWidth:'var(--dsh-composer-card-max-width)',margin:'0 auto',boxSizing:'border-box'}} ref={anchor}/>)];
           return()=>{for(const dispose of disposers.reverse())dispose()};
         },
         mountMenu:(anchor:(element:HTMLDivElement|null)=>void)=>ctx.slots.register({name:'conversation.input.overlay',id:'slash-menu',priority:-20},()=> <div ref={anchor}/>),
-        insertAsset:(snapshot:ProjectSnapshot,id:string)=>{const asset=snapshot.assets.find(x=>x.id===id);if(!asset)return false;const input=ctx.conversation.input.for(binding.ctx);const state=input.state.getSnapshot();return binding.ctx.bail(binding.ctx,'slash/input-insert-reference',{reference:{source:'workdsh-library',ref:encodeURIComponent(JSON.stringify({assetId:asset.assetId,revisionId:asset.revisionId,nodeId:asset.nodeId,name:asset.name,kind:asset.kind,sessionId:String(sessionId)} satisfies LibraryComposerReference)),label:asset.name,appearance:'file',clipboardText:`@资料库/${asset.name}`},span:{start:state.draft.length,end:state.draft.length,draftRev:state.draftRev}})===true},
+        insertAsset:(snapshot:ProjectSnapshot,id:string)=>{const asset=snapshot.assets.find(x=>x.id===id);if(!asset)return false;const input=ctx.conversation.input.for(binding.ctx);const state=input.state.getSnapshot();return binding.ctx.bail(binding.ctx,'slash/input-insert-reference',{reference:{source:'workdsh-library',ref:encodeURIComponent(JSON.stringify({assetId:asset.assetId,revisionId:asset.revisionId,nodeId:asset.nodeId,name:asset.name,kind:asset.kind,sessionId:String(sessionId)} satisfies LibraryComposerReference)),label:asset.name,appearance:'file',clipboardText:`@资料/${asset.name}`},span:{start:state.draft.length,end:state.draft.length,draftRev:state.draftRev}})===true},
       };
     },
   },ProjectConversationMenu));

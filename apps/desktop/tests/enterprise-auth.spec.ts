@@ -278,7 +278,7 @@ describe('Desktop Main enterprise authority', () => {
     expect((await fetch(`${bridge.url}/api/member/tooling`, { headers: { ...headers, Origin: 'https://evil.test' } })).status).toBe(403);
     expect(JSON.stringify(login)).not.toContain(token);
   });
-  it('relays plugin archive bytes with Main-owned authentication and rejects other archive routes', async () => {
+  it('downloads plugin archives directly from Main with Bearer auth and keeps archive routes off the local bridge', async () => {
     const archive = Buffer.from('plugin-archive-bytes');
     const calls: Array<{ path: string; authorization: string | null }> = [];
     const request = (async (url: string | URL | Request, init?: RequestInit) => {
@@ -287,19 +287,23 @@ describe('Desktop Main enterprise authority', () => {
         calls.push({ path, authorization: new Headers(init?.headers).get('Authorization') });
         return new Response(archive, { status: 200, headers: { 'Content-Type': 'application/octet-stream' } });
       }
+      if (path === '/api/member/tooling/plugins/huge-pack/archive') {
+        return new Response(archive, {
+          status: 200,
+          headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(65 * 1024 * 1024) },
+        });
+      }
       return path.endsWith('/login') ? json({ token, member: actor }) : json(actor);
     }) as typeof fetch;
     const login = await EnterpriseLogin.login('https://company.test', actor.email, 'password', request);
     bridge = await startEnterpriseAuthority(login, 'device-a', () => {}, () => {});
     const headers = { Authorization: `Bearer ${bridge.key}` };
-    const response = await fetch(`${bridge.url}/api/member/tooling/plugins/acme-notes/archive`, { headers });
-    expect(response.status).toBe(200);
-    expect(Buffer.from(await response.arrayBuffer())).toEqual(archive);
+    // Local bridge must not expose an unnecessary binary download proxy.
+    expect((await fetch(`${bridge.url}/api/member/tooling/plugins/acme-notes/archive`, { headers })).status).toBe(404);
+    const downloaded = await login.downloadPluginArchive('acme-notes');
+    expect(Buffer.from(downloaded)).toEqual(archive);
     expect(calls).toEqual([{ path: '/api/member/tooling/plugins/acme-notes/archive', authorization: `Bearer ${token}` }]);
-    expect((await fetch(`${bridge.url}/api/member/tooling/plugins/acme-notes/archive?x=1`, { headers })).status).toBe(404);
-    expect((await fetch(`${bridge.url}/api/member/tooling/plugins/../archive`, { headers })).status).toBe(404);
-    expect((await fetch(`${bridge.url}/api/member/tooling/plugins/acme-notes/archive`, { method: 'POST', headers })).status).toBe(404);
-    expect((await fetch(`${bridge.url}/api/member/tooling/plugins/acme-notes/archive`, { headers: { ...headers, Origin: 'https://evil.test' } })).status).toBe(403);
+    await expect(login.downloadPluginArchive('huge-pack')).rejects.toThrow('企业插件包过大');
     expect(JSON.stringify(login)).not.toContain(token);
   });
  });

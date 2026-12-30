@@ -42,7 +42,7 @@ const server = await build({
   sourcemap: false,
   legalComments: 'none',
   external: [],
-  // 内联的 CJS 依赖在 ESM 产物里的动态 require（node 内建）桥接到 createRequire，
+  // 内联的 CJS 依赖（`workdsh-asset-core` → exceljs / jszip 等）在 ESM 产物里的动态 require 桥接到 createRequire。
   // 否则运行时抛 `Dynamic require of "crypto" is not supported`。
   banner: {
     js: "import { createRequire as __owCreateRequire } from 'node:module';\nconst require = __owCreateRequire(import.meta.url);",

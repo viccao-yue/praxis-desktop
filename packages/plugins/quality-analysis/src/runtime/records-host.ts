@@ -18,7 +18,7 @@ export function mountQualityRecordsHost(ctx:Context,artifacts?:Pick<QualityArtif
   const identity=ctx.get('workdshIdentity') as IdentityService|undefined;
   const connection=ctx.get('connection') as HostConnectionHandle|undefined;
   if(!storage||!identity||!connection)throw new Error('quality/host/services-unavailable');
-  const reports=ctx.get('workdshLibrary') as Pick<LibraryService,'importAsset'|'readOriginal'|'saveOriginalRevision'|'list'|'readContentDraft'|'saveContentDraft'|'archiveContentDraft'>|undefined;
+  const reports=(ctx.get('workdshLibrary') ?? inputs?.library) as Pick<LibraryService,'importAsset'|'readOriginal'|'saveOriginalRevision'|'list'|'readContentDraft'|'saveContentDraft'|'archiveContentDraft'>|undefined;
   const service=new QualityAnalysisRunService(storage,identity,artifacts);
   const ai=createQualityAiTools(ctx,service,storage,identity,analysis,reports);
   if(ctx.get('tools'))registerQualityAiTools(ctx,ai);

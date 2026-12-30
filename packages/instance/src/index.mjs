@@ -51,4 +51,21 @@ export {
   writeModelPolicy,
 } from './models.mjs'
 
+export {
+  DEFAULT_OCR_OPTIONS,
+  OCR_DEFAULT_CREDENTIAL_REF,
+  OCR_POLICY_FILE,
+  OCR_PRIORITY_CHAT,
+  OCR_PRIORITY_INGEST,
+  OCR_PRIORITY_MANUAL,
+  OCR_PROVIDERS,
+  createPaddleOcrClient,
+  createPriorityOcrQueue,
+  emptyOcrPolicy,
+  normalizeOcrPolicy,
+  ocrPolicyFingerprint,
+  readOcrPolicy,
+  writeOcrPolicy,
+} from './ocr.mjs'
+
 export { REVISION_FILES, contentRevision, instanceRevision, profileRevision } from './revision.mjs'

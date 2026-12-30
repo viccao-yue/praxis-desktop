@@ -20,6 +20,7 @@
  * (`scripts/start.mjs` + `bootstrap.mjs`), because an anonymous page that grants
  * ownership is a race, not an installation step.
  */
+import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { parseCookies, serializeCookie } from './cookie.mjs'
 import { adminConsolePage } from './admin-console.mjs'
@@ -44,6 +45,7 @@ import {
 import { forwardHttp, forwardUpgrade } from './proxy.mjs'
 import { COMPOSITION, MEMBER_BUNDLES } from './composition.mjs'
 import { capabilityReport } from './instance.mjs'
+import { createOcrProxy } from './ocr-proxy.mjs'
 import { listSnapshots, profileDigestOf, readBreaker } from './plugins.mjs'
 
 const PAGE_STYLE = `
@@ -55,8 +57,12 @@ p.sub{margin:0 0 1.4rem;color:#93a0b8;font-size:.9rem}
 label{display:block;margin:.9rem 0 .3rem;font-size:.85rem;color:#93a0b8}
 input,select,button{width:100%;box-sizing:border-box;padding:.6rem .7rem;border-radius:9px;border:1px solid #2a3040;background:#0f1115;color:inherit;font:inherit}
 button{margin-top:1.3rem;background:#2f6fed;border-color:#2f6fed;font-weight:600;cursor:pointer}
+button:disabled{opacity:.65;cursor:wait}
 #error{min-height:1.3rem;margin-top:.8rem;color:#ff8a8a;font-size:.85rem;white-space:pre-wrap}
 p.note{margin:1rem 0 0;color:#7d8798;font-size:.8rem}
+.boot-status{display:flex;align-items:center;gap:.65rem;margin:1rem 0 .4rem;padding:.75rem .9rem;border:1px solid #222839;border-radius:10px;background:#0f1115;font-size:.88rem;color:#cfd8ea}
+.boot-spinner{width:16px;height:16px;border-radius:50%;border:2px solid #2f6fed44;border-top-color:#6ca0ff;flex:none;animation:boot-spin .85s linear infinite}
+@keyframes boot-spin{to{transform:rotate(360deg)}}
 `
 
 /**
@@ -68,6 +74,31 @@ p.note{margin:1rem 0 0;color:#7d8798;font-size:.8rem}
  */
 const PENDING_ALLOWED = new Set(['/password', '/logout', '/whoami', '/health'])
 
+const NO_STORE = { 'cache-control': 'no-store' }
+
+/** Allow only same-origin relative application paths for post-login return. */
+export function safeNextPath(raw) {
+  if (typeof raw !== 'string') return '/'
+  const trimmed = raw.trim()
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return '/'
+  if (/[\r\n\u0000]/.test(trimmed)) return '/'
+  try {
+    const parsed = new URL(trimmed, 'http://front.door')
+    if (parsed.origin !== 'http://front.door') return '/'
+    if (
+      parsed.pathname === '/login' ||
+      parsed.pathname === '/logout' ||
+      parsed.pathname === '/password' ||
+      parsed.pathname.startsWith('/api/')
+    ) {
+      return '/'
+    }
+    return `${parsed.pathname}${parsed.search}`
+  } catch {
+    return '/'
+  }
+}
+
 const loginPage = (organization, message) => `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>登录 — ${escapeHtml(organization)}</title><style>${PAGE_STYLE}</style></head><body>
@@ -77,7 +108,7 @@ const loginPage = (organization, message) => `<!doctype html>
 <input id="memberId" name="memberId" required autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="如 李三 或 xiaochen">
 <label for="secret">口令</label>
 <input id="secret" name="secret" type="password" autocomplete="current-password" required>
-<button type="submit">进入</button><div id="error" role="alert">${escapeHtml(message ?? '')}</div>
+<button type="submit" id="loginSubmit">进入</button><div id="error" role="alert">${escapeHtml(message ?? '')}</div>
 </form>
 <p class="note">首次登录请使用启动控制台（或管理员）签发的一次性口令。设定自己的密码之后，该口令立即作废。</p>
 <p class="note">每个成员拥有独立的进程与主目录；组织看不到任何人的会话。</p>
@@ -86,10 +117,26 @@ const loginPage = (organization, message) => `<!doctype html>
 document.getElementById('login').addEventListener('submit', async event => {
   event.preventDefault()
   const form = new FormData(event.currentTarget)
-  const response = await fetch('/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ memberId: form.get('memberId'), secret: form.get('secret') }) })
-  const body = await response.json().catch(() => ({}))
-  if (response.ok) { location.replace(body.redirect || '/'); return }
-  document.getElementById('error').textContent = body.message ?? '登录失败'
+  const button = document.getElementById('loginSubmit')
+  const errorBox = document.getElementById('error')
+  const next = new URLSearchParams(location.search).get('next') || undefined
+  errorBox.textContent = ''
+  button.disabled = true
+  button.textContent = '正在登录…'
+  try {
+    const response = await fetch('/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ memberId: form.get('memberId'), secret: form.get('secret'), next }) })
+    const body = await response.json().catch(() => ({}))
+    if (response.ok) {
+      button.textContent = '登录成功，正在进入工作台…'
+      location.replace(body.redirect || '/')
+      return
+    }
+    errorBox.textContent = body.message ?? '登录失败'
+  } catch {
+    errorBox.textContent = '网络连接失败，请稍后重试'
+  }
+  button.disabled = false
+  button.textContent = '进入'
 })
 </script></body></html>`
 
@@ -142,6 +189,82 @@ const noticePage = (title, message, status = 200) => `<!doctype html>
 <main><h1>${escapeHtml(title)}</h1><p class="sub">${escapeHtml(message)}</p><p class="note"><a href="/login" style="color:#8fb6ff">回到登录</a></p></main>
 </body></html>`
 
+/**
+ * Front-door waiting page served directly by this process when a browser navigates
+ * to `/` before the member's Host process has finished cold-starting or restarting.
+ * Never modifies official DSH HTML documents (B1-009 / B6-001).
+ */
+const hostBootingPage = (organization, member) => `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>正在启动工作台 — ${escapeHtml(organization)}</title><style>${PAGE_STYLE}</style></head><body>
+<main data-praxis-host-booting="true">
+<h1>正在启动工作台</h1>
+<p class="sub">正在为 <strong>${escapeHtml(member.name ? `${member.name} (${member.id})` : member.id)}</strong> 准备专属工作台服务，首次启动或模型配置变更后通常需要 15–40 秒，就绪后会自动进入。</p>
+<div class="boot-status" role="status"><span class="boot-spinner" id="bootSpinner" aria-hidden="true"></span><span id="bootText">正在启动工作台服务…</span></div>
+<div id="error" role="alert"></div>
+<button type="button" id="bootRetry" hidden>重新尝试</button>
+<p class="note">无需反复刷新页面；服务准备完成后会自动跳转。</p>
+</main>
+<script>
+(() => {
+  const startedAt = Date.now()
+  const textEl = document.getElementById('bootText')
+  const spinnerEl = document.getElementById('bootSpinner')
+  const errorEl = document.getElementById('error')
+  const retryBtn = document.getElementById('bootRetry')
+  retryBtn.addEventListener('click', () => location.reload())
+  let stopped = false
+  const poll = async () => {
+    if (stopped) return
+    const elapsed = Math.max(1, Math.floor((Date.now() - startedAt) / 1000))
+    try {
+      const res = await fetch('/whoami', { credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } })
+      if (res.status === 401 || res.status === 403) {
+        stopped = true
+        location.replace('/login')
+        return
+      }
+      if (res.ok) {
+        const body = await res.json().catch(() => ({}))
+        const hs = body.hostState
+        const memberId = body.member?.id || body.id
+        const row = Array.isArray(body.hosts) ? body.hosts.find(h => h.member === memberId) : undefined
+        const phase = hs?.phase ?? (row ? (row.stale ? 'restarting' : (row.ready ? 'ready' : 'starting')) : 'starting')
+        if (phase === 'ready') {
+          stopped = true
+          textEl.textContent = '工作台已就绪，正在进入…'
+          location.replace(location.href)
+          return
+        }
+        if (phase === 'error') {
+          stopped = true
+          spinnerEl.hidden = true
+          textEl.textContent = '工作台启动失败'
+          errorEl.textContent = hs?.error || '成员服务未能正常启动，请点击重试或联系管理员。'
+          retryBtn.hidden = false
+          return
+        }
+        textEl.textContent = phase === 'restarting'
+          ? '正在重启工作台服务以加载最新配置（已等待 ' + elapsed + ' 秒）…'
+          : '正在启动工作台服务（已等待 ' + elapsed + ' 秒）…'
+      }
+    } catch {
+      textEl.textContent = '正在等待服务响应（已等待 ' + elapsed + ' 秒）…'
+    }
+    if (!stopped) setTimeout(poll, 1200)
+  }
+  setTimeout(poll, 600)
+})()
+</script></body></html>`
+
+function isBrowserDocumentNavigation(request) {
+  const accept = String(request?.headers?.accept ?? '').toLowerCase()
+  if (!accept.includes('text/html')) return false
+  const dest = String(request?.headers?.['sec-fetch-dest'] ?? '').toLowerCase()
+  if (dest !== '' && dest !== 'document') return false
+  return true
+}
+
 const isSecureRequest = (request, setting) => {
   if (setting === true) return true
   if (setting === false) return false
@@ -162,8 +285,10 @@ export function createFrontDoor(options) {
   const { layout, sessions, supervisor } = options
   const logLine = options.log ?? (() => {})
   const audit = options.audit ?? { record: () => {}, read: () => [] }
-  const admin = options.admin ?? createAdminApi({ layout, sessions, supervisor, audit, log: logLine })
+  const ocrProxy = options.ocrProxy ?? createOcrProxy({ layout, log: logLine })
+  const admin = options.admin ?? createAdminApi({ layout, sessions, supervisor, audit, ocrProxy, log: logLine })
   const secureCookie = options.secureCookie
+  const bootId = typeof options.bootId === 'string' && options.bootId ? options.bootId : randomUUID()
 
   const cookieFor = (token, maxAge, request) => serializeCookie(MEMBER_COOKIE, token, {
     maxAge,
@@ -219,6 +344,7 @@ export function createFrontDoor(options) {
       const roster = readRoster(layout)
       json(response, 200, {
         ok: true,
+        bootId,
         organization: roster.id,
         initialized: isInitialized(roster),
         hosts: supervisor.status(),
@@ -230,26 +356,32 @@ export function createFrontDoor(options) {
           latestSnapshot: listSnapshots(layout)[0]?.id ?? null,
           breaker: readBreaker(layout)?.digest ?? null,
         },
-      })
+      }, NO_STORE)
       return true
     }
 
     if (url.pathname === '/whoami') {
       if (member === undefined) {
-        json(response, 401, { error: 'not-signed-in' })
+        json(response, 401, { error: 'not-signed-in', bootId }, NO_STORE)
+        return true
+      }
+      if (member.state !== 'active') {
+        json(response, 403, { error: 'suspended', bootId }, NO_STORE)
         return true
       }
       json(response, 200, {
+        bootId,
         member: publicMember(member),
         organization: organizationId(),
         hosts: supervisor.status(),
+        ...(typeof supervisor.memberState === 'function' ? { hostState: supervisor.memberState(member.id) } : {}),
         // The shell reads this to decide how much workspace UI it may show; see
         // `apps/web/src/policy.mjs` for the matching refusal.
         workspaces: 'single',
         // A pending account is signed in but confined; a client that asks can say
         // why instead of rendering a wall of 403s.
         passwordChangeRequired: isPending(member),
-      })
+      }, NO_STORE)
       return true
     }
 
@@ -269,7 +401,7 @@ export function createFrontDoor(options) {
           return true
         }
         if (member !== undefined) {
-          redirect(response, '/')
+          redirect(response, safeNextPath(url.searchParams.get('next')))
           return true
         }
         html(response, 200, loginPage(roster.id))
@@ -311,7 +443,7 @@ export function createFrontDoor(options) {
       json(
         response,
         200,
-        { member: publicMember(opened.member), redirect: opened.pendingActivation === true ? '/password' : '/' },
+        { member: publicMember(opened.member), redirect: opened.pendingActivation === true ? '/password' : safeNextPath(body.value?.next) },
         { 'set-cookie': cookieFor(opened.token, maxAge, request) },
       )
       return true
@@ -423,6 +555,11 @@ export function createFrontDoor(options) {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? '/', 'http://front.door')
     try {
+      // Loopback internal OCR queue proxy authenticated strictly by per-boot host token (B7-003).
+      if (url.pathname.startsWith('/_internal/ocr/')) {
+        await ocrProxy.handleInternal(request, response, url)
+        return
+      }
       const member = memberOf(request)
       if (await controlPlane(request, response, url, member)) return
 
@@ -480,6 +617,22 @@ export function createFrontDoor(options) {
           })
           return
         }
+      }
+
+      // When a browser navigates directly to `/` while the member's Host has not
+      // finished cold-starting or restarting, answer immediately with the front
+      // door's own waiting page and warm up the Host in the background (B6-001).
+      if (
+        (request.method ?? 'GET') === 'GET' &&
+        url.pathname === '/' &&
+        isBrowserDocumentNavigation(request) &&
+        typeof supervisor.isReady === 'function' &&
+        typeof supervisor.warmup === 'function' &&
+        !supervisor.isReady(member.id)
+      ) {
+        void supervisor.warmup(member.id)
+        html(response, 200, hostBootingPage(organizationId(), publicMember(member)), NO_STORE)
+        return
       }
 
       const target = await supervisor.ensure(member.id)
@@ -540,5 +693,6 @@ export function createFrontDoor(options) {
     }
   })
 
+  server.ocrProxy = ocrProxy
   return server
 }

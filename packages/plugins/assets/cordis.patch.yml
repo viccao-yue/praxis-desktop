@@ -1,0 +1,19 @@
+# Replace official attachment-local by disabling the default row and inserting
+# KaiwuAttachmentStore (`workdsh-plugin-assets/attachment`), which subclasses
+# LocalAttachmentStore and provides the exact `attachments` Cordis service
+# (zero official source modification; Cordis patch rows treat `name:` on an
+# existing `id` as an assertion rather than a rename).
+- id: attachment-local
+  disabled: true
+# Permanently disable official LibreOffice-backed OfficeKit & Office skills
+# (conflict with kaiwu asset/writing pipelines; preset `tool-office` rows are
+# disabled by `scripts/praxis/patch-disable-tool-office.mjs`).
+- id: office-kit
+  disabled: true
+- id: skill-office
+  disabled: true
+- insert:
+    - id: workdsh-attachment-local
+      name: workdsh-plugin-assets/attachment
+    - id: workdsh-assets
+      name: workdsh-plugin-assets

@@ -45,7 +45,22 @@ test('Web boots the Desktop composition minus the Desktop-only entry point', () 
   for (const name of composition.desktopOnlyBundles) assert.ok(!bundles.includes(name), `${name} must not reach a member host`)
   // Order is the patch-chain order, so it is part of the contract.
   assert.deepEqual(bundles.slice(0, 2), ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'])
-  assert.deepEqual(bundles.slice(-1), ['@deepseek-ai/dsh-experimental-auto-review'])
+  // Optional, default-disabled and retired declarations stay internally consistent (B8-001/B8-002).
+  for (const name of composition.optionalBundles) {
+    assert.ok(bundles.includes(name), `optional bundle ${name} must be in memberBundles`)
+    assert.ok(!composition.officialBundles.includes(name), `official bundle ${name} cannot be optional`)
+  }
+  for (const name of Object.keys(composition.catalogPackages)) {
+    assert.ok(composition.optionalBundles.includes(name), `catalog package ${name} must be optional`)
+  }
+  for (const name of composition.defaultDisabledBundles) {
+    assert.ok(composition.optionalBundles.includes(name), `defaultDisabledBundle ${name} must be optional`)
+  }
+  for (const name of composition.retiredBundles) {
+    assert.ok(!bundles.includes(name), `retired bundle ${name} must not remain in memberBundles`)
+  }
+  const activeByDefault = bundles.filter(name => !composition.defaultDisabledBundles.includes(name))
+  assert.equal(activeByDefault.length, 11, `expected 11 default-active bundles, got ${activeByDefault.join(', ')}`)
 })
 
 test('the composition names the same DSH version as the locked upstream release', () => {

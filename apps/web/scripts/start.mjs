@@ -154,12 +154,14 @@ if (seeded !== undefined) {
 }
 
 const sessions = createMemberLoginSessions({ rosterOf: () => readRoster(layout) })
+let ocrProxyEnv = undefined
 const supervisor = createSupervisor({
   layout,
   installation,
   cwd: repositoryRoot,
   idleMinutes,
   portBase: options.hostPort,
+  getOcrProxy: () => ocrProxyEnv,
   log,
 })
 const frontDoor = createFrontDoor({
@@ -179,6 +181,14 @@ const watcher = createCompositionWatcher({ layout, audit, log, supervisor })
 const origin = `http://${options.bind.includes(':') ? `[${options.bind}]` : options.bind}:${String(options.port)}`
 
 frontDoor.listen(options.port, options.bind, () => {
+  const boundAddress = frontDoor.address()
+  const actualPort = typeof boundAddress === 'object' && boundAddress ? boundAddress.port : options.port
+  if (frontDoor.ocrProxy?.token) {
+    ocrProxyEnv = {
+      ocrProxyUrl: `http://127.0.0.1:${String(actualPort)}`,
+      ocrProxyToken: frontDoor.ocrProxy.token,
+    }
+  }
   const owner = ownerOf(roster)
   const pending = roster.members.filter(member => isPending(member))
   const lines = [

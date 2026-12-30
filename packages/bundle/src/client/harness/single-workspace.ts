@@ -14,6 +14,8 @@
  *     workspace) — the add button would end in the door's `403`;
  *   - the single workspace row, so the session list reads directly under the
  *     search row;
+ *   - the composer's top workspace selector chip (and collapses the top row
+ *     when neither a summoned digital employee nor any hero option renders);
  *   - the fixed directory-picker row is disabled in the profile instead.
  *
  * The search field is NOT hidden: it renders inside the same header row and
@@ -31,7 +33,14 @@ const STYLE = `
 html[data-workdsh-workspaces='single'] [data-sidebar-workspace-header] [class*='sectionLabel'],
 html[data-workdsh-workspaces='single'] [data-sidebar-workspace-header] [class*='headerActions'],
 html[data-workdsh-workspaces='single'] [data-row-key^='workspace:'],
-html[data-workdsh-workspaces='single'] button[data-row-key^='overflow:'] { display: none !important }
+html[data-workdsh-workspaces='single'] button[data-row-key^='overflow:'],
+html[data-workdsh-workspaces='single'] [class*='_heroWorkspaceRow'] > button[class*='_workspace'],
+html[data-workdsh-workspaces='single'] [data-slot='conversation.hero.workspace'] { display: none !important }
+/* Collapse the top hero row on Web when nothing visible (such as a summoned digital employee
+   or hero option) renders inside it, avoiding an empty gap above the composer. */
+html[data-workdsh-workspaces='single'] [class*='_heroWorkspaceRow']:not(:has([data-praxis-summoned-expert])):not(:has([data-slot='conversation.hero.options'] > *)) {
+  display: none !important;
+}
 /* With the label and action cluster gone, keep the search box permanently expanded
    across the full header row instead of collapsing into a lone icon. */
 html[data-workdsh-workspaces='single'] [data-sidebar-workspace-header] {
@@ -78,13 +87,15 @@ function installStyle(): void {
   document.head.append(style)
 }
 
-/** Auto-expand any truncated session list in single-workspace mode so all sessions show directly. */
+/** Auto-expand the single workspace row and any truncated session list so all sessions show directly. */
 function installAutoExpandSessions(): void {
   if (observerInstalled || typeof document === 'undefined' || typeof MutationObserver === 'undefined') return
   observerInstalled = true
   let pending = false
   const expandAll = (): void => {
     pending = false
+    const collapsedWorkspaces = document.querySelectorAll<HTMLElement>("[data-row-key^='workspace:'][aria-expanded='false']")
+    for (const row of collapsedWorkspaces) row.click()
     const buttons = document.querySelectorAll<HTMLButtonElement>("button[data-row-key^='overflow:'][aria-expanded='false']")
     for (const btn of buttons) btn.click()
   }

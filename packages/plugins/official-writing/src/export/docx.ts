@@ -238,6 +238,10 @@ function footerPageNumberXml(alignment: 'left' | 'right' | 'center', template: D
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:pPr><w:jc w:val="${alignment}"/>${ind}</w:pPr>${dash}${field}${dashAfter}</w:p></w:ftr>`;
 }
 
+function emptyFooterXml(): string {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p/></w:ftr>`;
+}
+
 function headingFontOf(template: DocTemplate, level?: 1 | 2 | 3 | 4): FontSpec {
   if (level === 1) return template.fonts.heading1;
   if (level === 2) return template.fonts.heading2;
@@ -493,13 +497,16 @@ export async function renderOfficialDocx(doc: OfficialDoc, templateOverride?: Do
   const put = (path: string, content: string) => zip.file(path, content, { date: FIXED_ZIP_DATE });
 
   const outside = template.pageNumber.alignment === 'outside';
+  const omitFirstPage = template.pageNumber.omitFirstPage === true;
   const footerDistMm = Math.max(5, template.marginMm.bottom - template.pageNumber.distanceFromBodyMm - 4);
   const sectPr =
     `<w:sectPr>` +
     `<w:footerReference w:type="default" r:id="rIdFooterOdd"/>` +
     (outside ? `<w:footerReference w:type="even" r:id="rIdFooterEven"/>` : '') +
+    (omitFirstPage ? `<w:footerReference w:type="first" r:id="rIdFooterFirst"/>` : '') +
     `<w:pgSz w:w="${mmToTwips(template.paper.widthMm)}" w:h="${mmToTwips(template.paper.heightMm)}"/>` +
     `<w:pgMar w:top="${mmToTwips(template.marginMm.top)}" w:right="${mmToTwips(template.marginMm.right)}" w:bottom="${mmToTwips(template.marginMm.bottom)}" w:left="${mmToTwips(template.marginMm.left)}" w:header="${mmToTwips(15)}" w:footer="${mmToTwips(footerDistMm)}" w:gutter="0"/>` +
+    (omitFirstPage ? `<w:titlePg/>` : '') +
     `<w:docGrid w:type="lines" w:linePitch="${ptToTwips(template.lineSpacingPt)}"/>` +
     `</w:sectPr>`;
 
@@ -539,6 +546,11 @@ export async function renderOfficialDocx(doc: OfficialDoc, templateOverride?: Do
       `<Relationship Id="rIdFooterEven" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer2.xml"/>`,
     );
   }
+  if (omitFirstPage) {
+    relsEntries.push(
+      `<Relationship Id="rIdFooterFirst" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer3.xml"/>`,
+    );
+  }
 
   const contentTypeOverrides = [
     `<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>`,
@@ -549,6 +561,11 @@ export async function renderOfficialDocx(doc: OfficialDoc, templateOverride?: Do
   if (outside) {
     contentTypeOverrides.push(
       `<Override PartName="/word/footer2.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>`,
+    );
+  }
+  if (omitFirstPage) {
+    contentTypeOverrides.push(
+      `<Override PartName="/word/footer3.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>`,
     );
   }
 
@@ -566,6 +583,9 @@ export async function renderOfficialDocx(doc: OfficialDoc, templateOverride?: Do
   put('word/footer1.xml', footerPageNumberXml(outside ? 'right' : 'center', template));
   if (outside) {
     put('word/footer2.xml', footerPageNumberXml('left', template));
+  }
+  if (omitFirstPage) {
+    put('word/footer3.xml', emptyFooterXml());
   }
   put(
     'word/_rels/document.xml.rels',

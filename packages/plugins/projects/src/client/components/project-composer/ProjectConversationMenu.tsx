@@ -8,7 +8,12 @@ import { ProjectMenu, type ProjectMenuKind, type ProjectMenuItem } from './Proje
 
 export async function projectApi<T>(path:string,endpoint:string,payload:unknown):Promise<T>{
   const response=await fetch(path,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({endpoint,payload})});
-  const result=await response.json();if(!response.ok||!result.ok)throw new Error(result.error?.message??'操作失败，请重试');return result.value as T;
+  const result=await response.json().catch(()=>({})) as {ok?:boolean;value?:T;error?:{message?:string}};
+  if(!response.ok||!result.ok){
+    if(response.status===404&&path==='/api/workdsh-experts')throw new Error('数字员工插件当前未启用，请联系管理员在组织管理 → 能力中开启。');
+    throw new Error(result.error?.message??'操作失败，请重试');
+  }
+  return result.value as T;
 }
 type Props=PropsRuntime<'conversation.input.overlay'>&{
   management:ProjectClient;
@@ -57,5 +62,5 @@ export function ProjectConversationMenu({sessionId,management,controller,mountMe
 function ConversationChoices({context,snapshot,connectors,nativeItems,pickNative,pick,close}:{context:ProjectTaskContext;snapshot?:ProjectSnapshot;connectors:readonly string[];nativeItems:readonly {name:string;label?:string;description?:string}[];pickNative:(id:string)=>void;pick:(kind:ProjectMenuKind,item:ProjectMenuItem)=>Promise<void>;close:()=>void}){
   const caps=context.availableCapabilities??context.config.capabilities;
   const nativeFile=nativeItems.find(x=>x.name==='file');
-  return <ProjectMenu close={close} items={{file:[...(nativeFile?[{id:'native-file',label:'从本地添加',description:'使用原生附件上传'}]:[]),...(snapshot?.assets??[]).map(x=>({id:x.id,label:x.name,description:'协同空间资产'}))],mode:nativeItems.filter(x=>x.name!=='file').map(x=>({id:x.name,label:x.label??x.name,description:x.description})),expert:caps.filter(x=>x.kind==='expert').map(x=>({...x})),skill:caps.filter(x=>x.kind==='skill').map(x=>({...x})),connector:caps.filter(x=>x.kind==='connector').map(x=>({...x,selected:connectors.includes(x.id)}))}} pick={(kind,item)=>{if(item.id==='native-file')return pickNative('file');if(kind==='mode')return pickNative(item.id);return pick(kind,item)}}/>;
+  return <ProjectMenu close={close} items={{file:[...(nativeFile?[{id:'native-file',label:'从本地添加',description:'使用原生附件上传'}]:[]),...(snapshot?.assets??[]).map(x=>({id:x.id,label:x.name,description:'协同空间资料'}))],mode:nativeItems.filter(x=>x.name!=='file').map(x=>({id:x.name,label:x.label??x.name,description:x.description})),expert:caps.filter(x=>x.kind==='expert').map(x=>({...x})),skill:caps.filter(x=>x.kind==='skill').map(x=>({...x})),connector:caps.filter(x=>x.kind==='connector').map(x=>({...x,selected:connectors.includes(x.id)}))}} pick={(kind,item)=>{if(item.id==='native-file')return pickNative('file');if(kind==='mode')return pickNative(item.id);return pick(kind,item)}}/>;
 }

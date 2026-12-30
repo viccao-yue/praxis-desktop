@@ -135,7 +135,7 @@
 
 ---
 
-## M6：老版本 Web 数据迁移与海光 / openEuler 容器化部署：快完成
+## M6：老版本 Web 数据迁移与海光 / openEuler 容器化部署：已完成
 
 依据：[B1-002](../adr/batch1/B1-002：隔离单位是进程与DSH_HOME而非principal.md) · [B1-005](../adr/batch1/B1-005：一份共享profile，每人一份门层.md) · [B1-006](../adr/batch1/B1-006：安装根优先解析，成员profile零依赖.md) · [B1-007](../adr/batch1/B1-007：组织模型只在admin，经门层投影.md) · [B1-008](../adr/batch1/B1-008：一次性口令加进程播种owner.md) · [B2-001](../adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md) · [B2-002](../adr/batch2/B2-002：知识库原件自持，脱离成员私有library.md) · [B4-001](../adr/batch4/B4-001：公文重写为轻RT对象与markdown.fence内联，去工作台双轨.md)
 
@@ -148,18 +148,104 @@
 
 验收：
 - `pnpm check` 退出 0；老密码兼容、防覆写、`compat` 保留、向导决策与 `--plan`/`--yes` 复现、多帧 `zstd` 迁移与各域转换测试全绿。
-- **真实副本迁移 + 海光实机容器调试验收**：在 `10.10.1.61`（隔离目录 `/home/kaiwu-neo` 或临时高端口目录，零影响 `80`/`8518` 与原 `/home/kaiwu`）用 `/home/kaiwu/dsh-home` 副本走通交互向导迁移 → `--plan --yes` 复跑 → 容器启服 → 接本机 Qwen vLLM（6069）与 Embedding（8082），真实浏览器验证登录、199 份历史会话、知识库检索下载、公文导出、资料库与容器重启回退全通。
+- **真实副本迁移 + 海光实机容器调试验收**：已在客户侧部署上线（2026-12-23 确认完成；详情与施工笔记见 [m6.md](m6.md)）。
 
 ---
 
-## 后续方向（M7+，按需排期）
+## M7：统一资产空间、附件自动解析、JS/SQLite 表格计算、引用重写与公文配方：开发、Web 端与海光容器核心真实模型实测已完成（待剩余对话细项/人工 Desktop 验收）
 
-M7 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不要直接进代码。
+依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-009](../adr/batch1/B1-009：不改官方页面字节，身份走插件槽位.md) · [B1-011](../adr/batch1/B1-011：pnpm单工作区，禁用corepack.md) · [B1-012](../adr/batch1/B1-012：组合单一来源加对账闸门.md) · [B2-001](../adr/batch2/B2-001：共享知识库靠文件锁与原子替换而不是单写服务.md) · [B2-004](../adr/batch2/B2-004：文件夹是一等对象，路径是投影.md) · [B4-001](../adr/batch4/B4-001：公文重写为轻RT对象与markdown.fence内联，去工作台双轨.md) · [B5-001](../adr/batch5/B5-001：统一资产空间与解析内核，顶替attachment-local.md) · [B5-002](../adr/batch5/B5-002：保真表格派生与JS+SQLite双模计算运行时.md) · [B5-003](../adr/batch5/B5-003：稳定引用句柄与落定端确定性重编号，不动ui-chat.md) · [B5-004](../adr/batch5/B5-004：公文模板配方单一真源与输入框弹窗直填.md)
+
+目标：以「先砍旧胶水、再立干净契约」一次根治客户 4 条核心反馈并还清三套文件管道与 1.32 万行知识库的历史债务——收拢 `library` 与 `knowledge` 为统一资产空间（`my` 私有 + `team` 共享，知识索引成为正交开关），用自有插件顶替官方 `id: attachment-local` 实现附件即传即解析，落地「保真网格 + 隔离 JS（`dsh-ptc-runtime-node`）+ 只读 `node:sqlite`」双模表格计算引擎，重写引用协议为稳定句柄 + 落定端确定性 `[1]..[m]` 重编号（不动 `ui-chat`），并打通输入框公文模板弹窗直填结构化配方。任务清单与精确「先砍清单」见 [m7.md](m7.md)。
+
+范围：
+- **M7-0（已完成）**：同步 M6 为已完成、落盘 [m7.md](m7.md) 与 `batch5/` 四篇 ADR，锁定精确删除清单与契约边界。
+- **M7-1（已完成，提交 `6bfcbae057`）**：清理重复格式表/窄白名单/未挂载僵尸包 `packages/plugins/office`；建 `workdsh-asset-core` 单源内核（含 GB18030 解码回退与 `sha256` 派生缓存）；按 `id: attachment-local` 顶替官方实现（保留原件 + 文档分页工具 `asset_read` + 表格无损派生）；落地 `table_inspect` + `table_exec` 双模计算（支持会话直传即算与跨表联查）。`libreoffice-kit@0.1.4` 确认无 `linux-x64` 原生包且本机 Windows 无 `wasm`，Linux 边界待海光实机确认。
+- **M7-2（已完成，提交 `5bfcfcd349`）**：删除 `CitationRegistry` 与正则反推逻辑，改为稳定句柄 + `'llm/stream'` waterfall 确定性 `[1]..[m]` 重编号（保持 `ui-chat` 零改动，复用 `turnTail`）；扩展 `DocTemplate` 内建 `draftRecipe`，在 `conversation.input.left` 挂模板按钮与二级弹窗直填当前会话草稿。
+- **M7-3（已完成，提交 `9195e78111`）**：合并 `library` 与 `knowledge` 为统一资产空间（`my` 含基础多媒体原件/草稿版本/交付物 + `team` 共享 + 正交 `knowledgeIndex` 开关，预留 `grants` 扩展位）；迁入 `projects` / `quality-analysis`；提供一次性幂等离线工具 `scripts/migrate-m6-to-m7.mjs` 无损迁入 M6 实例数据；删除旧双胞胎代码；主版本升至 Desktop `4.0.0` / Web `1.0.0`。
+- **M7-4（已完成，提交 `3eb57602e2`，Review P0+P1 整改与文档向量篇目召回补齐）**：加固 `/api/workdsh-assets-file` XSS 沙箱与 `table_exec` VM 逃逸防护；将 `compiled-citations` / `selections` 迁回 `myRoot`；消除 64k 索引与 5k 表格静默截断及 `sha256` 跨扩展名缓存污染；补齐实时 `turnTail` 落定刷新 / `assistant-actions` / 老会话回放；为仅文档类资产恢复可选 HTTP Embedding + Rerank 混合召回（分片定位 → 篇目聚合 + `asset_read` 按需精读）并同步目录开关/移动索引状态；将 `projects`/`quality-analysis` 服务端从 `workdshLibrary` 切换至 `workdshAssets`；重写 `migrate-m6-to-m7.mjs` 对齐真实 M6 `storages/workdsh_library` 与既有 `vectors/` 并产出可直接启动的完整实例。
+- **M7-5（已完成，提交 `f0125db0d1`，用户体验整改与真浏览器端到端复验）**：免除必填元数据阻断与开发向黑话、知识索引开关即时生效并收拢高级检索设置；文件/文件夹删除补齐二级确认弹窗；修复资产检索结果点击预览、返回目录、定位目录与表格前 10 行样本预览；打通协同空间 `团队共享` 资产接入并清零「资料库」旧文案；公文模板插入后自动将光标落到输入框末尾。
+- **M7-6（已完成，提交 `c4508f3452`，会话级资产多选作用域、星标默认与强隔离检索重做，已部署至 `10.10.1.61:80`）**：全局默认优先展示 `团队共享`；聊天弹窗改为「左复选框（本会话启用、文件/文件夹平权混选、不内插正文）+ 右星标 `★`（新会话自动带入）+ 上方胶囊条 + 原生 `@` 点名触发器」；服务端实施强作用域隔离（0 勾选拒绝检索并告知用户先勾选；有勾选硬锁作用域，并按文件夹检索/目录清单、小文档直喂、大文档大纲、表格结构摘要分流）；统一 `asset_search` / `asset_read` / 直喂文档 / 持久表到同一套 `TurnCitationStore` `[1]..[m]` 引用编译链路。真实 Chromium 端到端 6 项全过，已构建 `kaiwu-praxis-web:1.0.0`（`aa96ba2d6e04`）原地替换 `10.10.1.61` `/home/kaiwu-neo-m7` 实例并实测通过。
+- **M7-7（已完成，提交 `0c15eccd5d`，2026-12-25，Web 端与海光容器真实模型端到端实测及 P0/P1 修复，已部署至 `10.10.1.61:80`）**：以真实 Chromium + 真实上游模型（`Qwen3-235B-A22B`）+ 本地抓包代理实测会话直传与资料中心全链路，修复 4 项打包运行时与 DSH 工具管道缺陷：① `asset-core` 补齐 `pdf.worker.mjs` 挂载 `globalThis.pdfjsWorker`，根治打包版 PDF 全报 `library/invalid-pdf`；② PDF 解析改传 `bytes.slice()` 并在 `cache.ts` / `storage.ts` 预锁 `byteLength`，防止 `pdfjs` 分离 `ArrayBuffer` 导致 `meta.json` / `nodes.json` 记为 `0 B`；③ `tools.ts` 全工具返回值经 `toLosslessJson()` 清洗且 `presentationMeta` 无引用/失败时返 `null`，根治会话临时附件调 `asset_read` / `table_inspect` 报 `non-lossless JSON` 崩溃；④ 强化 `table_exec` 异步 `await` 与 `FROM t0.s0` 提示、支持单文件工作表简写并拦截未 `await` Promise 返回。本机复验全过（总 LLM 调用 78 → 22 次、`nonLosslessErrors: 0`、`pwshCallsOnValidFiles: 0`）；并已在海光 x86_64 / openEuler 22.03（`10.10.1.61`）构建 `kaiwu-praxis-web:1.0.0`（`cab8458efa4e`）原地更新 `/home/kaiwu-neo-m7` 80 端口实例，容器 `node --permission` 越权拦截及对接本机 `Qwen3.8-27B` + `Qwen3-Embedding-0.6B` 真实浏览器端到端（会话直传 PDF/大 Word/Excel/小 Word、资料中心入库预览、向量混合检索、跨三类资料联合问答 `[1][2][3]` 溯源）全绿通过。
+
+验收：
+- `pnpm run check`、`check:composition`（4/4）、`check:desktop-dsh-alignment`、`check:web-dsh-alignment`（365）、`build:packages` / `typecheck:packages`（24/27）、`pnpm run runtime`（14 个自有包一致）与新增内核（`workdsh-asset-core` 9/9）、插件（`workdsh-plugin-assets` 9/9）、引用/迁移单测全绿。
+- 全仓 `extensionKinds` / `DEFAULT_FORMATS` / `CitationRegistry` / 硬编码资产上传 `accept` 全部 0 命中。
+- **已完成实测**：Web 双账号（`alice`/`bob`）真实 Chromium 验收并修复 4 项问题；本机 Web（`Qwen3-235B-A22B`）与海光 x86_64 / openEuler 22.03 容器线上 `10.10.1.61:80`（`Qwen3.8-27B` + `Qwen3-Embedding-0.6B`）双端真实浏览器端到端实测通过（容器 `node --permission` 拦截越权 `fs`、会话直传小 Word / 多页 PDF / 29.5K 大 Word 分页 / 双表 Excel `table_inspect`+`table_exec` / 损坏 PDF 故障开放，以及资料中心 Word / PDF / Excel 入库预览、BM25 与真实向量混合检索、跨三类资料联合问答 `[1]..[3]` 溯源，0 退化裸文件自解）；Desktop 同安装根无头 Host 冒烟 7/7 产品包与 6/6 服务就绪。
+- **待完成验收（未宣称完成）**：`libreoffice-kit` 跨平台边界（`.xls`/`.doc`/无缓存公式自动重算暂不宣称全支持）、剩余在线对话细项（10 万行 CSV 实算、临时表 × 团队表联查、一键沉淀、公文起草导出 `.docx`）、Electron GUI 人工手点与安装包实机、真实客户 M6 实例副本迁移演练，以及范围外既有 `quality-analysis` 单测漂移与 M7-7 记存的 P2 体验细节。详见 [m7.md](m7.md) 第 2.5 节。
+
+---
+
+## M8：Web 组织管理模型变更显式确认/重启告知，与 Slot 原生首屏加载态治理：Web 端开发、真实浏览器实测与 `10.10.1.61` 部署复验已完成（Desktop GUI 人工手点待测）
+
+依据：[B6-001](../adr/batch6/B6-001：用Slot原生顶替管理加载态与单工作区空态，不补丁官方UI源码.md) · [B6-002](../adr/batch6/B6-002：Web组织管理模型变更显式二次确认与Host重启告知.md) · [B1-009](../adr/batch1/B1-009：不改官方页面字节，身份走插件槽位.md)
+
+目标：以「Slot 原生部件顶替 + 前台门显式状态闭环」根治 Web 版三类交互黑盒——组织管理删除/修改模型补齐模态二次确认与服务重启进度弹窗并联动外层重连；客户端通过 `sidebar.workspaces`（`priority: -10` 生命周期顶替）与 `conversation.hero.frame`（官方 `hoc` 槽位）从组件树层面彻底消灭首屏假「暂无会话」、单工作区空白窗口与「选择一个工作区开始」，全程展示清晰加载态；登录与成员 Host 冷启动给出即时进度与自动跳转。详细拆解与实测记录见 [m8.md](m8.md)。
+
+验收：
+- `pnpm run check`（退出 0）、`workdsh-web`（138/138）、`workdsh-bundle`（28/28）单测与 `pnpm run runtime`（14 个自有包一致）全绿。
+- **已完成实测（本机真实 Web + `10.10.1.61:80` 线上容器真实 Chromium `1440×900`）**：
+  1. 本机与 `10.10.1.61`（最新基于 `7cf4a9ed21` 构建 `kaiwu-praxis-web:1.0.0` / `ca9195fd8a84`，原地重建 `kaiwu-praxis-m7` `healthy`）均验证：登录提交防重与错误回显正常，成员 Host 冷启动 `GET /` 在 `169–431 ms` 内返回中文启动等待页并自动进入首页；
+  2. 本机与 `10.10.1.61` 172 条真实历史会话纯冷启动（全新浏览器上下文）与热刷新均验证：左侧在 `2.2–3.0 s` 即刻自动展开并展示全部 172 条真实历史会话，右侧在冷机首条 `POST /api/session/create`（长达 `44 s`）期间持续旋转并自 `8 s` 起显示已等待秒数安抚提示，全程 0 帧「暂无会话」、0 帧「选择工作区 / 选择一个工作区开始」、0 假阳性超时；
+  3. 组织管理（内嵌于真实外层 DSH 壳 iframe）移除提供商与清除密钥均有原生 `<dialog>` 模态二次确认（`10.10.1.61` 上对 `openai-3` 触发确认框含默认模型清空告警、点取消 0 次 `PUT`），确认增/删模型后弹窗明确提示「服务正在重启」并自动预热、跟踪真实 Host 端口轮换（本机 `39520→39521→39522`，线上 `39400→39401→39402`）至「服务已重启就绪」，外层顶栏同步显示高对比度重启胶囊并在重连后自动消失（0 `pageerror`）。
+- **待完成验收（未宣称全端完成）**：Desktop Electron GUI 人工手点确认。
+
+---
+
+## M9：统一前置解析与离线 OCR 管线、门层优先级排队与识别中心：Web 端已验收上线（Desktop GUI 待人工实测）
+
+依据：[B5-001](../adr/batch5/B5-001：统一资产空间与解析内核，顶替attachment-local.md) · [B7-001](../adr/batch7/B7-001：统一前置解析与离线OCR管线，收编会话图片与扫描PDF并清出mineru与vision插件.md) · [B7-002](../adr/batch7/B7-002：对话同步就绪等待、纯文本模型图片直通与分级上下文交付.md) · [B7-003](../adr/batch7/B7-003：组织级OCR配置、门层跨成员优先级排队代理与成员私有识别中心.md)
+
+目标：以「系统侧确定性前置解析、尽量不让中小模型碰裸文件与裸像素」为核心原则，在 `workdsh-asset-core` + `workdsh-plugin-assets` 统一管线中深度集成离线 `PaddleOCR-VL` 版面解析，收编对话图片/扫描 PDF 与资料库图片/扫描 PDF，清出不适用于内网的 `dsh-mineru` 与重复的 `dsh-vision-plugin`，并在 Web 门层提供跨成员三级优先级排队代理与侧边栏「更多 → OCR 识别」成员私有中心。任务拆解与验收口径见 [m9.md](m9.md)。
+
+范围：
+- **清出冗余/出网社区包**：从 `profiles/shared/composition.json`、安装根边界与补丁链移除 `dsh-mineru` 与 `dsh-vision-plugin`（社区目录 16 → 14）。
+- **统一前置解析与 `PaddleOCR-VL` 深度适配**：PDF 走 `pdfjs-dist` 逐页健康度体检 → 扫描页/乱码页按需升级 OCR（支持局部切片与超大文件分批）；光栅图片经 `PaddleOCR-VL` 版面解析并依据真实布局块精确分类（`text_dominant` / `mixed` / `visual`）；`KaiwuAttachmentStore` 覆写 `saveImage` / `saveImages` 在上传瞬间即后台 P0 预热；内置纯 JS `.docx` 本地导出器。
+- **同步就绪等待、纯文本模型图片直通与分级预算**：对话发送在 `agent/pre-step` 同步等附件解析/OCR 完成（带显式中文进度与中止）；`llm/stream` 瀑布改写图片块使纯文本 `Qwen3.8-27B` 无缝读文字图且未来多模态模型默认剥离文本图视觉 token；全格式统一收紧至单文件 `≤ 12k` / 单轮 `≤ 24k` 直喂、超限走大纲 + `asset_read` 并禁止模型跑 shell 裸读。
+- **「资料与知识库」全量后台低优自动 OCR**：上传扫描 PDF 与图片毫秒级返回、后台 P2 自动 OCR，含有效文字的图片纳入 BM25 + 向量检索与 `[1]..[m]` 原图溯源，无字图落 `no_text` 不污染索引。
+- **组织级 `/admin/ocr` 配置与门层跨成员优先级排队代理**：`<instance>/ocr.yml` 仅在 `/admin` 管理（默认启用、热生效零 Host 重启、凭据走引用、故障开放），前台门提供令牌鉴权的 loopback 内部代理实施 `P0 对话 > P1 面板手动 > P2 知识库批量` 调度与同 `sha256` 动态提权去重；拆分私聊与团队共享派生缓存。
+- **侧边栏「更多 → OCR 识别」面板**：成员私有历史（`<DSH_HOME>/assets/ocr-history.json`）、左右对照原件与 Markdown、复制/导出 `.md` 与 `.docx`、带印章/图表开关重跑、独立拖拽识别、一键沉淀至「资料与知识库」。
+
+验收：
+- `pnpm run check`（退出 0）、`check:composition`（4/4）、`check:desktop-dsh-alignment`、`check:web-dsh-alignment` 与全套新增单测（`workdsh-asset-core` 17/17、`workdsh-plugin-assets` 12/12、`workdsh-web` 140/140、`workdsh-bundle` 32/32、Desktop 195/195 + 26/26）全绿；`dsh-mineru` 与 `dsh-vision-plugin` 全仓 0 残留。
+- **已完成实测（本机真实 Web + `10.10.1.61:80` 线上容器 `00b8369a3848` / 镜像 `7fcc2a79bf00` 真实 Chromium `1440×900`）**：
+  1. `/health` 24 个有效 bundle，0 `dsh-mineru` / 0 `dsh-vision-plugin`，设置页已无「视觉模型」；
+  2. `/admin` → 「文档解析 / OCR」配置真实 `http://127.0.0.1:8118` 连通探测 **1 ms** 成功、热保存 **0 次成员 Host 重启**；
+  3. 纯文本 `Qwen3.8-27B` 对话上传文字截图经真实 `PaddleOCR-VL`（4.0–4.6 s）+ 同步等待与 `llm/stream` 改写，端到端 **11.2 s** 精准回答图中编号/金额/科室（0 `image omitted`、0 shell 裸读）；
+  4. 侧边栏「更多 → OCR 识别」面板默认收于「更多」，自动展示成员私有历史、左右对照原件与 Markdown、离线导出 `.docx`（2 430 B）、独立识别与零重算一键沉淀；
+  5. 「资料与知识库」上传政策截图 **186 ms** 非阻塞返回，后台 P2 真实 `PaddleOCR-VL` **5.65 s** 识别就绪并被检索精准命中（测试目录已清理）。
+- **待完成验收（未宣称全端完成）**：Desktop Electron GUI 人工手点确认、多页扫描件 PDF 线上实测及多成员并发 P0/P2 饱和压测。
+- 收口三件套：`batch7/` ADR、`docs/ARCHITECTURE.md`、[m9.md](m9.md) 与本文均已同步落盘。
+
+---
+
+## M10：政企交付组合瘦身、出厂长关与管理员三态能力开关、可选内置技能/模板门控：Web 端已验收上线（Desktop GUI 待人工实测）
+
+依据：[B1-001](../adr/batch1/B1-001：一份发布包一份组合，两壳只差份数.md) · [B1-005](../adr/batch1/B1-005：一份共享profile，每人一份门层.md) · [B1-012](../adr/batch1/B1-012：组合单一来源加对账闸门.md) · [B6-002](../adr/batch6/B6-002：Web组织管理模型变更显式二次确认与Host重启告知.md) · [B8-001](../adr/batch8/B8-001：清出桌面与浏览器自动化、外观插件与实验自动审批，并建立退役包退场清单.md) · [B8-002](../adr/batch8/B8-002：组合分级（必装、可切换、出厂长关）与管理员三态显式覆写模型.md) · [B8-003](../adr/batch8/B8-003：可选内置技能与专家模板的门层开关门控.md)
+
+目标：面向政企高频滚动发版，将预装体系收口为「彻底清除无用/重包 + 随包携带默认长关 + 管理员显式三态覆写」，并把 `libtv-skill` 与常青云内部技能/数字员工模板纳入同一管理员开关体系，同时保证老实例升级自动清理退役包且绝不冲掉管理员配置、关闭 `workdsh-plugin-experts` 时协同空间无报错降级。任务拆解与施工笔记见 [m10.md](m10.md)。
+
+范围：
+- **彻底清除（不进安装包与安装根）**：删除桌面/浏览器自动化栈（`computer-use`、`browser-use-playwright-mcp`、`workdsh-provider-browser-session`、`dsh-playwright-browser`、`ui-sidebar-browser`、`browser-view`、`AgentBrowserPage` 及英文浏览器引导词）、`dsh-ui-appearance`（连同 `patch-appearance-dark-dialog.mjs`）与 `@deepseek-ai/dsh-experimental-auto-review`；在 `composition.json` 建立 `retiredBundles`，供 `ensureSharedProfile()` 升级老实例时自动摘除历史残留包。
+- **组合分级与管理员三态显式覆写**：`composition.json` 声明 `optionalBundles`（14 项）与 `defaultDisabledBundles`（10 项出厂长关：`workdsh-plugin-experts`、`workdsh-plugin-workbenches`、`@cocofhu/skillhub`、`dshmarket`、`dsh-free-search`、`@xmanrui/dsh-im`、`dsh-remotion`、`dsh-comfyui`、`@bittersmilezzz/dsh-asr-voice`、`dsh-connect-workbuddy`），默认开机仅运行 **11 个核心活跃 bundle**。`instance.json` 引入 `bundleOverrides` / `featureOverrides` 三态模型（兼容老 `disabledBundles`），未触碰项跟随新版出厂默认，管理员亲手改过的项在发版升级时永久保留；`/admin`「能力」页签升级为中文分组控制台并接入 M8 重启进度弹窗。保留普通成员官方插件页策略不变。
+- **可选内置技能/专家门控与协同空间解耦**：将 `libtv-skill`（`libtv-video`）与常青云内部 4 项技能 + 3 个专家模板（`changqingyun-presets`）改为默认关闭的可选内置套件，经门层环境变量 `WORKDSH_ENABLED_OPTIONAL_SKILLS` / `WORKDSH_ENABLED_OPTIONAL_EXPERTS` 控制；修复 `workdsh-plugin-projects` 在 `workdsh-plugin-experts` 关闭时 `Promise.all` 崩溃问题，实现优雅降级。
+
+验收：
+- `WORKDSH_PREPARE_FULL=1 pnpm run runtime`（13 个自有发布包一致，已删 Playwright/外观/浏览器栈 0 残留）、`pnpm run check`（退出 0：`check:composition` 4/4、`check:web-dsh-alignment` 360、`workdsh-web` 140/140、Desktop Vitest 195/195 + node:test 26/26）及 `workdsh-bundle` 23/23、`workdsh-plugin-skills` 2/2、`workdsh-plugin-experts` 2/2 全部通过。
+- **本机 Web 端真实 Chromium（`1440×900`）实测通过（0 `pageerror`）**：首次启动 `/health` 报 **11 个活跃 bundle**（成员 Host 冷启动 **4.5–4.9 s**），首页洁净无长关项、技能接口默认仅含通用技能、协同空间在无专家下创建与 `+` 菜单 0 报错；`/admin`「能力」页签开启 `workdsh-plugin-experts` + `changqingyun-presets` 后弹窗实时跟踪轮换就绪（`39400→39401→39402`，**4.7–5.3 s**）并立即可见 6 个数字员工与常青云 4 技能（`libtv-skill` 仍关）；点击「恢复出厂默认」轮换至 `39403` 并回退至 11 个活跃 bundle。
+- **`10.10.1.61`（海光 x86_64 断网环境）离线构建、滚动升级、实机验收与真人确认通过（2026-12-28）**：`kaiwu-praxis-web:1.0.0`（`9eda6f520dba`，`1.21 GB`，较上版减 `50 MB`，回滚标签 `1.0.0-prev-968cf097`），容器 `kaiwu-praxis-m7`（`a3822bd5681b`）`healthy` 且 12 项退役/Playwright/外观/自动化包 0 残留；存量实例 `/home/kaiwu-neo-m7/instance/profile/package.json` 自动清理 5 个历史退役包并保留既有 `dsh-mnemon: disabled` 覆写（10 个活跃 bundle，0 退役漂移）；`http://10.10.1.61/` 真实 Chromium 访问 `/login` 与 `/health` 0 报错且已由项目负责人真人核验确认；同镜像隔离容器完成 3 轮 Linux Host 轮换（4.5 s / 6.0 s / 3.6 s）验证默认隐藏、开启 `experts + libtv-video + changqingyun-presets` 与恢复默认全通过。
+- **待完成验收（未宣称全端完成）**：Desktop Electron GUI 人工手点确认。
+- 收口三件套：`batch8/` ADR、`docs/ARCHITECTURE.md`、[m10.md](m10.md) 与本文同步完成。
+
+---
+
+## 后续方向（M11+，按需排期）
+
+M11 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不要直接进代码。
 
 候选方向，按依赖顺序：
 
-- **共享内容根 + 发布 API**：`<instance>/shared/` 以固定名字的普通工作区出现在每个成员侧栏，默认只读，`edit` / `manage` 通过「发布」动作（API + 审计）写入。依赖资源级 grant 模型。
-- **资源级 grant**：`read ⊂ edit ⊂ manage`，对象级授权，与角色正交。已拍板未实现，接口位在 `/admin/shared*`。
+- **资源级 grant**：`read ⊂ edit ⊂ manage`，对象级授权，与角色正交，直接挂在 M7 统一资产空间节点上，接口位在 `/admin/shared*`。
 - **技能面板**：`/admin/skills/*`，组织级技能启停与导入清单。
 - **插件审计**：当前只有「组合摘要变化时记 `plugins.changed`」的近似，安装发生在成员 Host 内，前台看不到调用。
 - **真隔离选项**：每成员一个 OS 账户或容器（见 [B1-002](../adr/batch1/B1-002：隔离单位是进程与DSH_HOME而非principal.md) 的代价）。
@@ -178,7 +264,7 @@ M7 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不�
 
 现在任何人不能对自己执行成员动作，所以改密只能由上级重签。自助改密需要「当前口令」验证；限流为零（79 bit 的一次性口令打不穿，但成员自设弱口令是真实风险），失败计数退避留作可选。
 
-## 成员磁盘配额
+## 成员磁盘配额：低优先级
 
 成员能把任意大的文件传上服务器，目前没有配额。属运维缺口。
 
@@ -201,3 +287,7 @@ M7 尚未设计。开工前先在本文补一节目标 / 范围 / 验收，不�
 目前桌面端从官方归档实际只取 `runtime/primary-runtime/`（独立的 Node / pnpm / Python 二进制）与 `runtime/cli/`（强校验 `command-manager.js`）；`office-skills` 在 `0.2.2+` 已迁入 `@deepseek-ai/dsh-skill-office`。因此未来可不克隆/编译官方源码，改为从公开官方发行源按目标平台（`win-x64`、`mac-arm64`、`mac-x64`）自行组装并按校验和锁定 `primary-runtime`（动手前先核查 `runtime/cli/command-manager.js` 是否含原生依赖或版本强耦合）。
 
 触发时机：停在 `0.2.2-rc.5` 时不动；准备升级 DSH 至 `0.3.x` 或更新 `primaryRuntime.pnpm` / Node 版本时再评估，届时一并拍板是否继续支持 Intel Mac 桌面包，并同步调整 `official-runtime-provenance.mjs`、`official-desktop-release.mjs`、对应测试与 `AGENTS.md` 红线 1。
+
+## 老式 Office（`.doc` / `.xls` / `.ppt`）转新式再复用解析
+
+不另写第二套老式二进制解析器：在 `workdsh-asset-core` 的 `deriveAndCacheAsset()` 入口前增加可选的「老式格式前置转换」阶段，保留用户原件不变，将 `.doc` → `.docx`、`.xls` → `.xlsx`、`.ppt` → `.pptx`（及可选的无缓存公式重算）转为新式 OOXML 后写入派生缓存，下游 100% 复用现有的文档提取、保真表格网格、只读 SQLite 镜像、`asset_read` 与 `table_exec` 全套链路；转换后端不可用或失败时故障开放，仅保留原件并提示另存新式格式。后端优先评估底座已捆绑的 `@deepseek-ai/libreoffice-kit`（Linux 容器测 `wasm` 性能与内存，不够稳则 Web 容器侧改用系统级 `libreoffice --headless --convert-to`）。

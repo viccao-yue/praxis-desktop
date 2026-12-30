@@ -13,7 +13,8 @@
  */
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { COMPOSITION, MEMBER_BUNDLES } from './composition.mjs'
+import { COMPOSITION } from './composition.mjs'
+import { instanceBundles } from './instance.mjs'
 import { isInitialized, issueMember, readRoster, writeRoster } from './roster.mjs'
 
 /** Where the seeded credential lives. Not inside `members/`: this is not a home. */
@@ -79,12 +80,11 @@ export function seedOwner(layout, options = {}) {
   const issued = issueMember(roster, { id: options.member ?? 'owner', issuedBy: 'console' })
   writeRoster(layout, {
     ...issued.roster,
-    // Record what this deployment provides alongside the organization it creates, so
-    // a later drift between promise and reality is visible in the document and in
-    // `/health` instead of being discovered by a member.
+    // Record what this deployment activates out of the box alongside the organization
+    // it creates, so a later drift between promise and reality is visible in `/health`.
     capabilities: {
       dshVersion: COMPOSITION.dshVersion,
-      bundles: [...MEMBER_BUNDLES],
+      bundles: instanceBundles(layout),
       recordedAt: new Date().toISOString(),
     },
   })
