@@ -71,7 +71,8 @@ test('syncOrganization protects user-managed connectors, normalizes Authorizatio
     {
       id: 'corp-search',
       displayName: 'Corp Search',
-      transport: 'streamable-http',
+      // Matches praxis-enterprise console's "http" transport wire value
+      transport: 'http',
       url: 'https://corp.example/mcp',
       headers: [
         { name: 'Authorization', value: 'raw-token-123' },

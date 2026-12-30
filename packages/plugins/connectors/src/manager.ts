@@ -74,7 +74,7 @@ function organizationConnector(server: OrganizationMcp): {
       ...(authorization ? { authorization } : {}), headers, env,
     };
   }
-  if (server.transport === 'streamable-http') {
+  if (server.transport === 'streamable-http' || server.transport === 'http') {
     if (!server.url?.trim()) throw new Error('connector/url-required');
     return {
       title, description: '企业下发的 MCP', serverName, transport: 'streamable-http',
