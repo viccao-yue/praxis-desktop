@@ -1,7 +1,7 @@
 import {composeInstalledEnterprisePlugins,enterprisePluginsHostReady,resolveEnterprisePluginSource} from './enterprise-plugins.ts'
 /** Minimal Electron carrier for the bundled 开物Praxis release profile. */
 
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import {
   existsSync,
@@ -15,7 +15,7 @@ import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { connectionEntryHtml, enterpriseLoginHtml, connectionLoadingHtml, type ConnectionLoadingKind, type ConnectionLoadingStep } from './connection-entry.ts'
 import { connectionPartition, enterpriseConnection, isReturnToEntryUrl, type DesktopConnection } from './connection-mode.ts'
-import { readBackendPreference, readEnterpriseConnectionFile, readRememberedAccount, shouldRememberManualBackend, writeBackendPreference, writeRememberedAccount, type BackendPreference } from './enterprise-connection-file.ts'
+import { clearRememberedPassword, readBackendPreference, readEnterpriseConnectionFile, readRememberedCredential, shouldRememberManualBackend, writeBackendPreference, writeRememberedCredential, type BackendPreference, type CredentialCipher } from './enterprise-connection-file.ts'
 import { createPinnedEnterpriseRequest, probeEnterpriseConnection } from './enterprise-transport.ts'
 import { parseDeploymentConfig } from './deployment-config.ts'
 import { EnterpriseAuthError, EnterpriseLogin, startEnterpriseAuthority, type Authority } from './enterprise-auth.ts'
@@ -394,6 +394,19 @@ function endSwitch(): void {
 
 function savedBackendFile(): string { return join(app.getPath('userData'), 'enterprise-backend.json') }
 function savedAccountsFile(): string { return join(app.getPath('userData'), 'enterprise-accounts.json') }
+function osCredentialCipher(): CredentialCipher | undefined {
+  try {
+    if (!safeStorage || typeof safeStorage.isEncryptionAvailable !== 'function' || !safeStorage.isEncryptionAvailable()) {
+      return undefined
+    }
+    return {
+      encrypt: plain => safeStorage.encryptString(plain).toString('base64'),
+      decrypt: cipher => safeStorage.decryptString(Buffer.from(cipher, 'base64')),
+    }
+  } catch {
+    return undefined
+  }
+}
 function saveBackend(preference: BackendPreference): void {
   mkdirSync(app.getPath('userData'), { recursive: true })
   writeBackendPreference(savedBackendFile(), preference)
@@ -409,8 +422,8 @@ function showEnterpriseLogin(backend: string): void {
   const connection = enterpriseConnection(backend)
   pendingConnection = connection
   enterprisePortal = connection.portalOrigin
-  const remembered = readRememberedAccount(savedAccountsFile(), enterprisePortal)
-  openWindow('data:text/html;charset=utf-8,' + encodeURIComponent(enterpriseLoginHtml(enterprisePortal, remembered)), { mode: 'personal' }, true)
+  const remembered = readRememberedCredential(savedAccountsFile(), enterprisePortal, osCredentialCipher())
+  openWindow('data:text/html;charset=utf-8,' + encodeURIComponent(enterpriseLoginHtml(enterprisePortal, remembered.account, Boolean(remembered.password))), { mode: 'personal' }, true)
   connectEntryNavigation(window!)
 }
 
@@ -671,17 +684,34 @@ function installLoginHandlers(): void {
     if (!entrySurface || event.sender !== window?.webContents || switching || !pendingConnection || enterprise) return { error: '此页面不能发起企业登录' }
     switching = true
     let admittedLogin: EnterpriseLogin | undefined
+    let usedSavedPassword = false
+    const origin = pendingConnection.portalOrigin
     try {
-      const value = input as { account?: unknown, password?: unknown, rememberAccount?: unknown }
+      const value = input as { account?: unknown, password?: unknown, useSavedPassword?: unknown, rememberAccount?: unknown }
       if (!value || typeof value.account !== 'string' || typeof value.password !== 'string') throw new Error('请输入账号和密码')
-      const origin = pendingConnection.portalOrigin
+      const cipher = osCredentialCipher()
+      let resolvedPassword = value.password
+      if (value.useSavedPassword === true && !resolvedPassword) {
+        const saved = readRememberedCredential(savedAccountsFile(), origin, cipher)
+        if (!saved.password || saved.account !== value.account.trim()) {
+          return { error: '已保存的密码不可用，请重新输入密码', clearSavedPassword: true }
+        }
+        resolvedPassword = saved.password
+        usedSavedPassword = true
+      }
+      if (!value.account.trim() || !resolvedPassword) throw new Error('请输入账号和密码')
       const trust = backendPreference?.trust
       const transport = trust?.backendUrl === origin ? createPinnedEnterpriseRequest(trust) : undefined
-      const login = await EnterpriseLogin.login(origin, value.account, value.password, transport)
+      const login = await EnterpriseLogin.login(origin, value.account, resolvedPassword, transport)
       admittedLogin = login
       try {
         mkdirSync(app.getPath('userData'), { recursive: true })
-        writeRememberedAccount(savedAccountsFile(), origin, value.rememberAccount === false ? undefined : value.account)
+        writeRememberedCredential(
+          savedAccountsFile(),
+          origin,
+          value.rememberAccount === false ? undefined : { account: value.account, password: resolvedPassword },
+          cipher,
+        )
       } catch { /* non-fatal preference persistence */ }
       const space = enterpriseSpace(app.getPath('userData'), login.backendUrl, login.actor)
       enterprise = { login, ...space }
@@ -690,9 +720,15 @@ function installLoginHandlers(): void {
       return {}
     } catch (error) {
       const message = error instanceof Error ? error.message : '企业登录失败'
+      const invalidSavedPassword = usedSavedPassword && error instanceof EnterpriseAuthError && error.status === 401
+      if (invalidSavedPassword) {
+        try { clearRememberedPassword(savedAccountsFile(), origin) } catch { /* ignore */ }
+      }
       if (enterprise) { await leaveWorkspace(); showConnectionEntry(); dialog.showErrorBox('无法进入企业', message) }
       else if (admittedLogin && !await admittedLogin.logout()) dialog.showErrorBox('企业启动未完成', '本机未进入企业运行；后台连接失败，远端登录撤销尚未确认。')
-      return { error: message }
+      return invalidSavedPassword
+        ? { error: '已保存的密码已失效，请重新输入密码', clearSavedPassword: true }
+        : { error: message }
     } finally { endSwitch() }
   })
 }

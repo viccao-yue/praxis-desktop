@@ -49,6 +49,11 @@ vi.mock('electron', async () => {
       showMessageBox: vi.fn(async () => ({ response: 0, checkboxChecked: false })),
     },
     Menu: { buildFromTemplate: (menu: any[]) => { state.menu = menu; return menu }, setApplicationMenu: vi.fn() },
+    safeStorage: {
+      isEncryptionAvailable: () => true,
+      encryptString: (plain: string) => Buffer.from(`enc:${plain}`, 'utf8'),
+      decryptString: (buf: Buffer) => buf.toString('utf8').replace(/^enc:/, ''),
+    },
   }
 })
 

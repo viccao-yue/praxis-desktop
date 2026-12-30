@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connectionEntryHtml, connectionLoadingHtml, enterpriseLoginHtml } from '../src/connection-entry.ts'
-import { readRememberedAccount, writeRememberedAccount } from '../src/enterprise-connection-file.ts'
+import { clearRememberedPassword, readRememberedCredential, writeRememberedCredential, type CredentialCipher } from '../src/enterprise-connection-file.ts'
 
 it('renders separate entry choices without permitting configured address HTML injection', () => {
   const html = connectionEntryHtml('\"><script>attack()</script>')
@@ -61,12 +61,13 @@ it('disables enterprise login when the bundled connection component is unavailab
   expect(html).not.toContain('action="praxis://enterprise"')
 })
 
-it('styles the enterprise login surface with the shared employee brand shell and escapes remembered account', () => {
-  const html = enterpriseLoginHtml('https://company.test:8443/path', 'alice" onclick="evil()')
+it('styles the enterprise login surface with the shared employee brand shell and escapes remembered account without embedding passwords', () => {
+  const html = enterpriseLoginHtml('https://company.test:8443/path', 'alice" onclick="evil()', true)
   expect(html).toContain('id="enterprise-login"')
   expect(html).toContain('id="status"')
   expect(html).toContain('id="remember-account"')
-  expect(html).toContain('记住账号')
+  expect(html).toContain('记住账号和密码')
+  expect(html).toContain('data-saved="1"')
   expect(html).toContain('value="alice&quot; onclick=&quot;evil()"')
   expect(html).not.toContain('onclick="evil()"')
   expect(html).toContain('企业邮箱或登录用户名')
@@ -79,18 +80,34 @@ it('styles the enterprise login surface with the shared employee brand shell and
   expect(html).not.toContain('<script>')
 })
 
-it('persists and clears remembered enterprise accounts per backend origin', () => {
+it('persists OS-encrypted credentials per backend origin, never writes plaintext passwords, and supports password-only clear on 401', () => {
   const dir = mkdtempSync(join(tmpdir(), 'workdsh-remember-account-'))
   const file = join(dir, 'enterprise-accounts.json')
+  const cipher: CredentialCipher = {
+    encrypt: plain => Buffer.from(`sealed:${plain}`, 'utf8').toString('base64'),
+    decrypt: b64 => {
+      const decoded = Buffer.from(b64, 'base64').toString('utf8')
+      if (!decoded.startsWith('sealed:')) throw new Error('bad cipher')
+      return decoded.slice('sealed:'.length)
+    },
+  }
   try {
-    expect(readRememberedAccount(file, 'https://a.example')).toBe('')
-    writeRememberedAccount(file, 'https://a.example', '  alice@a.example  ')
-    writeRememberedAccount(file, 'https://b.example', 'bob')
-    expect(readRememberedAccount(file, 'https://a.example')).toBe('alice@a.example')
-    expect(readRememberedAccount(file, 'https://b.example')).toBe('bob')
-    writeRememberedAccount(file, 'https://a.example', undefined)
-    expect(readRememberedAccount(file, 'https://a.example')).toBe('')
-    expect(readRememberedAccount(file, 'https://b.example')).toBe('bob')
+    expect(readRememberedCredential(file, 'https://a.example', cipher)).toEqual({ account: '' })
+    writeRememberedCredential(file, 'https://a.example', { account: '  alice@a.example  ', password: 'SuperSecret#123' }, cipher)
+    writeRememberedCredential(file, 'https://b.example', { account: 'bob', password: 'BobPassword#456' }, cipher)
+    // Disk file must never contain plaintext passwords.
+    const rawOnDisk = readFileSync(file, 'utf8')
+    expect(rawOnDisk).not.toContain('SuperSecret#123')
+    expect(rawOnDisk).not.toContain('BobPassword#456')
+    expect(readRememberedCredential(file, 'https://a.example', cipher)).toEqual({ account: 'alice@a.example', password: 'SuperSecret#123' })
+    expect(readRememberedCredential(file, 'https://b.example', cipher)).toEqual({ account: 'bob', password: 'BobPassword#456' })
+    // Clearing only the stale password keeps account remembered.
+    clearRememberedPassword(file, 'https://a.example')
+    expect(readRememberedCredential(file, 'https://a.example', cipher)).toEqual({ account: 'alice@a.example' })
+    // Unchecking clears both account and password for that origin without affecting others.
+    writeRememberedCredential(file, 'https://a.example', undefined, cipher)
+    expect(readRememberedCredential(file, 'https://a.example', cipher)).toEqual({ account: '' })
+    expect(readRememberedCredential(file, 'https://b.example', cipher)).toEqual({ account: 'bob', password: 'BobPassword#456' })
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

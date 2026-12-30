@@ -112,10 +112,12 @@ export function connectionEntryHtml(portal: string, managed: boolean = false, en
   return documentShell('开物Praxis', entryCsp, stage)
 }
 
-export function enterpriseLoginHtml(backend: string, rememberedAccount = ''): string {
+export function enterpriseLoginHtml(backend: string, rememberedAccount = '', hasSavedPassword = false): string {
   const escaped = escapeHtml(backend)
   const host = escapeHtml(backendHost(backend))
   const escapedAccount = escapeHtml(rememberedAccount.trim())
+  const savedAttr = hasSavedPassword && escapedAccount ? ' data-saved="1"' : ''
+  const passwordPlaceholder = hasSavedPassword && escapedAccount ? '已加密保存密码，可直接登录或输入新密码' : '请输入登录密码'
   const stage = `
       <div class="screen is-active" id="s-login">
         <div class="head">
@@ -137,7 +139,7 @@ export function enterpriseLoginHtml(backend: string, rememberedAccount = ''): st
           <div class="field" id="f-password">
             <label for="password">密码</label>
             <div class="control has-action">
-              <input id="password" name="password" type="password" placeholder="请输入登录密码" autocomplete="current-password" required maxlength="512">
+              <input id="password" name="password" type="password" placeholder="${passwordPlaceholder}"${savedAttr} autocomplete="current-password" required maxlength="512">
               <button class="reveal" type="button" id="reveal" aria-label="显示密码" aria-pressed="false">
                 <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                   <path d="M2 10s2.9-5 8-5 8 5 8 5-2.9 5-8 5-8-5-8-5Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
@@ -149,7 +151,7 @@ export function enterpriseLoginHtml(backend: string, rememberedAccount = ''): st
           </div>
           <label class="remember" for="remember-account" style="display:flex;align-items:center;gap:8px;margin:-4px 0 14px;font-size:13px;color:#5b667a;cursor:pointer;user-select:none">
             <input id="remember-account" name="rememberAccount" type="checkbox" checked style="width:15px;height:15px;margin:0;accent-color:#2563eb;cursor:pointer">
-            <span>记住账号（下次自动预填用户名，不保存明文密码）</span>
+            <span>记住账号和密码（使用系统加密保存）</span>
           </label>
           <div class="status" id="status-box" role="status">
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">

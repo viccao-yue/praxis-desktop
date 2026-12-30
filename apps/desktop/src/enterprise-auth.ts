@@ -36,10 +36,10 @@ async function readProblemDetail(response: Response): Promise<string> {
 }
 
 async function loginFailure(response: Response): Promise<Error> {
-  if (response.status === 401) return new Error('账号或密码不正确')
+  if (response.status === 401) return new EnterpriseAuthError('账号或密码不正确', 401, true)
   // kaiwu login stays on this HTTP contract. Admin problem details use `detail`.
   const detail = await readProblemDetail(response)
-  return new Error(detail || `企业登录失败 (${response.status})`)
+  return new EnterpriseAuthError(detail || `企业登录失败 (${response.status})`, response.status, response.status === 403)
 }
 
 function member(value: unknown): EnterpriseMember {
