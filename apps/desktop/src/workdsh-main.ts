@@ -19,6 +19,7 @@ import { readBackendPreference, readEnterpriseConnectionFile, shouldRememberManu
 import { createPinnedEnterpriseRequest, probeEnterpriseConnection } from './enterprise-transport.ts'
 import { parseDeploymentConfig } from './deployment-config.ts'
 import { EnterpriseAuthError, EnterpriseLogin, startEnterpriseAuthority, type Authority } from './enterprise-auth.ts'
+import { applyOrganizationPlugins, loadCompositionPolicy, organizationPluginFingerprint, parseOrganizationPlugins, pruneRetiredBundles } from './enterprise-tooling-plugins.ts'
 import { desktopEnterprisePatch, enterpriseEnvironment, enterpriseSpace, hideEmailWorkbench, materializeRuntimeProfile, markProfileUpdated, officialLauncher, officialHostLauncher } from './local-runtime.ts'
 import { manageCommand } from './command-management.ts'
 import { createRuntimeOutputRedactor, redactRuntimeOutput, runtimeFailureDetail, runtimeFailureLog } from './runtime-diagnostics.ts'
@@ -46,7 +47,7 @@ let managedBackend: string | undefined
 let backendPreference: BackendPreference | undefined
 let entrySurface = false
 let pendingConnection: ReturnType<typeof enterpriseConnection> | undefined
-let enterprise: { login: EnterpriseLogin, root: string, home: string, deviceId: string, authority?: Authority, authFile?: string } | undefined
+let enterprise: { login: EnterpriseLogin, root: string, home: string, deviceId: string, authority?: Authority, authFile?: string, pluginFingerprint?: string, promptedPluginFingerprint?: string, connection?: DesktopConnection, patch?: string } | undefined
 let verifyTimer: ReturnType<typeof setInterval> | undefined
 let verifying = false
 
@@ -478,6 +479,73 @@ function enterprisePluginAvailable(): boolean {
   return enterprisePluginSource() !== undefined
 }
 
+async function fetchMemberTooling(login: EnterpriseLogin): Promise<unknown | undefined> {
+  const response = await login.request('/api/member/tooling')
+  if (response.status === 404 || response.status === 501) return undefined
+  if (!response.ok) {
+    throw new Error(`无法拉取企业工具配置 (${response.status})`)
+  }
+  return response.json()
+}
+
+async function applyMemberOrganizationPlugins(session: NonNullable<typeof enterprise>): Promise<string | undefined> {
+  const bundled = bundledProfileDirectory()
+  const composition = loadCompositionPolicy(bundled)
+  const profile = join(session.home, 'profiles', PROFILE_NAME)
+  // Always strip retired bundles even when the enterprise server does not serve plugin distribution.
+  pruneRetiredBundles(profile, composition, bundled)
+  const payload = await fetchMemberTooling(session.login)
+  if (payload === undefined) return undefined
+  const plugins = parseOrganizationPlugins(payload)
+  if (!plugins) return undefined
+  const result = await applyOrganizationPlugins({
+    home: session.home,
+    profile,
+    plugins,
+    bundledProfile: bundled,
+    composition,
+    downloadArchive: id => session.login.downloadPluginArchive(id),
+    installArchive: async (archivePath) => {
+      await officialCommand(session.home, ['plugin', '--profile', PROFILE_NAME, 'add', archivePath])
+    },
+  })
+  return result.fingerprint
+}
+
+async function restartEnterpriseForPlugins(): Promise<void> {
+  const session = enterprise
+  if (!session?.connection || switching || quitting) return
+  switching = true
+  try {
+    const child = runtime
+    if (child) {
+      await stopOwnedProcess(child)
+      if (runtime === child) { runtime = undefined; runtimeStarting = false }
+    }
+    if (quitRequested || enterprise !== session) return
+    try {
+      const pluginFingerprint = await applyMemberOrganizationPlugins(session)
+      if (pluginFingerprint) {
+        session.pluginFingerprint = pluginFingerprint
+        delete session.promptedPluginFingerprint
+      }
+    } catch (error) {
+      // Never kick the user out of enterprise mode when a plugin update fails;
+      // keep the last-known-good profile and resume the workspace.
+      dialog.showErrorBox(
+        '企业插件更新失败',
+        `${error instanceof Error ? error.message : '拉取或校验失败'}\n\n将继续使用上次已生效的插件配置启动企业工作区。`,
+      )
+    }
+    if (quitRequested || enterprise !== session) return
+    if (window) await window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(connectionLoadingHtml('enterprise')))
+    await startRuntime(session.home, session.connection, session.patch ? [session.patch] : [], true)
+  } catch (error) {
+    dialog.showErrorBox('企业工作区重启失败', error instanceof Error ? error.message : '请重新登录后再试')
+    void returnToEntry()
+  } finally { endSwitch() }
+}
+
 async function activateEnterprise(existingHome: boolean): Promise<void> {
   const session = enterprise
   if (!session) throw new Error('请重新登录企业账号')
@@ -515,6 +583,14 @@ async function activateEnterprise(existingHome: boolean): Promise<void> {
     if (!selected.dsh.profile.bundles.includes(name)) selected.dsh.profile.bundles.push(name)
   }
   writeFileSync(manifest, JSON.stringify(selected, null, 2) + '\n', { mode: 0o600 })
+  try {
+    const pluginFingerprint = await applyMemberOrganizationPlugins(session)
+    if (pluginFingerprint) session.pluginFingerprint = pluginFingerprint
+  } catch (error) {
+    // Fail open on transient tooling sync errors so a broken plugin distribution
+    // never locks members out of logging into enterprise mode.
+    console.warn(`[enterprise] organization plugin sync skipped at login: ${error instanceof Error ? error.message : String(error)}`)
+  }
   session.authority = await startEnterpriseAuthority(session.login, session.deviceId, () => { void returnToEntry() }, reason => {
     dialog.showErrorBox('企业认证不可用', reason || '企业账号已过期、被撤销或权限已变更。本机企业运行将停止，请检查后重新登录。')
     void returnToEntry()
@@ -524,6 +600,8 @@ async function activateEnterprise(existingHome: boolean): Promise<void> {
   const patch = desktopEnterprisePatch(session.home, session.authority, session.login.actor, session.login.backendUrl, session.deviceId, pluginNames.includes('workdsh-plugin-enterprise-collaboration'))
   session.authFile = patch.authFile
   const connection: DesktopConnection = { mode: 'enterprise', portalOrigin: session.login.backendUrl, organizationId: session.login.actor.organizationId, principalId: session.login.actor.id }
+  session.connection = connection
+  session.patch = patch.patch
   if (window) await window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(connectionLoadingHtml('enterprise')))
   entrySurface = false
   await startRuntime(session.home, connection, [patch.patch], existingHome)
@@ -539,6 +617,43 @@ async function activateEnterprise(existingHome: boolean): Promise<void> {
       if (!enterprisePluginsHostReady(join(session.home, 'profiles', PROFILE_NAME), dshVersion())) {
         throw new EnterpriseAuthError('企业插件已卸载，请重新安装后登录', 401, true)
       }
+      try {
+        const payload = await fetchMemberTooling(session.login)
+        const plugins = payload === undefined ? undefined : parseOrganizationPlugins(payload)
+        if (plugins) {
+          const policy = loadCompositionPolicy(bundledProfileDirectory())
+          const retired = new Set(policy.retiredBundles)
+          const effective = plugins.filter(p => !retired.has(p.id) && !retired.has(p.packageName))
+          const fingerprint = organizationPluginFingerprint(effective)
+          if (
+            session.pluginFingerprint !== undefined
+            && fingerprint !== session.pluginFingerprint
+            && fingerprint !== session.promptedPluginFingerprint
+            && !switching
+            && !quitting
+          ) {
+            session.promptedPluginFingerprint = fingerprint
+            const choice = window && !window.isDestroyed()
+              ? await dialog.showMessageBox(window, {
+                  type: 'info',
+                  title: '企业插件配置已更新',
+                  message: '管理员已更新企业插件配置，需要重启当前企业工作区以应用变更。',
+                  detail: '如当前有进行中的对话或任务，可选择「稍后应用」，下次重新进入企业工作区时会自动生效。',
+                  buttons: ['立即重启应用', '稍后应用'],
+                  defaultId: 1,
+                  cancelId: 1,
+                })
+              : { response: 1 }
+            if (choice.response === 0 && enterprise === session && !quitting) {
+              await restartEnterpriseForPlugins()
+              return
+            }
+          } else if (session.pluginFingerprint === undefined) {
+            // Backend enabled plugin distribution after login; record baseline without disrupting active work.
+            session.pluginFingerprint = fingerprint
+          }
+        }
+      } catch { /* Keep the last applied organization plugins if the pull fails. */ }
       transientFailures = 0
     })().catch(error => {
       if (error instanceof EnterpriseAuthError && !error.authoritative && ++transientFailures < 3) return

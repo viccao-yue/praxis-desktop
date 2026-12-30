@@ -42,6 +42,8 @@ const contextDefaultsFile = 'praxis-default-context.patch.yml'
 // The product defaults are shared with the Web shell, which projects the same rows
 // into every member profile; `profiles/` is where composition lives for both.
 const sharedDefaults = resolve(desktopRoot, '..', '..', 'profiles', 'shared', 'praxis-defaults')
+const sharedCompositionFile = 'composition.json'
+const sharedComposition = readFileSync(resolve(desktopRoot, '..', '..', 'profiles', 'shared', sharedCompositionFile), 'utf8')
 const contextDefaults = readFileSync(join(sharedDefaults, contextDefaultsFile), 'utf8')
 // Memory System defaults travel with the same contract files: the packaged profile
 // ships them, and the Home seeds them once. Web seeds the identical rows.
@@ -287,6 +289,7 @@ function materializeComposition() {
   materializeProfile(profile, {
     patch: composeProfilePatches(patches),
     extraFiles: {
+      [sharedCompositionFile]: sharedComposition,
       [contextDefaultsFile]: contextDefaults,
       [mnemonDefaultsFile]: mnemonDefaults,
       [chatDefaultsFile]: chatDefaults,

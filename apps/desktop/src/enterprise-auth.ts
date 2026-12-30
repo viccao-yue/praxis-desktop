@@ -3,6 +3,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { enterpriseConnection } from './connection-mode.ts'
 import { EnterpriseTransportError } from './enterprise-transport.ts'
+import { pluginArchiveApiPath } from './enterprise-tooling-plugins.ts'
 
 export interface EnterpriseMember {
   id: string
@@ -107,13 +108,50 @@ export class EnterpriseLogin {
       throw error
     }
   }
-  async request(path: string, method = 'GET', body?: string): Promise<Response> {
+  async request(path: string, method = 'GET', body?: string, timeoutMs = 10_000): Promise<Response> {
     if (!this.#token) throw new EnterpriseAuthError('企业登录已退出', 401, true)
     this.#lifetime.signal.throwIfAborted()
     return this.#fetch(`${this.backendUrl}${path}`, {
       method, headers: { Authorization: `Bearer ${this.#token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
-      ...(body === undefined ? {} : { body }), redirect: 'error', signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(10_000)]),
+      ...(body === undefined ? {} : { body }), redirect: 'error', signal: AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(timeoutMs)]),
     })
+  }
+  async downloadPluginArchive(id: string): Promise<Uint8Array> {
+    const response = await this.request(pluginArchiveApiPath(id), 'GET', undefined, 120_000)
+    if (!response.ok) {
+      const detail = await readProblemDetail(response)
+      throw new Error(detail || `企业插件包下载失败 (${response.status})`)
+    }
+    const maxBytes = 64 * 1024 * 1024
+    const contentLength = Number(response.headers.get('content-length') ?? '')
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      throw new Error('企业插件包过大')
+    }
+    if (!response.body) {
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      if (bytes.byteLength > maxBytes) throw new Error('企业插件包过大')
+      return bytes
+    }
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        throw new Error('企业插件包过大')
+      }
+      chunks.push(value)
+    }
+    const result = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) {
+      result.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return result
   }
   cancelRequests(): void { this.#lifetime.abort() }
   /** Extend the current desktop session within the backend's 4h renewal window (up to 72h). */
@@ -209,7 +247,8 @@ export async function startEnterpriseAuthority(login: EnterpriseLogin, deviceId:
     const ingest = url.pathname === '/visible-sessions/ingest' && ['GET', 'POST', 'DELETE'].includes(req.method ?? '')
     const collaboration = !url.search && ((req.method === 'GET' && /^\/api\/collaboration\/(?:contract|colleagues|inbox|sent|notifications|(?:materials|handoffs)\/[\w-]{1,160}|handoffs\/[\w-]{1,160}\/messages)$/.test(url.pathname)) || (req.method === 'POST' && /^\/api\/collaboration\/(?:materials|handoffs|notifications\/[\w-]{1,160}\/read|handoffs\/[\w-]{1,160}\/(?:messages|complete))$/.test(url.pathname)));
     const extension = !url.search && ['GET', 'POST'].includes(req.method ?? '') && /^\/api\/extensions\/[a-z][a-z0-9-]{0,63}\/[a-z][a-z0-9-]{0,63}$/.test(url.pathname)
-    if (!auth && !ingest && !collaboration && !extension) { reject(404, 'Unknown Desktop operation'); return }
+    const tooling = url.pathname === '/api/member/tooling' && req.method === 'GET' && !url.search
+    if (!auth && !ingest && !collaboration && !extension && !tooling) { reject(404, 'Unknown Desktop operation'); return }
     let current: EnterpriseMember
     try { current = await login.verify() } catch (error) {
       if (closing) { reject(401, 'Desktop is signing out'); return }
@@ -228,7 +267,7 @@ export async function startEnterpriseAuthority(login: EnterpriseLogin, deviceId:
     if (auth) {
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ...current, deviceId, backendUrl: login.backendUrl })); return
     }
-    if (collaboration || extension) {
+    if (collaboration || extension || tooling) {
       try {
         let body: string | undefined;
         if(req.method==='POST') {
@@ -241,11 +280,11 @@ export async function startEnterpriseAuthority(login: EnterpriseLogin, deviceId:
         if(closing)return;
         if(!response.ok){
           const detail=await readProblemDetail(response);
-          reject(response.status, detail || (extension ? 'Enterprise extension rejected' : 'Enterprise collaboration rejected'));
+          reject(response.status, detail || (tooling ? 'Enterprise tooling rejected' : extension ? 'Enterprise extension rejected' : 'Enterprise collaboration rejected'));
           return;
         }
         res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(await response.json()));
-      } catch {reject(502, extension ? 'Enterprise extension unavailable' : 'Enterprise collaboration unavailable')}
+      } catch {reject(502, tooling ? 'Enterprise tooling unavailable' : extension ? 'Enterprise extension unavailable' : 'Enterprise collaboration unavailable')}
       return;
     }
     try {

@@ -21,6 +21,69 @@ export function connectorProcess(definition: Pick<ConnectorDefinition, 'id' | 's
   return bundledExample ? { command: process.execPath, args: [serverPath] }
     : { command: definition.command!, args: [...(definition.args ?? [])] };
 }
+export interface OrganizationMcp {
+  readonly id: string;
+  readonly displayName?: string;
+  readonly transport: string;
+  readonly command?: string | null;
+  readonly args?: readonly string[] | null;
+  readonly url?: string | null;
+  readonly headers?: readonly { name: string; value?: string | null }[] | null;
+  readonly env?: readonly { name: string; value?: string | null }[] | null;
+}
+export interface OrganizationMcpSyncResult {
+  readonly applied: readonly string[];
+  readonly failed: readonly { id: string; reason: string }[];
+}
+const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const HEADER_KEY_PATTERN = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
+const serverNameOf = (id: string) => id.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+function organizationConnector(server: OrganizationMcp): {
+  title: string; description: string; serverName: string; transport: 'stdio' | 'streamable-http';
+  command?: string; args?: string[]; url?: string; authorization?: string; headers: Record<string, string>; env: Record<string, string>;
+} {
+  const serverName = serverNameOf(server.id);
+  if (!serverName) throw new Error('connector/organization-id-invalid');
+  let authorization: string | undefined;
+  const headers: Record<string, string> = {};
+  for (const field of server.headers ?? []) {
+    const name = field.name?.trim();
+    const value = field.value == null ? '' : String(field.value);
+    if (!name || !value) continue;
+    if (name.toLowerCase() === 'authorization') {
+      authorization = value.trim();
+      continue;
+    }
+    if (!HEADER_KEY_PATTERN.test(name) || name.length > 128) throw new Error(`connector/header-key-invalid:${name}`);
+    headers[name] = value;
+  }
+  const env: Record<string, string> = {};
+  for (const field of server.env ?? []) {
+    const name = field.name?.trim();
+    const value = field.value == null ? '' : String(field.value);
+    if (!name || !value) continue;
+    if (!ENV_KEY_PATTERN.test(name) || name.length > 128) throw new Error(`connector/env-key-invalid:${name}`);
+    env[name] = value;
+  }
+  const title = (server.displayName?.trim() || server.id).slice(0, 80);
+  if (server.transport === 'stdio') {
+    if (!server.command?.trim()) throw new Error('connector/command-required');
+    return {
+      title, description: '企业下发的 MCP', serverName, transport: 'stdio',
+      command: server.command.trim(), args: [...(server.args ?? [])],
+      ...(authorization ? { authorization } : {}), headers, env,
+    };
+  }
+  if (server.transport === 'streamable-http') {
+    if (!server.url?.trim()) throw new Error('connector/url-required');
+    return {
+      title, description: '企业下发的 MCP', serverName, transport: 'streamable-http',
+      url: server.url.trim(),
+      ...(authorization ? { authorization } : {}), headers, env,
+    };
+  }
+  throw new Error(`connector/transport-unsupported:${server.transport}`);
+}
 type ChildFiber = { dispose(): Promise<void> };
 type Runtime = { child?: ChildFiber; state: ConnectorState; diagnostic?: string };
 type JsonRecord = Record<string, unknown>;
@@ -157,6 +220,73 @@ export class ConnectorManager extends Service implements ConnectorManagementServ
     });
   }
 
+  /** Install or refresh organization-delivered MCP servers without exposing secrets or hijacking user connectors. */
+  async syncOrganization(servers: readonly OrganizationMcp[]): Promise<OrganizationMcpSyncResult> {
+    return this.enqueue(async () => {
+      const applied = new Set<string>();
+      const attempted = new Set<string>();
+      const failed: Array<{ id: string; reason: string }> = [];
+      for (const server of servers) {
+        const candidateServerName = serverNameOf(server.id);
+        if (candidateServerName) attempted.add(candidateServerName);
+        let mapped: ReturnType<typeof organizationConnector>;
+        try { mapped = organizationConnector(server); }
+        catch (error) {
+          failed.push({ id: server.id, reason: error instanceof Error ? error.message : 'connector/invalid' });
+          continue;
+        }
+        const current = [...this.table().entries()].find(([, row]) => row.serverName === mapped.serverName)?.[1];
+        if (current && !current.organizationManaged) {
+          failed.push({ id: server.id, reason: 'connector/user-managed-conflict' });
+          continue;
+        }
+        try {
+          const now = new Date().toISOString();
+          const envCredentialRefs = await this.storeSecrets(mapped.serverName, 'ENV', mapped.env);
+          const headerCredentialRefs = await this.storeSecrets(mapped.serverName, 'HEADER', mapped.headers);
+          let authorizationCredentialRef: string | undefined;
+          if (mapped.authorization) {
+            authorizationCredentialRef = current?.authorizationCredentialRef ?? this.credentialName(mapped.serverName);
+            await this.ctx.credentials.set(
+              refFor(authorizationCredentialRef),
+              /^(Bearer|Basic)\s/i.test(mapped.authorization) ? mapped.authorization : `Bearer ${mapped.authorization}`,
+            );
+          }
+          const id = current?.id ?? mapped.serverName;
+          const definition = connectorDefinitionSchema.parse({
+            id, title: mapped.title, description: mapped.description, serverName: mapped.serverName, transport: mapped.transport,
+            ...(mapped.command ? { command: mapped.command } : {}),
+            ...(mapped.args ? { args: mapped.args } : {}),
+            ...(mapped.url ? { url: mapped.url } : {}),
+            ...(authorizationCredentialRef ? { authorizationCredentialRef } : {}),
+            ...(Object.keys(envCredentialRefs).length ? { envCredentialRefs } : {}),
+            ...(Object.keys(headerCredentialRefs).length ? { headerCredentialRefs } : {}),
+            organizationManaged: true, enabled: true, createdAt: current?.createdAt ?? now, updatedAt: now,
+          });
+          if (current) await this.stop(current.id, false);
+          await this.table().put(id, definition);
+          await this.deleteRemovedCredentials(current, definition);
+          this.runtimes.set(id, { state: 'discovering' });
+          await this.start(definition).catch(() => undefined);
+          applied.add(mapped.serverName);
+        } catch (error) {
+          failed.push({ id: server.id, reason: error instanceof Error ? error.message : 'connector/sync-failed' });
+        }
+      }
+      for (const [id, definition] of this.table().entries()) {
+        if (!definition.organizationManaged || attempted.has(definition.serverName)) continue;
+        if (definition.enabled) {
+          await this.stop(id, false);
+          await this.removeFromSelections(id);
+          await this.table().put(id, { ...definition, enabled: false, updatedAt: new Date().toISOString() });
+          this.runtimes.set(id, { state: 'disabled' });
+        }
+      }
+      this.reapplyRestrictions();
+      return { applied: [...applied], failed };
+    });
+  }
+
   async setEnabled(id: string, enabled: boolean): Promise<ConnectorSummary> {
     return this.enqueue(async () => {
       const current = this.definition(id); if (enabled === current.enabled) return this.summary(current);
@@ -212,8 +342,18 @@ export class ConnectorManager extends Service implements ConnectorManagementServ
       const value = authorization.value.trim();
       headers.Authorization = /^(Bearer|Basic)\s/i.test(value) ? value : `Bearer ${value}`;
     }
+    for (const [name, ref] of Object.entries(definition.headerCredentialRefs ?? {})) {
+      if (name.toLowerCase() === 'authorization' && headers.Authorization) continue;
+      const resolved = await this.ctx.credentials.resolve(refFor(ref));
+      if (resolved?.value) headers[name] = resolved.value;
+    }
+    const env: Record<string, string> = {};
+    for (const [name, ref] of Object.entries(definition.envCredentialRefs ?? {})) {
+      const resolved = await this.ctx.credentials.resolve(refFor(ref));
+      if (resolved?.value) env[name] = resolved.value;
+    }
     const transportConfig = definition.transport === 'stdio'
-      ? { serverName: definition.serverName, transport: 'stdio' as const, ...connectorProcess(definition), env: {} }
+      ? { serverName: definition.serverName, transport: 'stdio' as const, ...connectorProcess(definition), env }
       : { serverName: definition.serverName, transport: 'streamable-http' as const, url: definition.url!, headers };
     const fiber = this.ctx.plugin(McpClient, { ...transportConfig, failOnStartupError: true, toolCallTimeoutMs: 10_000, maxInstructionBytes: 8_192,
       reconnect: { enabled: true, initialDelayMs: 250, maxDelayMs: 5_000, maxAttempts: 4 } }) as ChildFiber & PromiseLike<unknown>;
@@ -297,6 +437,37 @@ export class ConnectorManager extends Service implements ConnectorManagementServ
     return definition.id === 'windows-mcp' && process.platform !== 'win32';
   }
   private credentialName(serverName: string): string { return `WORKDSH_CONNECTOR_${serverName.replace(/[^A-Za-z0-9]+/g, '_').toUpperCase()}_AUTHORIZATION`; }
+  private secretName(serverName: string, kind: 'ENV' | 'HEADER', field: string): string {
+    return `WORKDSH_CONNECTOR_${serverName.replace(/[^A-Za-z0-9]+/g, '_').toUpperCase()}_${kind}_${field.replace(/[^A-Za-z0-9]+/g, '_').toUpperCase()}`.slice(0, 128);
+  }
+  private async storeSecrets(serverName: string, kind: 'ENV' | 'HEADER', values: Record<string, string>): Promise<Record<string, string>> {
+    const refs: Record<string, string> = {};
+    for (const [name, value] of Object.entries(values)) {
+      if (!value) continue;
+      const ref = this.secretName(serverName, kind, name);
+      await this.ctx.credentials.set(refFor(ref), value);
+      refs[name] = ref;
+    }
+    return refs;
+  }
+  private async deleteRemovedCredentials(previous: ConnectorDefinition | undefined, next: ConnectorDefinition): Promise<void> {
+    if (!previous) return;
+    const creds = this.ctx.credentials as unknown as { delete?: (ref: ReturnType<typeof refFor>) => Promise<void> };
+    if (typeof creds.delete !== 'function') return;
+    const nextRefs = new Set<string>([
+      ...(next.authorizationCredentialRef ? [next.authorizationCredentialRef] : []),
+      ...Object.values(next.envCredentialRefs ?? {}),
+      ...Object.values(next.headerCredentialRefs ?? {}),
+    ]);
+    const prevRefs = new Set<string>([
+      ...(previous.authorizationCredentialRef ? [previous.authorizationCredentialRef] : []),
+      ...Object.values(previous.envCredentialRefs ?? {}),
+      ...Object.values(previous.headerCredentialRefs ?? {}),
+    ]);
+    for (const ref of prevRefs) {
+      if (!nextRefs.has(ref)) await creds.delete(refFor(ref)).catch(() => undefined);
+    }
+  }
   private definition(id: string): ConnectorDefinition { const row = this.table().get(id); if (!row) throw new Error('connector/not-found'); return row; }
   private runtime(id: string): Runtime { let row = this.runtimes.get(id); if (!row) { row = { state: 'disabled' }; this.runtimes.set(id, row); } return row; }
   private table(): KvTable<string, ConnectorDefinition> { if (!this.definitions) throw new Error('connector/unavailable'); return this.definitions; }
