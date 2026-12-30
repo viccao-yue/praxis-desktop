@@ -86,3 +86,46 @@ export function writeBackendPreference(path: string, preference: BackendPreferen
     rmSync(temporary, { force: true })
   }
 }
+
+type RememberedAccounts = Record<string, string>
+
+function readRememberedAccountsMap(path: string): RememberedAccounts {
+  try {
+    const raw = readJson(path)
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+    const out: RememberedAccounts = {}
+    for (const [origin, account] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof origin === 'string' && typeof account === 'string' && account.trim().length > 0 && account.length <= 254) {
+        out[origin] = account.trim()
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+/** Read the last remembered login account (username/email only, never passwords) for a backend origin. */
+export function readRememberedAccount(path: string, backendOrigin: string): string {
+  const accounts = readRememberedAccountsMap(path)
+  return accounts[backendOrigin] ?? ''
+}
+
+/** Persist or clear the remembered login account for a backend origin. */
+export function writeRememberedAccount(path: string, backendOrigin: string, account?: string): void {
+  const accounts = readRememberedAccountsMap(path)
+  const trimmed = account?.trim()
+  if (trimmed && trimmed.length <= 254) {
+    accounts[backendOrigin] = trimmed
+  } else {
+    delete accounts[backendOrigin]
+  }
+  const entries = Object.entries(accounts).slice(-64)
+  const temporary = `${path}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(temporary, JSON.stringify(Object.fromEntries(entries), null, 2) + '\n', { mode: 0o600, flag: 'wx' })
+    renameSync(temporary, path)
+  } finally {
+    rmSync(temporary, { force: true })
+  }
+}

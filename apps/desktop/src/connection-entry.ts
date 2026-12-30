@@ -112,9 +112,10 @@ export function connectionEntryHtml(portal: string, managed: boolean = false, en
   return documentShell('开物Praxis', entryCsp, stage)
 }
 
-export function enterpriseLoginHtml(backend: string): string {
+export function enterpriseLoginHtml(backend: string, rememberedAccount = ''): string {
   const escaped = escapeHtml(backend)
   const host = escapeHtml(backendHost(backend))
+  const escapedAccount = escapeHtml(rememberedAccount.trim())
   const stage = `
       <div class="screen is-active" id="s-login">
         <div class="head">
@@ -130,7 +131,7 @@ export function enterpriseLoginHtml(backend: string): string {
           <div class="field" id="f-account">
             <label for="account">账号</label>
             <div class="control">
-              <input id="account" name="account" type="text" placeholder="企业邮箱或登录用户名" autocomplete="username" spellcheck="false" required maxlength="254">
+              <input id="account" name="account" type="text" placeholder="企业邮箱或登录用户名" value="${escapedAccount}" autocomplete="username" spellcheck="false" required maxlength="254">
             </div>
           </div>
           <div class="field" id="f-password">
@@ -146,6 +147,10 @@ export function enterpriseLoginHtml(backend: string): string {
               </button>
             </div>
           </div>
+          <label class="remember" for="remember-account" style="display:flex;align-items:center;gap:8px;margin:-4px 0 14px;font-size:13px;color:#5b667a;cursor:pointer;user-select:none">
+            <input id="remember-account" name="rememberAccount" type="checkbox" checked style="width:15px;height:15px;margin:0;accent-color:#2563eb;cursor:pointer">
+            <span>记住账号（下次自动预填用户名，不保存明文密码）</span>
+          </label>
           <div class="status" id="status-box" role="status">
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <circle cx="8" cy="8" r="7" stroke="currentColor" stroke-width="1.4"/>

@@ -15,7 +15,7 @@ import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { connectionEntryHtml, enterpriseLoginHtml, connectionLoadingHtml, type ConnectionLoadingKind, type ConnectionLoadingStep } from './connection-entry.ts'
 import { connectionPartition, enterpriseConnection, isReturnToEntryUrl, type DesktopConnection } from './connection-mode.ts'
-import { readBackendPreference, readEnterpriseConnectionFile, shouldRememberManualBackend, writeBackendPreference, type BackendPreference } from './enterprise-connection-file.ts'
+import { readBackendPreference, readEnterpriseConnectionFile, readRememberedAccount, shouldRememberManualBackend, writeBackendPreference, writeRememberedAccount, type BackendPreference } from './enterprise-connection-file.ts'
 import { createPinnedEnterpriseRequest, probeEnterpriseConnection } from './enterprise-transport.ts'
 import { parseDeploymentConfig } from './deployment-config.ts'
 import { EnterpriseAuthError, EnterpriseLogin, startEnterpriseAuthority, type Authority } from './enterprise-auth.ts'
@@ -393,6 +393,7 @@ function endSwitch(): void {
 }
 
 function savedBackendFile(): string { return join(app.getPath('userData'), 'enterprise-backend.json') }
+function savedAccountsFile(): string { return join(app.getPath('userData'), 'enterprise-accounts.json') }
 function saveBackend(preference: BackendPreference): void {
   mkdirSync(app.getPath('userData'), { recursive: true })
   writeBackendPreference(savedBackendFile(), preference)
@@ -408,7 +409,8 @@ function showEnterpriseLogin(backend: string): void {
   const connection = enterpriseConnection(backend)
   pendingConnection = connection
   enterprisePortal = connection.portalOrigin
-  openWindow('data:text/html;charset=utf-8,' + encodeURIComponent(enterpriseLoginHtml(enterprisePortal)), { mode: 'personal' }, true)
+  const remembered = readRememberedAccount(savedAccountsFile(), enterprisePortal)
+  openWindow('data:text/html;charset=utf-8,' + encodeURIComponent(enterpriseLoginHtml(enterprisePortal, remembered)), { mode: 'personal' }, true)
   connectEntryNavigation(window!)
 }
 
@@ -670,13 +672,17 @@ function installLoginHandlers(): void {
     switching = true
     let admittedLogin: EnterpriseLogin | undefined
     try {
-      const value = input as { account?: unknown, password?: unknown }
+      const value = input as { account?: unknown, password?: unknown, rememberAccount?: unknown }
       if (!value || typeof value.account !== 'string' || typeof value.password !== 'string') throw new Error('请输入账号和密码')
       const origin = pendingConnection.portalOrigin
       const trust = backendPreference?.trust
       const transport = trust?.backendUrl === origin ? createPinnedEnterpriseRequest(trust) : undefined
       const login = await EnterpriseLogin.login(origin, value.account, value.password, transport)
       admittedLogin = login
+      try {
+        mkdirSync(app.getPath('userData'), { recursive: true })
+        writeRememberedAccount(savedAccountsFile(), origin, value.rememberAccount === false ? undefined : value.account)
+      } catch { /* non-fatal preference persistence */ }
       const space = enterpriseSpace(app.getPath('userData'), login.backendUrl, login.actor)
       enterprise = { login, ...space }
       const prepared = await prepareProfile(space.home)

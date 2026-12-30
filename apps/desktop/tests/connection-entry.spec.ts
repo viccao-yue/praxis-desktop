@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { connectionEntryHtml, connectionLoadingHtml, enterpriseLoginHtml } from '../src/connection-entry.ts'
+import { readRememberedAccount, writeRememberedAccount } from '../src/enterprise-connection-file.ts'
 
 it('renders separate entry choices without permitting configured address HTML injection', () => {
   const html = connectionEntryHtml('\"><script>attack()</script>')
@@ -57,10 +61,14 @@ it('disables enterprise login when the bundled connection component is unavailab
   expect(html).not.toContain('action="praxis://enterprise"')
 })
 
-it('styles the enterprise login surface with the shared employee brand shell', () => {
-  const html = enterpriseLoginHtml('https://company.test:8443/path')
+it('styles the enterprise login surface with the shared employee brand shell and escapes remembered account', () => {
+  const html = enterpriseLoginHtml('https://company.test:8443/path', 'alice" onclick="evil()')
   expect(html).toContain('id="enterprise-login"')
   expect(html).toContain('id="status"')
+  expect(html).toContain('id="remember-account"')
+  expect(html).toContain('记住账号')
+  expect(html).toContain('value="alice&quot; onclick=&quot;evil()"')
+  expect(html).not.toContain('onclick="evil()"')
   expect(html).toContain('企业邮箱或登录用户名')
   expect(html).not.toContain('企业邮箱或工号')
   expect(html).toContain('Agent 与工作区在本机运行')
@@ -69,4 +77,21 @@ it('styles the enterprise login surface with the shared employee brand shell', (
   expect(html).toContain('praxis://entry')
   expect(html).toContain("form-action 'none'")
   expect(html).not.toContain('<script>')
+})
+
+it('persists and clears remembered enterprise accounts per backend origin', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'workdsh-remember-account-'))
+  const file = join(dir, 'enterprise-accounts.json')
+  try {
+    expect(readRememberedAccount(file, 'https://a.example')).toBe('')
+    writeRememberedAccount(file, 'https://a.example', '  alice@a.example  ')
+    writeRememberedAccount(file, 'https://b.example', 'bob')
+    expect(readRememberedAccount(file, 'https://a.example')).toBe('alice@a.example')
+    expect(readRememberedAccount(file, 'https://b.example')).toBe('bob')
+    writeRememberedAccount(file, 'https://a.example', undefined)
+    expect(readRememberedAccount(file, 'https://a.example')).toBe('')
+    expect(readRememberedAccount(file, 'https://b.example')).toBe('bob')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

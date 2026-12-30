@@ -219,18 +219,22 @@ test('100,000-row CSV derives without truncation into immutable read-only SQLite
     assert.ok(dbPath);
 
     // Concurrent read-only connections must succeed without locking.
+    let hasAuthorizer = false;
     const openRo = () => {
       const db = new DatabaseSync(':memory:');
       const safePath = dbPath.replace(/\\/g, '/').replace(/'/g, "''");
       db.exec(`ATTACH DATABASE 'file:${safePath}?mode=ro' AS t0;`);
       db.exec('PRAGMA query_only = ON;');
-      const allowed = new Set([
-        sqliteConstants.SQLITE_SELECT,
-        sqliteConstants.SQLITE_READ,
-        sqliteConstants.SQLITE_FUNCTION,
-        sqliteConstants.SQLITE_RECURSIVE,
-      ]);
-      db.setAuthorizer(action => (allowed.has(action) ? sqliteConstants.SQLITE_OK : sqliteConstants.SQLITE_DENY));
+      if (typeof db.setAuthorizer === 'function') {
+        hasAuthorizer = true;
+        const allowed = new Set([
+          sqliteConstants.SQLITE_SELECT,
+          sqliteConstants.SQLITE_READ,
+          sqliteConstants.SQLITE_FUNCTION,
+          sqliteConstants.SQLITE_RECURSIVE,
+        ]);
+        db.setAuthorizer(action => (allowed.has(action) ? sqliteConstants.SQLITE_OK : sqliteConstants.SQLITE_DENY));
+      }
       return db;
     };
 
@@ -257,9 +261,11 @@ test('100,000-row CSV derives without truncation into immutable read-only SQLite
       assert.ok(monthly[1].prev_month !== null);
       assert.ok(monthly[12].prev_year !== null);
 
-      // Security: writes and ATTACH MUST be blocked by authorizer.
+      // Security: writes MUST be blocked (and ATTACH MUST be blocked when Node exposes setAuthorizer).
       assert.throws(() => a.exec("INSERT INTO t0.t0 (_row_num, month, region, amount) VALUES (999999, 'x', 'y', 1)"), /not authorized|readonly/i);
-      assert.throws(() => a.exec(`ATTACH DATABASE ':memory:' AS evil`), /not authorized/i);
+      if (hasAuthorizer) {
+        assert.throws(() => a.exec(`ATTACH DATABASE ':memory:' AS evil`), /not authorized/i);
+      }
     } finally {
       a.close();
       b.close();

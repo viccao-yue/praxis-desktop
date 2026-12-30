@@ -52,6 +52,9 @@ window.addEventListener('DOMContentLoaded', () => {
       reveal.setAttribute('aria-label', show ? '隐藏密码' : '显示密码')
     })
   }
+  if (account && password && account.value.trim()) {
+    password.focus()
+  }
   if (!form || !status) return
   let busy = false
   const clearInvalid = (): void => {
@@ -76,7 +79,7 @@ window.addEventListener('DOMContentLoaded', () => {
       if (statusBox?.classList.contains('is-on')) setStatus('', 'clear')
     })
   }
-  const perform = async (value: { account: string, password: string }): Promise<void> => {
+  const perform = async (value: { account: string, password: string, rememberAccount: boolean }): Promise<void> => {
     if (busy) return
     busy = true
     setStatus('正在核验企业账号并准备本机运行…', 'info')
@@ -101,7 +104,12 @@ window.addEventListener('DOMContentLoaded', () => {
       passwordField?.classList.toggle('is-invalid', !nextPassword.value)
       return
     }
-    const value = { account: accountInput.value, password: nextPassword.value }
+    const rememberInput = document.querySelector<HTMLInputElement>('#remember-account')
+    const value = {
+      account: accountInput.value,
+      password: nextPassword.value,
+      rememberAccount: rememberInput ? rememberInput.checked : true,
+    }
     nextPassword.value = ''
     void perform(value)
   })
