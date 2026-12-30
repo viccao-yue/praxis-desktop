@@ -83,8 +83,10 @@ db.exec('PRAGMA query_only = ON;');
 if (typeof (db as unknown as { enableLoadExtension?: (v: boolean) => void }).enableLoadExtension === 'function') {
   (db as unknown as { enableLoadExtension: (v: boolean) => void }).enableLoadExtension(false);
 }
-(db as unknown as { setAuthorizer(cb: (action: number) => number): void })
-  .setAuthorizer(action => (ALLOWED_ACTIONS.has(action) ? authConstants.SQLITE_OK : authConstants.SQLITE_DENY));
+if (typeof (db as unknown as { setAuthorizer?: (cb: (action: number) => number) => void }).setAuthorizer === 'function') {
+  (db as unknown as { setAuthorizer(cb: (action: number) => number): void })
+    .setAuthorizer(action => (ALLOWED_ACTIONS.has(action) ? authConstants.SQLITE_OK : authConstants.SQLITE_DENY));
+}
 
 parentPort?.on('message', (msg: QueryMessage) => {
   try {
