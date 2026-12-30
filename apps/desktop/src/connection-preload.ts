@@ -53,7 +53,7 @@ window.addEventListener('DOMContentLoaded', () => {
       password.value = SAVED_MASK
       if (reveal) {
         reveal.disabled = true
-        reveal.title = '密码已通过系统加密保存；输入新密码可替换'
+        reveal.title = '输入新密码可替换'
       }
     } else if (reveal) {
       reveal.disabled = false
@@ -121,7 +121,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const perform = async (value: { account: string, password: string, useSavedPassword: boolean, rememberAccount: boolean }): Promise<void> => {
     if (busy) return
     busy = true
-    setStatus('正在核验企业账号并准备本机运行…', 'info')
+    setStatus('正在登录…', 'info')
     for (const button of form.querySelectorAll('button')) button.disabled = true
     try {
       const result = await ipcRenderer.invoke('kaiwu:enterprise-login', value) as { error?: string, clearSavedPassword?: boolean }
@@ -138,7 +138,7 @@ window.addEventListener('DOMContentLoaded', () => {
         }
         setStatus(result.error, 'error')
       } else {
-        setStatus('正在启动本机官方 DSH…', 'info')
+        setStatus('正在进入工作区…', 'info')
       }
     } catch {
       if (value.useSavedPassword) usingSavedPassword = true

@@ -117,7 +117,7 @@ export function enterpriseLoginHtml(backend: string, rememberedAccount = '', has
   const host = escapeHtml(backendHost(backend))
   const escapedAccount = escapeHtml(rememberedAccount.trim())
   const savedAttr = hasSavedPassword && escapedAccount ? ' data-saved="1"' : ''
-  const passwordPlaceholder = hasSavedPassword && escapedAccount ? '已加密保存密码，可直接登录或输入新密码' : '请输入登录密码'
+  const passwordPlaceholder = hasSavedPassword && escapedAccount ? '已保存密码' : '请输入登录密码'
   const stage = `
       <div class="screen is-active" id="s-login">
         <div class="head">
@@ -151,7 +151,7 @@ export function enterpriseLoginHtml(backend: string, rememberedAccount = '', has
           </div>
           <label class="remember" for="remember-account" style="display:flex;align-items:center;gap:8px;margin:-4px 0 14px;font-size:13px;color:#5b667a;cursor:pointer;user-select:none">
             <input id="remember-account" name="rememberAccount" type="checkbox" checked style="width:15px;height:15px;margin:0;accent-color:#2563eb;cursor:pointer">
-            <span>记住账号和密码（使用系统加密保存）</span>
+            <span>记住账号和密码</span>
           </label>
           <div class="status" id="status-box" role="status">
             <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -160,7 +160,7 @@ export function enterpriseLoginHtml(backend: string, rememberedAccount = '', has
             </svg>
             <span id="status"></span>
           </div>
-          <button class="submit" type="submit">登录并在本机运行</button>
+          <button class="submit" type="submit">登 录</button>
         </form>
         <a class="back" href="praxis://entry">返回使用方式</a>
       </div>`
